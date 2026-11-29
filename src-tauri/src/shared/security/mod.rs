@@ -53,6 +53,24 @@ mod tests {
     }
 
     #[test]
+    fn removes_internal_empty_paragraphs_and_spacers() {
+        let dirty =
+            "<p>first</p><p><br></p><p><br></p><p><br></p><p>second</p><p><br></p><div><br></div>";
+        let clean = sanitize_html(dirty);
+        assert_eq!(clean.matches("<p>").count(), 2, "spacers remained: {clean}");
+        assert!(!clean.contains("<br>"), "spacers remained: {clean}");
+        assert!(clean.contains("<p>first</p><p>second</p>"));
+    }
+
+    #[test]
+    fn keeps_line_breaks_inside_a_paragraph() {
+        let clean = sanitize_html("<p>line one<br>line two</p>");
+        assert!(clean.contains("<br>"), "line break was removed: {clean}");
+        assert!(clean.contains("line one"));
+        assert!(clean.contains("line two"));
+    }
+
+    #[test]
     fn trims_leading_empty_paragraphs() {
         let dirty = "<p><br></p><p><br></p><p><br></p><p>一括DL用ZIP</p><p>作業用PSD</p>";
         let clean = sanitize_html(dirty);

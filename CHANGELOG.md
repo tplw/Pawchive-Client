@@ -53,6 +53,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Posts with runs of empty paragraphs or spacer `<div><br></div>` blocks no
+  longer render a large blank area before their text and attachments.
 - The Discover Popular feed now applies the post media filter. Files and
   pictures ignores cover images and hides text-only posts; Files only uses the
   real attachment kinds instead of hiding the whole feed.

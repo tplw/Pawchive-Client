@@ -79,7 +79,29 @@ pub fn sanitize_html(raw: &str) -> String {
             Some(value.into())
         });
 
-    trim_leading_empty_blocks(&builder.clean(raw).to_string())
+    let cleaned = builder.clean(raw).to_string();
+    trim_leading_empty_blocks(&remove_empty_blocks(&cleaned))
+}
+
+/// Editors often save runs of empty paragraphs or `<div><br></div>` spacers.
+/// They add a line height plus paragraph margin each, which becomes a huge
+/// blank area in a post. Text paragraphs already have spacing, so remove the
+/// empty blocks entirely while leaving real line breaks inside a paragraph.
+fn remove_empty_blocks(html: &str) -> String {
+    use regex::Regex;
+    use std::sync::OnceLock;
+
+    static EMPTY_PARAGRAPH: OnceLock<Regex> = OnceLock::new();
+    static EMPTY_DIV: OnceLock<Regex> = OnceLock::new();
+
+    let paragraph = EMPTY_PARAGRAPH.get_or_init(|| {
+        Regex::new(r"(?is)<p>(?:\s|<br\s*/?>|&nbsp;)*</p>").expect("valid empty paragraph regex")
+    });
+    let div = EMPTY_DIV.get_or_init(|| {
+        Regex::new(r"(?is)<div>(?:\s|<br\s*/?>|&nbsp;)*</div>").expect("valid empty div regex")
+    });
+    let without_paragraphs = paragraph.replace_all(html, "");
+    div.replace_all(&without_paragraphs, "").into_owned()
 }
 
 /// Remove empty spacer blocks at the start of post content. Some editors save
