@@ -53,6 +53,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Post cards no longer show a play button or video badge for a cloud-provider
+  link until its real media type is resolved. A Proton Drive image, for
+  example, stays an image instead of looking playable.
 - Posts with runs of empty paragraphs or spacer `<div><br></div>` blocks no
   longer render a large blank area before their text and attachments.
 - The Discover Popular feed now applies the post media filter. Files and

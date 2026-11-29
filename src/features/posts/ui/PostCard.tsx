@@ -57,9 +57,9 @@ export function PostCard({
   const [startingPlayback, setStartingPlayback] = useState(false);
 
   const needsEnrichment = Boolean(
-    enrichMedia &&
-      post.attachmentCount > 0 &&
-      (post.mediaKinds?.length ?? 0) === 0,
+    post.attachmentCount > 0 &&
+      (post.mediaPending === true ||
+        (enrichMedia && (post.mediaKinds?.length ?? 0) === 0)),
   );
   const mediaInfo = useQuery({
     queryKey: queryKeys.postSummary(post.service, post.user, post.id),
@@ -77,6 +77,7 @@ export function PostCard({
         ...post,
         mediaKinds: mediaInfo.data.mediaKinds,
         attachmentCount: mediaInfo.data.attachmentCount,
+        mediaPending: mediaInfo.data.mediaPending,
       }
     : post;
   const kinds = displayPost.mediaKinds ?? [];
@@ -201,9 +202,9 @@ export function PostCard({
     }
   };
 
-  const canPlay = kinds.some(
-    (kind) => kind === "audio" || kind === "video",
-  );
+  const canPlay =
+    displayPost.mediaPending !== true &&
+    kinds.some((kind) => kind === "audio" || kind === "video");
 
   const playControl = canPlay && !hidePostPlayButton ? (
     <button

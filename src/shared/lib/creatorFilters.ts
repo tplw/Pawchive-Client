@@ -247,6 +247,7 @@ export function postMatchesCreatorFilter(
   }
   if (
     filter.mediaFilter === "filesOnly" &&
+    post.mediaPending !== true &&
     !post.mediaKinds.some((kind) => kind !== "image")
   ) {
     return false;

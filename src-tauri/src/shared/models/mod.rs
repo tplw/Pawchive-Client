@@ -265,6 +265,48 @@ mod tests {
         let summary = PostSummary::from_post(&cfg, &post, None);
         assert_eq!(summary.attachment_count, 1);
         assert_eq!(summary.media_kinds, vec![MediaKind::Video]);
+        assert!(!summary.media_pending);
+    }
+
+    #[test]
+    fn marks_provider_links_pending_instead_of_guessing_playable_media() {
+        let cfg = crate::shared::config::PawchiveConfig::default();
+        let post = Post {
+            id: "176606992".into(),
+            service: "patreon".into(),
+            user: "7825680".into(),
+            title: "Poster".into(),
+            content: r#"<p><a href="https://drive.proton.me/urls/BRW6DKG3YR#hRmvMywc3PRa">download</a></p>"#
+                .into(),
+            file: Some(FileRef {
+                name: "poster.png".into(),
+                path: "/aa/bb/poster.png".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let summary = PostSummary::from_post(&cfg, &post, None);
+        assert!(summary.media_pending);
+        assert_eq!(summary.media_kinds, vec![MediaKind::Image]);
+        assert_eq!(summary.attachment_count, 2);
+    }
+
+    #[test]
+    fn marks_provider_only_posts_as_pending_with_no_guessed_kind() {
+        let cfg = crate::shared::config::PawchiveConfig::default();
+        let post = Post {
+            id: "2".into(),
+            service: "patreon".into(),
+            user: "7825680".into(),
+            title: "Provider only".into(),
+            content: r#"<p><a href="https://mega.nz/file/cH51DYDR#qH7QOfRcM-7N9riZWdSjsRq5VDTLfIhThx1capgVA30">video</a></p>"#
+                .into(),
+            ..Default::default()
+        };
+        let summary = PostSummary::from_post(&cfg, &post, None);
+        assert!(summary.media_pending);
+        assert!(summary.media_kinds.is_empty());
+        assert_eq!(summary.attachment_count, 1);
     }
 
     #[test]

@@ -96,6 +96,7 @@ where
             thumbnail_url,
             attachment_count,
             media_kinds: Vec::new(),
+            media_pending: false,
             preview_state: None,
             has_full: None,
             imported,

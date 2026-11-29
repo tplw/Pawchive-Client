@@ -517,6 +517,10 @@ pub struct PostSummary {
     pub thumbnail_url: Option<String>,
     pub attachment_count: usize,
     pub media_kinds: Vec<MediaKind>,
+    /// True when a provider link's real media type is still unknown. The
+    /// guessed kind is omitted until the link is resolved, so cards do not
+    /// advertise a play button for a file that may be an image.
+    pub media_pending: bool,
     pub preview_state: Option<String>,
     pub has_full: Option<bool>,
     /// False when the post is a Kemono preview the archive has not imported.
@@ -535,9 +539,22 @@ impl PostSummary {
     ) -> Self {
         let mut kinds: Vec<MediaKind> = Vec::new();
         let mut thumbnail_url = None;
+        let mut media_pending = false;
         let files = post.all_files_including_direct();
         for file in &files {
-            let kind = media_kind_for_file(file);
+            let attachment = Attachment::new(cfg, file);
+            if attachment
+                .as_ref()
+                .is_some_and(Attachment::needs_kind_resolution)
+            {
+                // Provider metadata decides the real type. Do not add the
+                // video guess to a card that may point at an image.
+                media_pending = true;
+                continue;
+            }
+            let kind = attachment
+                .map(|attachment| attachment.kind)
+                .unwrap_or_else(|| media_kind_for_file(file));
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
@@ -572,6 +589,7 @@ impl PostSummary {
             thumbnail_url,
             attachment_count: files.len(),
             media_kinds: kinds,
+            media_pending,
             preview_state: post.preview_state.clone(),
             has_full: post.has_full,
             imported: post.is_imported(),

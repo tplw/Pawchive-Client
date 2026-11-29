@@ -8,8 +8,19 @@ use crate::shared::models::{
 };
 use crate::shared::security::sanitize_html;
 use crate::shared::task::blocking;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
+
+/// Provider metadata lookups are shared by feed summaries, downloads and
+/// detail enrichment. Cap them so a page of cloud links cannot flood a
+/// provider at once.
+static MEDIA_RESOLVE_GATE: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+
+fn media_resolve_gate() -> Arc<tokio::sync::Semaphore> {
+    MEDIA_RESOLVE_GATE
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(4)))
+        .clone()
+}
 
 /// Post feeds, detail enrichment and comment/revision orchestration.
 /// Tauri commands stay thin wrappers around this service.
@@ -145,11 +156,55 @@ impl PostService {
             return Err(AppError::Blocked);
         }
         let creator = self.state.db.get_creator(&post.service, &post.user)?;
-        Ok(PostSummary::from_post(
-            &self.state.cfg,
-            &post,
-            creator.map(|creator| creator.name),
-        ))
+        let mut summary =
+            PostSummary::from_post(&self.state.cfg, &post, creator.map(|creator| creator.name));
+        if summary.media_pending {
+            let attachments: Vec<Attachment> = post
+                .all_files_including_direct()
+                .into_iter()
+                .filter_map(|file| Attachment::new(&self.state.cfg, &file))
+                .collect();
+            summary.media_kinds = self.resolved_media_kinds(attachments).await;
+            summary.media_pending = false;
+        }
+        Ok(summary)
+    }
+
+    /// Resolve the real kind of every provider file in one summary without
+    /// expanding folders. A folder is not playable on its own, so probing its
+    /// type is enough for a card; listing its children would make one card
+    /// trigger many provider requests.
+    async fn resolved_media_kinds(&self, mut attachments: Vec<Attachment>) -> Vec<MediaKind> {
+        let gate = media_resolve_gate();
+        let _permit = gate.acquire_owned().await.ok();
+        let mut kinds = Vec::new();
+        for attachment in attachments.iter_mut() {
+            if attachment.needs_kind_resolution()
+                && crate::infra::providers::resolve_attachment_kind(
+                    &self.state.mega,
+                    &self.state.proton,
+                    &self.state.remote,
+                    attachment,
+                )
+                .await
+                .is_err()
+            {
+                // A failed lookup is not evidence of playable media.
+                continue;
+            }
+            if attachment.resolving
+                || attachment.locked
+                || attachment.preview_only
+                || attachment.unavailable
+                || attachment.local_path.is_some()
+            {
+                continue;
+            }
+            if !kinds.contains(&attachment.kind) {
+                kinds.push(attachment.kind);
+            }
+        }
+        kinds
     }
 
     pub(crate) async fn detail(
@@ -625,7 +680,7 @@ impl PostService {
         cancel: Option<&CancellationToken>,
     ) -> Vec<Option<Vec<MediaKind>>> {
         let mut results: Vec<Option<Vec<MediaKind>>> = vec![None; posts.len()];
-        let gate = Arc::new(tokio::sync::Semaphore::new(4));
+        let gate = media_resolve_gate();
         let mut jobs = tokio::task::JoinSet::new();
         for (index, post) in posts.iter().enumerate() {
             let attachments: Vec<Attachment> = post
@@ -664,6 +719,11 @@ impl PostService {
                 }
                 let mut kinds = Vec::new();
                 for attachment in &attachments {
+                    if attachment.resolving {
+                        // A failed provider lookup must not fall back to the
+                        // guessed video kind.
+                        continue;
+                    }
                     if attachment.locked
                         || attachment.preview_only
                         || attachment.unavailable
@@ -715,9 +775,10 @@ impl PostService {
                 .await?;
             let resolved = self.resolve_scan_media_kinds(&posts, token.as_ref()).await;
             let mut page = build_post_page_unfiltered(&self.state, posts, offset)?;
-            for (item, kinds) in page.items.iter_mut().zip(resolved) {
-                if let Some(kinds) = kinds {
+            for (item, resolved) in page.items.iter_mut().zip(resolved) {
+                if let Some(kinds) = resolved {
                     item.media_kinds = kinds;
+                    item.media_pending = false;
                 }
             }
             Ok(page)

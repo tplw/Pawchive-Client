@@ -102,6 +102,8 @@ export interface PostSummary {
   thumbnailUrl: string | null;
   attachmentCount: number;
   mediaKinds: MediaKind[];
+  /** True while a provider link's real media type is still being resolved. */
+  mediaPending?: boolean;
   previewState: string | null;
   hasFull: boolean | null;
   /** False for Kemono previews the archive has not imported yet. */
