@@ -37,6 +37,10 @@ Media: `validate_media`, `resolve_media`, `get_media_size`,
 `clear_media_cache`, `can_transcode`, `transcode_media`, `local_media_url`,
 `read_subtitle`.
 
+`resolve_media` accepts an optional `refresh` boolean. When true it bypasses
+the short-lived provider metadata cache for that request. The player uses it
+once when a provider stream fails and a cached URL or token may be stale.
+
 Command function names, parameter names, camelCase DTO fields and `AppError`
 codes/messages/retryability stay unchanged.
 

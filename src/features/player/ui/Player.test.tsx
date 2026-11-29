@@ -24,6 +24,20 @@ vi.mock("../../../shared/api", () => ({
   },
 }));
 
+const providerItem: QueueItem = {
+  id: "patreon:1:3:https://cloud.example.com/s/abcdef123456",
+  url: "https://cloud.example.com/s/abcdef123456",
+  filePath: "https://cloud.example.com/s/abcdef123456",
+  fileName: "share.mp4",
+  mediaKind: "video",
+  title: "A remote video",
+  creatorName: "Ada",
+  artwork: null,
+  service: "patreon",
+  creatorId: "1",
+  postId: "3",
+};
+
 const item: QueueItem = {
   id: "patreon:1:2:/aa/bb/clip.mp4",
   url: "https://file.pawchive.pw/data/aa/bb/clip.mp4",
@@ -306,6 +320,101 @@ describe("player", () => {
     }
   });
 
+  it("retries a direct source through the proxy after a codec-style error", async () => {
+    vi.stubGlobal("MediaError", {
+      MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
+      MEDIA_ERR_DECODE: 3,
+      MEDIA_ERR_NETWORK: 2,
+    });
+    try {
+      useAppStore.setState({
+        settings: {
+          ...useAppStore.getState().settings,
+          transcodeMedia: false,
+        },
+      });
+      const proxied = "http://127.0.0.1:1/media/proxy";
+      vi.mocked(api.resolveMedia).mockResolvedValue({
+        url: proxied,
+        name: "clip.mp4",
+        size: 10,
+        kind: "video",
+        provider: "pawchive",
+      });
+      render(<Player />);
+      const video = document.querySelector("video") as HTMLVideoElement;
+      await waitFor(() => expect(video.src).toBe(item.url), { timeout: 3000 });
+      Object.defineProperty(video, "error", {
+        configurable: true,
+        value: { code: 4 },
+      });
+
+      fireEvent.error(video);
+
+      await waitFor(
+        () => expect(api.resolveMedia).toHaveBeenCalledWith(item.url),
+        { timeout: 3000 },
+      );
+      await waitFor(() => expect(video.src).toBe(proxied), { timeout: 3000 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("re-resolves a provider source once before reporting a codec error", async () => {
+    vi.stubGlobal("MediaError", {
+      MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
+      MEDIA_ERR_DECODE: 3,
+      MEDIA_ERR_NETWORK: 2,
+    });
+    try {
+      useAppStore.setState({
+        settings: {
+          ...useAppStore.getState().settings,
+          transcodeMedia: false,
+        },
+      });
+      const first = "http://127.0.0.1:1/media/first";
+      const second = "http://127.0.0.1:1/media/second";
+      const resolved = (url: string) => ({
+        url,
+        name: "share.mp4",
+        size: 10,
+        kind: "video" as const,
+        provider: "nextcloud" as const,
+      });
+      vi.mocked(api.resolveMedia)
+        .mockResolvedValueOnce(resolved(first))
+        .mockResolvedValueOnce(resolved(second));
+      usePlayerStore.setState({
+        queue: [providerItem],
+        currentId: providerItem.id,
+      });
+
+      render(<Player />);
+      const video = document.querySelector("video") as HTMLVideoElement;
+      await waitFor(() => expect(video.src).toBe(first), { timeout: 3000 });
+      Object.defineProperty(video, "error", {
+        configurable: true,
+        value: { code: 4 },
+      });
+
+      fireEvent.error(video);
+
+      await waitFor(
+        () =>
+          expect(api.resolveMedia).toHaveBeenLastCalledWith(
+            providerItem.url,
+            true,
+          ),
+        { timeout: 3000 },
+      );
+      await waitFor(() => expect(video.src).toBe(second), { timeout: 3000 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("transcodes unsupported media when the fallback is enabled", async () => {
     vi.stubGlobal("MediaError", {
       MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
@@ -319,6 +428,14 @@ describe("player", () => {
           transcodeMedia: true,
         },
       });
+      const proxied = "http://127.0.0.1:1/media/proxy";
+      vi.mocked(api.resolveMedia).mockResolvedValue({
+        url: proxied,
+        name: "clip.mp4",
+        size: 10,
+        kind: "video",
+        provider: "pawchive",
+      });
       const transcoded = "http://127.0.0.1:1/media/transcoded";
       vi.mocked(api.transcodeMedia).mockResolvedValue(transcoded);
 
@@ -330,6 +447,11 @@ describe("player", () => {
         value: { code: 4 },
       });
 
+      // A direct-source codec-style error gets one proxy retry first.
+      fireEvent.error(video);
+      await waitFor(() => expect(video.src).toBe(proxied), { timeout: 3000 });
+
+      // If the proxied source still reports the same error, transcode.
       fireEvent.error(video);
 
       await waitFor(

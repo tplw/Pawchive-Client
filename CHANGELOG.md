@@ -53,6 +53,10 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Playing a direct or cloud-hosted file now retries the source once through
+  the loopback proxy or a fresh provider resolve before reporting a codec
+  error. The message no longer claims a codec problem when the file may simply
+  be temporarily unavailable.
 - Nextcloud folder posts now expand with one WebDAV listing instead of a
   separate metadata request per file, and playback uses that listing instead
   of a one-byte probe. Large share folders open and start faster.

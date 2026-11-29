@@ -11,7 +11,7 @@ export function isHlsUrl(url: string): boolean {
 }
 
 const UNSUPPORTED_MEDIA =
-  "This container or codec is not supported by the system webview. Try another attachment or a dedicated player.";
+  "This media could not be played. The file may be temporarily unavailable, or its container or codec may not be supported by this device.";
 const INTERRUPTED_MEDIA =
   "The stream was interrupted. Check the connection and retry.";
 const GENERIC_MEDIA_ERROR = "The media could not be played.";
@@ -56,6 +56,7 @@ export function useMediaSource({
   const settings = useAppStore((state) => state.settings);
   const hlsFallbackRef = useRef<string | null>(null);
   const proxyFallbackRef = useRef<string | null>(null);
+  const providerFallbackRef = useRef<string | null>(null);
   const previousItemRef = useRef<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
 
@@ -66,6 +67,7 @@ export function useMediaSource({
   useEffect(() => {
     hlsFallbackRef.current = null;
     proxyFallbackRef.current = null;
+    providerFallbackRef.current = null;
   }, [item?.id]);
 
   useEffect(() => {
@@ -185,10 +187,19 @@ export function useMediaSource({
     }
     hlsFallbackRef.current = null;
     proxyFallbackRef.current = null;
+    providerFallbackRef.current = null;
     setError(null);
     setLoading(true);
     setReloadToken((value) => value + 1);
-  }, [hlsFallbackRef, resumeRef, setError, setLoading, videoRef]);
+  }, [
+    hlsFallbackRef,
+    providerFallbackRef,
+    proxyFallbackRef,
+    resumeRef,
+    setError,
+    setLoading,
+    videoRef,
+  ]);
 
   const onLoadedMetadata = useCallback(() => {
     const video = videoRef.current;
@@ -228,6 +239,21 @@ export function useMediaSource({
 
   const onError = useCallback(() => {
     const code = videoRef.current?.error?.code;
+
+    const fail = (finalMessage: string) => {
+      setError(finalMessage);
+      setLoading(false);
+      setPlaying(false);
+      toast("error", "Playback failed", finalMessage);
+    };
+
+    const rememberPosition = () => {
+      const video = videoRef.current;
+      if (video && Number.isFinite(video.currentTime) && video.currentTime > 0) {
+        resumeRef.current = video.currentTime;
+      }
+    };
+
     // Some webviews (notably WebView2) have no native HLS support. When the
     // archive gave us a direct download URL, retry once with that before
     // surfacing an error.
@@ -247,15 +273,40 @@ export function useMediaSource({
       setPlaying(true);
       return;
     }
+
+    const recoverable =
+      code === undefined ||
+      code === 0 ||
+      code === MediaError.MEDIA_ERR_NETWORK ||
+      code === MediaError.MEDIA_ERR_DECODE ||
+      code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
+
+    // A provider-backed loopback source can fail because a cached direct URL
+    // or token expired. Re-resolve once, bypassing the provider metadata
+    // cache, before treating the error as a codec problem.
     if (
-      settings.transcodeMedia &&
+      recoverable &&
       item &&
-      item.url.startsWith("https://") &&
-      (code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ||
-        code === MediaError.MEDIA_ERR_DECODE)
+      source?.startsWith("http://127.0.0.1") &&
+      !item.localPath &&
+      needsMediaResolution(item.url) &&
+      providerFallbackRef.current !== item.id
     ) {
+      providerFallbackRef.current = item.id;
+      rememberPosition();
       loadedItemRef.current = null;
-      startTranscode();
+      setError(null);
+      setLoading(true);
+      setPlaying(true);
+      void withProviderPassword(item.url, () => api.resolveMedia(item.url, true))
+        .then((media) => {
+          if (providerFallbackRef.current !== item.id) return;
+          setSource(media.url);
+        })
+        .catch((providerError) => {
+          if (providerFallbackRef.current !== item.id) return;
+          fail(playbackErrorMessage(providerError, providerForUrl(item.url)));
+        });
       return;
     }
 
@@ -270,7 +321,8 @@ export function useMediaSource({
         code === 0 ||
         code === MediaError.MEDIA_ERR_ABORTED ||
         code === MediaError.MEDIA_ERR_NETWORK ||
-        code === MediaError.MEDIA_ERR_DECODE);
+        code === MediaError.MEDIA_ERR_DECODE ||
+        code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED);
 
     const message =
       code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
@@ -281,18 +333,8 @@ export function useMediaSource({
             ? "The media stream could not be decoded. Retrying may help if the file was interrupted."
             : GENERIC_MEDIA_ERROR;
 
-    const fail = (finalMessage: string) => {
-      setError(finalMessage);
-      setLoading(false);
-      setPlaying(false);
-      toast("error", "Playback failed", finalMessage);
-    };
-
     if (canProxy && item && directUrl) {
-      const video = videoRef.current;
-      if (video && Number.isFinite(video.currentTime) && video.currentTime > 0) {
-        resumeRef.current = video.currentTime;
-      }
+      rememberPosition();
       proxyFallbackRef.current = item.id;
       loadedItemRef.current = null;
       setError(null);
@@ -312,11 +354,24 @@ export function useMediaSource({
       return;
     }
 
+    if (
+      settings.transcodeMedia &&
+      item &&
+      item.url.startsWith("https://") &&
+      (code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ||
+        code === MediaError.MEDIA_ERR_DECODE)
+    ) {
+      loadedItemRef.current = null;
+      startTranscode();
+      return;
+    }
+
     fail(message);
   }, [
     hlsFallbackRef,
     item,
     loadedItemRef,
+    providerFallbackRef,
     proxyFallbackRef,
     resumeRef,
     setError,

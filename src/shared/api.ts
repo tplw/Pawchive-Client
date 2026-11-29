@@ -334,8 +334,8 @@ export const api = {
     call<void>("forget_provider_password", { url }),
   unlockProviderLink: (url: string) =>
     call<void>("unlock_provider_link", { url }),
-  resolveMedia: (url: string) =>
-    call<ResolvedMedia>("resolve_media", { url }),
+  resolveMedia: (url: string, refresh = false) =>
+    call<ResolvedMedia>("resolve_media", { url, refresh }),
   getMediaSize: (url: string) =>
     call<number | null>("get_media_size", { url }),
   getImageDimensions: (url: string) =>

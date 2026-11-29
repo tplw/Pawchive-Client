@@ -50,6 +50,17 @@ impl MediaService {
 
     /// Turn a provider link into a loopback URL the webview can play.
     pub(crate) async fn resolve(&self, url: &str) -> AppResult<ResolvedMediaInfo> {
+        self.resolve_inner(url, false).await
+    }
+
+    /// Re-resolve a provider link after a failed stream. This bypasses the
+    /// short-lived provider metadata cache so an expired URL or token is not
+    /// reused by the player retry.
+    pub(crate) async fn resolve_fresh(&self, url: &str) -> AppResult<ResolvedMediaInfo> {
+        self.resolve_inner(url, true).await
+    }
+
+    async fn resolve_inner(&self, url: &str, refresh: bool) -> AppResult<ResolvedMediaInfo> {
         if crate::infra::providers::mega::is_media_url(url) {
             let decrypted = self.state.mega.decrypt_link(url).await?;
             let source = decrypted.as_deref().unwrap_or(url);
@@ -91,7 +102,11 @@ impl MediaService {
                 provider: crate::infra::providers::MediaProvider::Proton,
             });
         }
-        let media = self.state.remote.resolve(url).await?;
+        let media = if refresh {
+            self.state.remote.resolve_fresh(url).await?
+        } else {
+            self.state.remote.resolve(url).await?
+        };
         let source = media.source(self.state.remote.client().clone());
         let local_url = self.state.media_server.register_remote(source);
         Ok(ResolvedMediaInfo {

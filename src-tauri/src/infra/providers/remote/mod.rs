@@ -110,6 +110,16 @@ impl RemoteResolver {
     }
 
     pub async fn resolve(&self, raw: &str) -> AppResult<RemoteMedia> {
+        self.resolve_inner(raw, false).await
+    }
+
+    /// Re-resolve a provider link, bypassing the short-lived metadata cache.
+    /// The player uses this when a cached URL or provider token has gone stale.
+    pub async fn resolve_fresh(&self, raw: &str) -> AppResult<RemoteMedia> {
+        self.resolve_inner(raw, true).await
+    }
+
+    async fn resolve_inner(&self, raw: &str, refresh: bool) -> AppResult<RemoteMedia> {
         let key = raw.trim().to_string();
         // Direct archive/external links can be short-lived signed URLs. Cache
         // provider metadata, but always re-probe direct links so a stale entry
@@ -118,7 +128,7 @@ impl RemoteResolver {
             provider_for_url(&key),
             MediaProvider::Pawchive | MediaProvider::External
         );
-        if cacheable {
+        if cacheable && !refresh {
             let cache = self.cache.lock().await;
             if let Some(hit) = cache.get(&key).filter(|hit| hit.fresh(RESOLVE_TTL)) {
                 return Ok(hit.value.clone());

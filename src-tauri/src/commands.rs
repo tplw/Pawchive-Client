@@ -606,8 +606,14 @@ pub async fn get_progress(
 pub async fn resolve_media(
     state: State<'_, AppState>,
     url: String,
+    refresh: Option<bool>,
 ) -> AppResult<ResolvedMediaInfo> {
-    MediaService::new(st(&state)).resolve(&url).await
+    let service = MediaService::new(st(&state));
+    if refresh.unwrap_or(false) {
+        service.resolve_fresh(&url).await
+    } else {
+        service.resolve(&url).await
+    }
 }
 
 #[tauri::command]

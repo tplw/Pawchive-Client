@@ -83,6 +83,9 @@ playback do not make a second metadata request for every file in the folder.
   retry action.
 - Subtitles are limited to user-selected `.srt`/`.vtt` files, converted to
   WebVTT in Rust and attached as a local blob track.
+- A source error gets one recovery attempt before the player reports a codec
+  failure: direct URLs are retried through the loopback proxy, and provider
+  URLs are re-resolved with the provider metadata cache bypassed.
 - Expand/collapse, speed, volume, mute, queue and previous/next attachment are
   implemented in the React player. The expanded view places the seek bar and
   controls along the bottom, like the site's Plyr player. Fullscreen uses the
