@@ -62,6 +62,15 @@ Mobile builds do not ship ffmpeg. They continue to use the codecs provided by
 the OS webview; adding codecs there would require bundling a decoder and is
 intentionally out of scope for this no-bundle path.
 
+## Provider links
+
+MEGA, Proton Drive, Google Drive, Dropbox, GoFile and Nextcloud share links
+are resolved in Rust and proxied through the loopback server, so the webview
+always receives a playable URL with the same Range handling as Pawchive media.
+Nextcloud supports file and folder shares, `?path=`/`?dir=` subpaths, and
+password-protected shares on both the modern
+`/public.php/dav/files/<token>` and legacy `/public.php/webdav` endpoints.
+
 ## Consequences
 
 - Playback is streamed; the backend never downloads a whole media file into

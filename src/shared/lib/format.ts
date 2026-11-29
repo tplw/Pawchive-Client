@@ -7,6 +7,7 @@ export const MEDIA_PROVIDER_LABELS: Record<MediaProvider, string> = {
   googleDrive: "Google Drive",
   dropbox: "Dropbox",
   gofile: "GoFile",
+  nextcloud: "Nextcloud",
   external: "External",
 };
 

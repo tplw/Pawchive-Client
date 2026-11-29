@@ -67,6 +67,29 @@ fn provider_url_regex() -> &'static Regex {
     })
 }
 
+/// Nextcloud share links have no media extension and can live on any host, so
+/// they need their own extraction pass. The shape is validated again by the
+/// Nextcloud parser, which rejects ordinary short links and known providers.
+fn nextcloud_share_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r#"(?i)(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?(?:/[^\s"'<>]*?)?/(?:index\.php/)?s/[a-z0-9][a-z0-9_-]{5,127}(?:/download)?(?:\?[^\s"'<>]*)?"#,
+        )
+        .expect("valid Nextcloud share link regex")
+    })
+}
+
+fn nextcloud_public_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r#"(?i)(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?/[^\s"'<>]*?public\.php\?[^\s"'<>]*\bt=[a-z0-9][a-z0-9_-]{5,127}[^\s"'<>]*"#,
+        )
+        .expect("valid Nextcloud legacy share link regex")
+    })
+}
+
 fn normalize(raw: &str) -> Option<String> {
     let trimmed = raw
         .trim()
@@ -182,6 +205,21 @@ pub fn extract(text: &str) -> Vec<String> {
             out.push(url);
         }
     }
+    // Nextcloud is self-hosted and its share links have no media extension.
+    // Parse them after the other providers so a known host keeps its label.
+    for regex in [nextcloud_share_regex(), nextcloud_public_regex()] {
+        for found in regex.find_iter(text) {
+            let Some(url) = normalize(found.as_str()) else {
+                continue;
+            };
+            if crate::infra::providers::remote::nextcloud::parse_share_link(&url).is_none() {
+                continue;
+            }
+            if seen.insert(url.clone()) {
+                out.push(url);
+            }
+        }
+    }
     out
 }
 
@@ -271,6 +309,34 @@ mod tests {
                 "https://www.dropbox.com/scl/fo/v3teqrul0cdj39h4qx0qi/AAdv5rFTPe_stegmWciLKAU?rlkey=l44stxjfakh693kmgu2ei6je9&st=5667umju&dl=0"
                     .to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn extracts_nextcloud_share_links() {
+        let text = r#"
+            <a href="https://cloud.example.com/s/abcdef123456">share</a>
+            <a href="https://cloud.example.com/nextcloud/index.php/s/abcdef123456/download?path=%2Fclip.mp4">file</a>
+            <a href="https://cloud.example.com/public.php?service=files&t=abcdef123456">legacy</a>
+            <a href="https://www.dropbox.com/foo/s/abcdef123456">dropbox</a>
+            <a href="https://example.com/s/short">short</a>
+        "#;
+        assert_eq!(
+            extract(text),
+            vec![
+                "https://cloud.example.com/nextcloud/index.php/s/abcdef123456/download?path=%2Fclip.mp4"
+                    .to_string(),
+                "https://cloud.example.com/s/abcdef123456".to_string(),
+                "https://cloud.example.com/public.php?service=files&t=abcdef123456".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn extracts_scheme_less_nextcloud_links() {
+        assert_eq!(
+            extract("cloud.example.com/s/abcdef123456"),
+            vec!["https://cloud.example.com/s/abcdef123456".to_string()]
         );
     }
 

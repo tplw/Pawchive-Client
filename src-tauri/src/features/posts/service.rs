@@ -973,6 +973,14 @@ mod tests {
             "https://www.dropbox.com/s/abc/clip",
             MediaKind::Other,
         ));
+        assert!(needs(
+            "https://cloud.example.com/s/abcdef123456",
+            MediaKind::Other,
+        ));
+        assert!(!needs(
+            "https://cloud.example.com/s/abcdef123456?path=%2Fclip.mp4",
+            MediaKind::Video,
+        ));
         assert!(!needs(
             "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view",
             MediaKind::Image,

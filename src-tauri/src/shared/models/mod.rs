@@ -318,6 +318,31 @@ mod tests {
     }
 
     #[test]
+    fn includes_nextcloud_share_links_in_posts() {
+        let cfg = crate::shared::config::PawchiveConfig::default();
+        let post = Post {
+            id: "1".into(),
+            service: "patreon".into(),
+            user: "2".into(),
+            title: "Nextcloud share".into(),
+            content: r#"<p><a href="https://cloud.example.com/s/abcdef123456">share</a></p>"#
+                .into(),
+            ..Default::default()
+        };
+        let files = post.all_files_including_direct();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "nextcloud-abcdef123456");
+        assert_eq!(files[0].path, "https://cloud.example.com/s/abcdef123456");
+        let attachment = Attachment::new(&cfg, &files[0]).unwrap();
+        assert_eq!(attachment.kind, MediaKind::Other);
+        assert_eq!(
+            attachment.provider,
+            crate::infra::providers::MediaProvider::Nextcloud
+        );
+        assert!(attachment.needs_kind_resolution());
+    }
+
+    #[test]
     fn marks_external_provider_attachments_as_resolving() {
         let cfg = crate::shared::config::PawchiveConfig::default();
         let cases = [

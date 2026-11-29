@@ -1,7 +1,8 @@
 import { api } from "../api";
 import { isAppError } from "./constants";
+import { isNextcloudShareUrl } from "./providerUrls";
 
-export type ProviderPasswordProvider = "mega" | "proton";
+export type ProviderPasswordProvider = "mega" | "proton" | "nextcloud";
 
 export interface ProviderPasswordRequest {
   url: string;
@@ -84,6 +85,9 @@ export function providerForPasswordUrl(
     if (/^(?:www\.)?mega\.(?:nz|co\.nz|io)$/.test(host)) {
       return "mega";
     }
+    if (isNextcloudShareUrl(url)) {
+      return "nextcloud";
+    }
   } catch {
     // Fall through to the provider carried by the structured error.
   }
@@ -93,6 +97,7 @@ export function providerForPasswordUrl(
 function providerFromError(value: string | undefined): ProviderPasswordProvider | null {
   const normalized = value?.toLowerCase() ?? "";
   if (normalized.includes("proton")) return "proton";
+  if (normalized.includes("nextcloud")) return "nextcloud";
   if (normalized.includes("mega")) return "mega";
   return null;
 }

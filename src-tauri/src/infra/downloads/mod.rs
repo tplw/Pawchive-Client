@@ -606,6 +606,10 @@ pub async fn download_playlist(
             state.proton.unlock(&item.media_url).await?;
         } else if crate::infra::providers::mega::password_key(&item.media_url).is_some() {
             state.mega.unlock(&item.media_url).await?;
+        } else if crate::infra::providers::remote::nextcloud::password_key(&item.media_url)
+            .is_some()
+        {
+            state.remote.unlock_nextcloud(&item.media_url).await?;
         }
     }
     let mut count = 0u64;
@@ -643,6 +647,7 @@ pub async fn download_playlist(
 fn map_locked_attachment(attachment: &Attachment) -> AppError {
     let provider = match attachment.provider {
         crate::infra::providers::MediaProvider::Proton => "Proton Drive",
+        crate::infra::providers::MediaProvider::Nextcloud => "Nextcloud",
         _ => "MEGA",
     };
     AppError::PasswordRequired {

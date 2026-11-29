@@ -19,6 +19,7 @@ pub enum MediaProvider {
     GoogleDrive,
     Dropbox,
     Gofile,
+    Nextcloud,
     External,
 }
 
@@ -31,13 +32,15 @@ impl MediaProvider {
             Self::GoogleDrive => "googleDrive",
             Self::Dropbox => "dropbox",
             Self::Gofile => "gofile",
+            Self::Nextcloud => "nextcloud",
             Self::External => "external",
         }
     }
 }
 
 /// Classify a media URL by its host. Relative archive paths are Pawchive
-/// files, and unknown HTTPS hosts are labelled as external.
+/// files, and unknown HTTPS hosts are labelled as external. Nextcloud is
+/// self-hosted, so its share-link path is the classifier.
 pub fn provider_for_url(raw: &str) -> MediaProvider {
     let raw = raw.trim();
     if raw.is_empty() || (!raw.starts_with("https://") && !raw.starts_with("http://")) {
@@ -46,13 +49,23 @@ pub fn provider_for_url(raw: &str) -> MediaProvider {
     let Ok(url) = url::Url::parse(raw) else {
         return MediaProvider::External;
     };
-    provider_for_host(url.host_str().unwrap_or_default())
+    let provider = provider_for_host(url.host_str().unwrap_or_default());
+    if provider != MediaProvider::External {
+        return provider;
+    }
+    if remote::nextcloud::parse_share_link(raw).is_some() {
+        MediaProvider::Nextcloud
+    } else {
+        MediaProvider::External
+    }
 }
 
 /// Stable password-store key for a provider link, if that provider uses
 /// passwords at all.
 pub fn password_key(raw: &str) -> Option<String> {
-    proton::password_key(raw).or_else(|| mega::password_key(raw))
+    proton::password_key(raw)
+        .or_else(|| mega::password_key(raw))
+        .or_else(|| remote::nextcloud::password_key(raw))
 }
 
 pub fn provider_for_host(host: &str) -> MediaProvider {
@@ -147,7 +160,23 @@ mod tests {
             MediaProvider::Gofile
         );
         assert_eq!(
+            provider_for_url("https://cloud.example.com/s/abcdef123456"),
+            MediaProvider::Nextcloud
+        );
+        assert_eq!(
+            provider_for_url("https://cloud.example.com/index.php/s/abcdef123456?path=%2Fclip.mp4"),
+            MediaProvider::Nextcloud
+        );
+        assert_eq!(
+            provider_for_url("https://cloud.example.com/public.php?service=files&t=abcdef123456"),
+            MediaProvider::Nextcloud
+        );
+        assert_eq!(
             provider_for_url("https://cdn.example.com/clip.mp4"),
+            MediaProvider::External
+        );
+        assert_eq!(
+            provider_for_url("https://cdn.example.com/photos/abcdef123456"),
             MediaProvider::External
         );
     }

@@ -1,7 +1,10 @@
 mod gofile;
 
+pub(crate) mod nextcloud;
+
 use gofile::{pick_gofile_file, GofileResolver};
 
+use crate::infra::provider_passwords::ProviderPasswords;
 use crate::infra::providers::{provider_for_url, MediaProvider};
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::MediaKind;
@@ -10,7 +13,7 @@ use regex::Regex;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
@@ -78,18 +81,26 @@ impl<T> Timed<T> {
     }
 }
 
-/// Shared resolver and short-lived cache for Google Drive, Dropbox and GoFile.
+/// Shared resolver and short-lived cache for Google Drive, Dropbox, GoFile
+/// and Nextcloud.
 pub struct RemoteResolver {
     client: reqwest::Client,
     gofile: GofileResolver,
+    passwords: Arc<ProviderPasswords>,
     cache: Mutex<HashMap<String, Timed<RemoteMedia>>>,
 }
 
 impl RemoteResolver {
+    #[cfg(test)]
     pub fn new(client: reqwest::Client) -> Self {
+        Self::with_passwords(client, Arc::new(ProviderPasswords::in_memory()))
+    }
+
+    pub fn with_passwords(client: reqwest::Client, passwords: Arc<ProviderPasswords>) -> Self {
         Self {
             gofile: GofileResolver::new(client.clone()),
             client,
+            passwords,
             cache: Mutex::new(HashMap::new()),
         }
     }
@@ -125,6 +136,23 @@ impl RemoteResolver {
             );
         }
         Ok(media)
+    }
+
+    /// Validate a password-protected Nextcloud share without starting
+    /// playback. The frontend uses this before queueing a playlist.
+    pub async fn unlock_nextcloud(&self, raw: &str) -> AppResult<()> {
+        nextcloud::unlock(&self.client, &self.passwords, raw).await
+    }
+
+    /// Drop cached media for a Nextcloud share after its password changes.
+    /// Cached entries carry the old Authorization header, so reusing them
+    /// would keep failing until the cache expires.
+    pub async fn clear_nextcloud_cache(&self, raw: &str) {
+        let Some(key) = nextcloud::password_key(raw) else {
+            return;
+        };
+        let mut cache = self.cache.lock().await;
+        cache.retain(|url, _| nextcloud::password_key(url).as_deref() != Some(key.as_str()));
     }
 
     async fn resolve_uncached(&self, raw: &str) -> AppResult<RemoteMedia> {
@@ -218,6 +246,9 @@ impl RemoteResolver {
                     "Proton Drive links are resolved by the Proton resolver".into(),
                 ))
             }
+            MediaProvider::Nextcloud => {
+                return nextcloud::resolve(&self.client, &self.passwords, raw).await
+            }
         };
 
         let direct_url = validate_media_remote_url(&direct_url)?.to_string();
@@ -271,9 +302,10 @@ fn folder_file_attachment(
     }
 }
 
-/// Expand public Google Drive, MEGA and Proton Drive folder links into
-/// individual file attachments. Failures keep the folder link visible (and
-/// marked preview-only so the UI does not offer a download that cannot work).
+/// Expand public Google Drive, Dropbox, GoFile, Nextcloud, MEGA and Proton
+/// Drive folder links into individual file attachments. Failures keep the
+/// folder link visible (and marked preview-only so the UI does not offer a
+/// download that cannot work).
 pub async fn expand_folders(
     mega: &crate::infra::providers::mega::MegaResolver,
     proton: &crate::infra::providers::proton::ProtonResolver,
@@ -355,6 +387,46 @@ pub async fn expand_folders(
                     // provider error on demand.
                     expanded.push(attachment);
                     continue;
+                }
+            }
+        }
+        if let Some(share) = nextcloud::parse_share_link(&attachment.url) {
+            match nextcloud::expand(remote.client(), &remote.passwords, &share).await {
+                Ok(nextcloud::NextcloudExpansion::File(file)) => {
+                    attachment.name = crate::shared::security::safe_filename(&file.name);
+                    attachment.ext = crate::shared::security::file_extension(&attachment.name);
+                    attachment.kind = file.kind;
+                    attachment.provider = MediaProvider::Nextcloud;
+                }
+                Ok(nextcloud::NextcloudExpansion::Folder(files)) if !files.is_empty() => {
+                    for file in files {
+                        let name = crate::shared::security::safe_filename(&file.name);
+                        if name.is_empty() || !seen_urls.insert(file.url.clone()) {
+                            continue;
+                        }
+                        let mut child =
+                            folder_file_attachment(file.url, name, MediaProvider::Nextcloud);
+                        child.kind = file.kind;
+                        expanded.push(child);
+                    }
+                    continue;
+                }
+                Ok(nextcloud::NextcloudExpansion::Folder(_)) => {
+                    attachment.name = "Nextcloud folder".into();
+                    attachment.kind = crate::shared::models::MediaKind::Other;
+                    attachment.preview_only = true;
+                    expanded.push(attachment);
+                    continue;
+                }
+                Err(AppError::PasswordRequired { .. }) => {
+                    attachment.name = "Nextcloud password-protected link".into();
+                    attachment.kind = crate::shared::models::MediaKind::Other;
+                    attachment.provider = MediaProvider::Nextcloud;
+                    attachment.locked = true;
+                }
+                Err(_) => {
+                    // Leave the original link visible so opening the post can
+                    // report the provider error instead of dropping it.
                 }
             }
         }
@@ -449,6 +521,7 @@ pub fn needs_resolution(raw: &str) -> bool {
         MediaProvider::GoogleDrive
             | MediaProvider::Dropbox
             | MediaProvider::Gofile
+            | MediaProvider::Nextcloud
             | MediaProvider::Proton
     )
 }
@@ -543,6 +616,7 @@ fn provider_label(provider: MediaProvider) -> &'static str {
         MediaProvider::GoogleDrive => "Google Drive",
         MediaProvider::Dropbox => "Dropbox",
         MediaProvider::Gofile => "GoFile",
+        MediaProvider::Nextcloud => "Nextcloud",
         MediaProvider::Mega => "MEGA",
         MediaProvider::Proton => "Proton Drive",
         MediaProvider::Pawchive => "Pawchive",
@@ -1130,6 +1204,45 @@ fn percent_decode(raw: &str) -> String {
 mod tests {
     use super::gofile::{extract_website_secret, pick_gofile_file};
     use super::*;
+
+    #[tokio::test]
+    async fn clears_only_the_changed_nextcloud_share_cache() {
+        let remote = RemoteResolver::new(reqwest::Client::new());
+        let media = |url: &str| RemoteMedia {
+            provider: MediaProvider::Nextcloud,
+            url: url.to_string(),
+            name: "clip.mp4".into(),
+            size: 1,
+            content_type: "video/mp4".into(),
+            kind: MediaKind::Video,
+            headers: Vec::new(),
+            etag: "\"x\"".into(),
+        };
+        {
+            let mut cache = remote.cache.lock().await;
+            for url in [
+                "https://cloud.example.com/s/abcdef123456",
+                "https://cloud.example.com/s/abcdef123456?path=%2Fone.mp4",
+                "https://cloud.example.com/s/fedcba654321",
+            ] {
+                cache.insert(
+                    url.to_string(),
+                    Timed {
+                        value: media(url),
+                        at: Instant::now(),
+                    },
+                );
+            }
+        }
+
+        remote
+            .clear_nextcloud_cache("https://cloud.example.com/index.php/s/abcdef123456/download")
+            .await;
+
+        let cache = remote.cache.lock().await;
+        assert_eq!(cache.len(), 1);
+        assert!(cache.contains_key("https://cloud.example.com/s/fedcba654321"));
+    }
 
     #[tokio::test]
     async fn marks_password_protected_mega_links_locked() {

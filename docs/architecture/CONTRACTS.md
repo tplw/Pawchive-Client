@@ -93,12 +93,14 @@ Changing any shape requires an explicit migration.
 
 ## Media and persistence contracts
 
-- Provider order: MEGA, then Google Drive/Dropbox/GoFile, then direct Pawchive
-  URLs.
+- Provider order: MEGA, Proton Drive, then Google Drive, Dropbox, GoFile and
+  Nextcloud, then direct Pawchive URLs.
 - Deferred attachments without a path or signed URL are not real media.
 - Provider folders expand into individual file attachments. Dropbox expands
   public `/scl/fo/` folder roots; nested Dropbox folders are skipped. GoFile
-  folders are walked recursively with pagination.
+  folders are walked recursively with pagination. Nextcloud public shares use
+  the modern `/public.php/dav/files/<token>` endpoint and fall back to
+  `/public.php/webdav`; folders are walked recursively up to eight levels.
 - Loopback media URLs support HTTP Range, HEAD, ETag and provider headers.
 - Cache directory: `app_data/media-cache`; hashed filenames, atomic `.part-*`
   writes, size pruning.

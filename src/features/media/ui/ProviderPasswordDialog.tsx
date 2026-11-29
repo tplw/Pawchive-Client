@@ -6,7 +6,7 @@ import {
   type ProviderPasswordRequest,
 } from "../../../shared/lib/providerPasswords";
 
-/** Global dialog for MEGA and Proton link passwords. Mounted once by App. */
+/** Global dialog for MEGA, Proton Drive and Nextcloud link passwords. Mounted once by App. */
 export function ProviderPasswordDialog() {
   const [request, setRequest] = useState<ProviderPasswordRequest | null>(null);
   const [password, setPassword] = useState("");
@@ -29,7 +29,12 @@ export function ProviderPasswordDialog() {
     return () => window.clearTimeout(timer);
   }, [request]);
 
-  const providerName = request?.provider === "proton" ? "Proton Drive" : "MEGA";
+  const providerName =
+    request?.provider === "proton"
+      ? "Proton Drive"
+      : request?.provider === "nextcloud"
+        ? "Nextcloud"
+        : "MEGA";
   const submit = () => {
     if (!request || password.length === 0) return;
     resolveProviderPassword({ password, remember });
@@ -43,7 +48,9 @@ export function ProviderPasswordDialog() {
       description={
         request?.provider === "proton"
           ? "This Proton Drive link has a custom password."
-          : "This MEGA link is protected by a password."
+          : request?.provider === "nextcloud"
+            ? "This Nextcloud share is protected by a password."
+            : "This MEGA link is protected by a password."
       }
       footer={
         <>

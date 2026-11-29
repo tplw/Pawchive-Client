@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Passwords for MEGA and Proton public links.
+/// Passwords for MEGA, Proton Drive and Nextcloud public links.
 ///
 /// Session-only passwords stay in memory. Remembered passwords are written to
 /// a small app-data JSON file with owner-only permissions on Unix. A wrong

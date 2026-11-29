@@ -1,4 +1,5 @@
 import type { MediaProvider } from "../../../shared/types";
+import { isNextcloudShareUrl } from "../../../shared/lib/providerUrls";
 
 const MEGA_FILE_PATTERN =
   /^https:\/\/(?:www\.)?mega\.(?:nz|co\.nz|io)\/(?:file\/[a-z0-9_-]+#|#![a-z0-9_-]+!)/i;
@@ -18,7 +19,8 @@ export function needsMediaResolution(url: string): boolean {
     provider === "proton" ||
     provider === "googleDrive" ||
     provider === "dropbox" ||
-    provider === "gofile"
+    provider === "gofile" ||
+    provider === "nextcloud"
   );
 }
 
@@ -55,6 +57,9 @@ export function providerForUrl(url: string): MediaProvider {
   }
   if (host === "gofile.io" || host.endsWith(".gofile.io")) {
     return "gofile";
+  }
+  if (isNextcloudShareUrl(url)) {
+    return "nextcloud";
   }
   return "external";
 }

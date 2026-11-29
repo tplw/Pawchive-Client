@@ -230,8 +230,8 @@ Frontend rules:
 - Pagination: 50 posts and 60 creators per page. Search requires at least 3
   characters.
 - Provider labels and classifier values: `pawchive`, `mega`, `proton`,
-  `googleDrive`, `dropbox`, `gofile`, `external`. Keep the existing provider
-  order in UI and filters.
+  `googleDrive`, `dropbox`, `gofile`, `nextcloud`, `external`. Keep the
+  existing provider order in UI and filters.
 - `Attachment.locked` means the provider link needs a password.
   `Attachment.resolving` means provider metadata is still loading.
 - Post detail uses two passes. `get_post` returns fast attachments with
@@ -251,7 +251,7 @@ App data contains:
 | File or directory | Purpose |
 | --- | --- |
 | `pawchive.sqlite3` | Settings, creator index, playlists, downloads, progress |
-| `provider-passwords.json` | Remembered MEGA and Proton passwords, 0600 on Unix |
+| `provider-passwords.json` | Remembered MEGA, Proton and Nextcloud passwords, 0600 on Unix |
 | `account.json` | Optional Pawchive account session |
 | `media-cache/` | Hashed media cache with atomic temporary files |
 | `downloads/` | Default desktop download folder |
@@ -282,6 +282,16 @@ server. Do not give a provider page URL directly to `<video>`.
 - GoFile: file links resolve to a loopback URL. Folder shares are walked
   recursively with pagination so nested media becomes individual attachments,
   each resolved through `https://gofile.io/d/<file id>`.
+- Nextcloud and ownCloud: public share links (`/s/<token>`,
+  `/index.php/s/<token>` and legacy `/public.php?service=files&t=<token>`)
+  resolve through public WebDAV. The modern
+  `/public.php/dav/files/<token>` endpoint uses `anonymous` as the Basic auth
+  username; legacy `/public.php/webdav` uses the share token. Every PROPFIND
+  sends `X-Requested-With: XMLHttpRequest`. Folder shares, `?path=` and `?dir=`
+  subpaths, and password-protected shares are supported. The host is
+  self-hosted, so all requests still go through the media client's public DNS
+  guard and HTTPS redirect policy, and WebDAV hrefs must stay on the share
+  host.
 - Direct HTTPS media links in post text or embeds are extracted and validated
   in Rust.
 - The loopback server supports GET, HEAD, Range, ETag and provider headers.

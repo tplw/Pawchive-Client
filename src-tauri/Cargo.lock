@@ -3784,6 +3784,7 @@ dependencies = [
  "objc2-user-notifications",
  "pbkdf2",
  "proton-drive-rs",
+ "quick-xml",
  "regex",
  "reqwest 0.12.28",
  "rusqlite",

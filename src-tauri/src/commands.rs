@@ -618,21 +618,27 @@ pub async fn set_provider_password(
     remember: bool,
 ) -> AppResult<()> {
     let st = st(&state);
+    let cache_state = st.clone();
     let key = crate::infra::providers::password_key(&url)
         .ok_or_else(|| AppError::Validation("this link does not use a provider password".into()))?;
-    blocking(move || st.passwords.set(&key, &password, remember)).await
+    blocking(move || st.passwords.set(&key, &password, remember)).await?;
+    cache_state.remote.clear_nextcloud_cache(&url).await;
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn forget_provider_password(state: State<'_, AppState>, url: String) -> AppResult<()> {
     let st = st(&state);
+    let cache_state = st.clone();
     let key = crate::infra::providers::password_key(&url)
         .ok_or_else(|| AppError::Validation("this link does not use a provider password".into()))?;
     blocking(move || {
         st.passwords.remove(&key);
         Ok(())
     })
-    .await
+    .await?;
+    cache_state.remote.clear_nextcloud_cache(&url).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -643,6 +649,9 @@ pub async fn unlock_provider_link(state: State<'_, AppState>, url: String) -> Ap
     }
     if crate::infra::providers::mega::password_key(&url).is_some() {
         return st.mega.unlock(&url).await;
+    }
+    if crate::infra::providers::remote::nextcloud::password_key(&url).is_some() {
+        return st.remote.unlock_nextcloud(&url).await;
     }
     Ok(())
 }

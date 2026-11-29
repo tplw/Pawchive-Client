@@ -4,6 +4,7 @@ import type {
   PlaylistItem,
   QueueItem,
 } from "../../../shared/types";
+import { providerForUrl } from "../../media/model/providers";
 
 export {
   isMegaFileUrl,
@@ -38,6 +39,11 @@ export function playbackProgressKey(item: Pick<QueueItem, "url" | "filePath">): 
       if (url.hostname === "drive.proton.me") {
         // Every file in a Proton share uses the same `/urls/<token>` path, so
         // the child node query is what keeps their resume positions distinct.
+        return `${url.hostname}${url.pathname}${url.search}`;
+      }
+      if (providerForUrl(item.url) === "nextcloud") {
+        // Nextcloud child links keep the same share path and differ by the
+        // `path` query, so the query must stay in the resume key.
         return `${url.hostname}${url.pathname}${url.search}`;
       }
       if (

@@ -243,6 +243,10 @@ impl Post {
                 safe_filename("Dropbox folder")
             } else if let Some(id) = crate::infra::providers::remote::gofile_content_id(&raw) {
                 safe_filename(&format!("gofile-{id}"))
+            } else if let Some(share) =
+                crate::infra::providers::remote::nextcloud::parse_share_link(&raw)
+            {
+                safe_filename(&format!("nextcloud-{}", share.token))
             } else {
                 let file_name = path.rsplit('/').next().unwrap_or("media");
                 safe_filename(file_name)

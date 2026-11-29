@@ -6,6 +6,7 @@ export type MediaProvider =
   | "googleDrive"
   | "dropbox"
   | "gofile"
+  | "nextcloud"
   | "external";
 export type Service = "patreon" | "fanbox" | "discord" | string;
 

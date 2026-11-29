@@ -111,9 +111,12 @@ pub fn run() {
             let proton = std::sync::Arc::new(
                 crate::infra::providers::proton::ProtonResolver::with_passwords(passwords.clone()),
             );
-            let remote = std::sync::Arc::new(crate::infra::providers::remote::RemoteResolver::new(
-                http.clone(),
-            ));
+            let remote = std::sync::Arc::new(
+                crate::infra::providers::remote::RemoteResolver::with_passwords(
+                    http.clone(),
+                    passwords.clone(),
+                ),
+            );
 
             let account = std::fs::read_to_string(data_dir.join("account.json"))
                 .ok()

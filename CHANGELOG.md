@@ -8,6 +8,11 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Nextcloud public share links now play and download. File and folder shares,
+  password-protected shares and installations under a subdirectory are
+  supported through the public WebDAV endpoints, with folders walked
+  recursively. The existing password prompt remembers Nextcloud share
+  passwords.
 - Playlists have an Edit mode for reordering items with up/down controls and
   removing media without leaving the playlist. Order is saved in SQLite and
   survives restarts.

@@ -154,4 +154,32 @@ describe("provider password prompts", () => {
     ]);
     unsubscribe();
   });
+
+  it("prompts for a Nextcloud share password", async () => {
+    vi.mocked(api.setProviderPassword).mockResolvedValue(undefined);
+    const url = "https://cloud.example.com/s/abcdef123456";
+    const seen: ProviderPasswordRequest[] = [];
+    const unsubscribe = subscribeProviderPassword((request) => {
+      if (!request) return;
+      seen.push(request);
+      resolveProviderPassword({ password: "share password", remember: true });
+    });
+
+    let attempts = 0;
+    const result = await withProviderPassword(url, async () => {
+      attempts += 1;
+      if (attempts === 1) throw passwordError(url, "Nextcloud");
+      return "opened";
+    });
+
+    expect(result).toBe("opened");
+    expect(seen).toHaveLength(1);
+    expect(seen[0].provider).toBe("nextcloud");
+    expect(api.setProviderPassword).toHaveBeenCalledWith(
+      url,
+      "share password",
+      true,
+    );
+    unsubscribe();
+  });
 });

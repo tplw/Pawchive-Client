@@ -57,6 +57,19 @@ describe("playback progress key", () => {
     expect(first).not.toBe(second);
     expect(first).toContain("pawchive_node=vol~one");
   });
+
+  it("keeps Nextcloud files from the same share separate", () => {
+    const first = playbackProgressKey({
+      url: "https://cloud.example.com/s/abcdef123456?path=%2Fone.mp4",
+      filePath: "https://cloud.example.com/s/abcdef123456?path=%2Fone.mp4",
+    });
+    const second = playbackProgressKey({
+      url: "https://cloud.example.com/s/abcdef123456?path=%2Ftwo.mp4",
+      filePath: "https://cloud.example.com/s/abcdef123456?path=%2Ftwo.mp4",
+    });
+    expect(first).not.toBe(second);
+    expect(first).toContain("path=%2Fone.mp4");
+  });
 });
 
 describe("MEGA links", () => {
@@ -108,6 +121,14 @@ describe("provider resolution", () => {
     expect(
       needsMediaResolution("https://drive.proton.me/urls/abc#password"),
     ).toBe(true);
+    expect(
+      needsMediaResolution("https://cloud.example.com/s/abcdef123456"),
+    ).toBe(true);
+    expect(
+      needsMediaResolution(
+        "https://cloud.example.com/public.php?service=files&t=abcdef123456",
+      ),
+    ).toBe(true);
   });
 
   it("classifies Proton share and child links", () => {
@@ -129,5 +150,27 @@ describe("provider resolution", () => {
       needsMediaResolution("https://file.pawchive.pw/data/aa/clip.mp4"),
     ).toBe(false);
     expect(needsMediaResolution("https://cdn.example.com/clip.mp4")).toBe(false);
+  });
+
+  it("classifies Nextcloud share and child links", () => {
+    expect(providerForUrl("https://cloud.example.com/s/abcdef123456")).toBe(
+      "nextcloud",
+    );
+    expect(
+      providerForUrl(
+        "https://cloud.example.com/nextcloud/index.php/s/abcdef123456/download?path=%2Fclip.mp4",
+      ),
+    ).toBe("nextcloud");
+    expect(
+      providerForUrl(
+        "https://cloud.example.com/public.php?service=files&t=abcdef123456",
+      ),
+    ).toBe("nextcloud");
+    expect(
+      providerForUrl("https://cloud.example.com/photos/abcdef123456"),
+    ).toBe("external");
+    expect(providerForUrl("https://www.dropbox.com/s/abcdef123456")).toBe(
+      "dropbox",
+    );
   });
 });

@@ -10,7 +10,7 @@ Make the code easy to understand without losing any core function:
 - browsing, creator profiles, posts, search and filters
 - playback, queue, image viewer and progress
 - downloads, retries, playlists, caching and transcoding
-- MEGA, Proton Drive, Google Drive, Dropbox and GoFile media
+- MEGA, Proton Drive, Google Drive, Dropbox, GoFile and Nextcloud media
 - settings, creator filters, blocked creators, account and updates
 
 The rebuild is incremental. Working behavior is never deleted before its replacement
