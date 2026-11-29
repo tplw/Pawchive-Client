@@ -324,7 +324,9 @@ needed, tests and docs. Do not reorder existing providers.
 - Linux `.deb` and `.rpm` recommend GStreamer plugins. The AppImage bundles the
   media framework.
 - Transcoding is desktop-only and requires `ffmpeg` on `PATH` or in a common
-  install folder.
+  install folder. It remuxes compatible streams first and prefers platform
+  hardware H.264 encoders; no codec library is bundled. Mobile relies on the
+  operating system's webview codecs.
 
 ### Android
 

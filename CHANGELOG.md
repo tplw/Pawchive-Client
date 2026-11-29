@@ -48,6 +48,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Desktop playback conversion now remuxes compatible MKV/AVI streams into MP4
+  before re-encoding, keeps HEVC copyable on Apple platforms, preserves H.264
+  video while converting only incompatible audio, and prefers VideoToolbox,
+  NVENC, QSV or AMF for H.264 transcodes. It uses the existing system ffmpeg;
+  no decoder or codec library is bundled. The setting is now labelled
+  **Convert unsupported media**.
 - GoFile shares with nested folders or more than 100 entries now walk every
   subfolder and page, so their media appears as individual attachments instead
   of one unavailable `gofile-...` row. Google Drive folder walks also go eight

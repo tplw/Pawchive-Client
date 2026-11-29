@@ -284,8 +284,8 @@ export function SettingsPage() {
                 onChange={(checked) =>
                   void saveSettings({ transcodeMedia: checked })
                 }
-                label="Transcode unsupported media"
-                description="Use ffmpeg to convert incompatible video/audio for playback."
+                label="Convert unsupported media"
+                description="Use the system ffmpeg to remux compatible files or hardware-transcode incompatible video/audio."
               />
             ) : null}
           </div>

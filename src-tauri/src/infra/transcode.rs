@@ -145,6 +145,256 @@ fn parse_timecode(value: &str) -> Option<f64> {
     Some(hours * 3600.0 + minutes * 60.0 + seconds)
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct MediaProbe {
+    video: Option<String>,
+    audio: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MediaPlan {
+    Copy,
+    CopyVideoTranscodeAudio,
+    CopyAudio,
+    Transcode,
+    TranscodeAudio,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum H264Encoder {
+    VideoToolbox,
+    Nvenc,
+    Qsv,
+    Amf,
+    Libx264,
+}
+
+fn parse_media_probe(raw: &[u8]) -> Option<MediaProbe> {
+    let value: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let streams = value.get("streams")?.as_array()?;
+    let mut probe = MediaProbe::default();
+    for stream in streams {
+        let kind = stream
+            .get("codec_type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let codec = stream
+            .get("codec_name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if kind == "video"
+            && probe.video.is_none()
+            && !matches!(codec, "mjpeg" | "png" | "bmp" | "gif")
+        {
+            probe.video = Some(codec.to_string());
+        } else if kind == "audio" && probe.audio.is_none() {
+            probe.audio = Some(codec.to_string());
+        }
+    }
+    Some(probe)
+}
+
+async fn probe_media(ffprobe: &Path, input: &Path) -> Option<MediaProbe> {
+    let output = Command::new(ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,codec_name",
+            "-of",
+            "json",
+        ])
+        .arg(input)
+        .output()
+        .await
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_media_probe(&output.stdout)
+}
+
+fn media_plan(probe: &MediaProbe, apple: bool) -> MediaPlan {
+    let video_copyable = match probe.video.as_deref() {
+        Some("h264") => true,
+        Some("hevc") => apple,
+        Some(_) => false,
+        None => false,
+    };
+    let audio_copyable = matches!(probe.audio.as_deref(), None | Some("aac") | Some("mp3"));
+    match (probe.video.as_deref(), probe.audio.as_deref()) {
+        (Some(_), _) if !video_copyable => MediaPlan::Transcode,
+        (Some(_), _) if audio_copyable => MediaPlan::Copy,
+        (Some(_), _) => MediaPlan::CopyVideoTranscodeAudio,
+        (None, Some(_)) if audio_copyable => MediaPlan::CopyAudio,
+        (None, Some(_)) => MediaPlan::TranscodeAudio,
+        (None, None) => MediaPlan::Transcode,
+    }
+}
+
+fn select_h264_encoder(encoders: &str, apple: bool, windows: bool) -> H264Encoder {
+    if apple && encoders.contains("h264_videotoolbox") {
+        return H264Encoder::VideoToolbox;
+    }
+    if windows {
+        for (name, encoder) in [
+            ("h264_nvenc", H264Encoder::Nvenc),
+            ("h264_qsv", H264Encoder::Qsv),
+            ("h264_amf", H264Encoder::Amf),
+        ] {
+            if encoders.contains(name) {
+                return encoder;
+            }
+        }
+    }
+    H264Encoder::Libx264
+}
+
+fn h264_encoder_args(encoder: H264Encoder) -> &'static [&'static str] {
+    match encoder {
+        H264Encoder::VideoToolbox => &["-c:v", "h264_videotoolbox", "-b:v", "6M"],
+        H264Encoder::Nvenc => &["-c:v", "h264_nvenc", "-b:v", "6M"],
+        H264Encoder::Qsv => &["-c:v", "h264_qsv", "-b:v", "6M"],
+        H264Encoder::Amf => &["-c:v", "h264_amf", "-b:v", "6M"],
+        H264Encoder::Libx264 => &[
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+        ],
+    }
+}
+
+fn plan_args(plan: MediaPlan, hevc: bool, encoder: H264Encoder) -> Vec<&'static str> {
+    let mut args = Vec::new();
+    match plan {
+        MediaPlan::Copy => args.extend(["-c", "copy"]),
+        MediaPlan::CopyVideoTranscodeAudio => {
+            args.extend(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"])
+        }
+        MediaPlan::CopyAudio => args.extend(["-vn", "-c:a", "copy"]),
+        MediaPlan::TranscodeAudio => args.extend(["-vn", "-c:a", "aac", "-b:a", "192k"]),
+        MediaPlan::Transcode => {
+            args.extend(h264_encoder_args(encoder));
+            args.extend(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
+        }
+    }
+    if hevc && matches!(plan, MediaPlan::Copy | MediaPlan::CopyVideoTranscodeAudio) {
+        args.extend(["-tag:v", "hvc1"]);
+    }
+    args.extend(["-movflags", "+faststart"]);
+    args
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_ffmpeg(
+    app: &AppHandle,
+    request_id: &Option<String>,
+    ffmpeg: &Path,
+    source: &Path,
+    output: &Path,
+    args: &[&str],
+    duration: Option<f64>,
+    token: Option<&CancellationToken>,
+) -> AppResult<()> {
+    let _ = tokio::fs::remove_file(output).await;
+    let mut command = Command::new(ffmpeg);
+    command
+        .args(["-y", "-loglevel", "error", "-i"])
+        .arg(source)
+        .args(args)
+        .args(["-progress", "pipe:1", "-nostats"])
+        .arg(output)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command
+        .spawn()
+        .map_err(|error| AppError::Io(format!("could not start ffmpeg: {error}")))?;
+    let mut was_cancelled = false;
+    if let Some(stdout) = child.stdout.take() {
+        let mut lines = BufReader::new(stdout).lines();
+        let mut last_emit = Instant::now();
+        loop {
+            let next = if let Some(token) = token {
+                tokio::select! {
+                    _ = token.cancelled() => {
+                        was_cancelled = true;
+                        break;
+                    }
+                    line = lines.next_line() => line,
+                }
+            } else {
+                lines.next_line().await
+            };
+            let Ok(Some(line)) = next else {
+                break;
+            };
+            if let Some(value) = line.strip_prefix("out_time=") {
+                if let (Some(duration), Some(seconds)) = (duration, parse_timecode(value)) {
+                    if last_emit.elapsed() >= Duration::from_millis(150) {
+                        emit(
+                            app,
+                            request_id,
+                            "transcode",
+                            Some(((seconds / duration) * 100.0).min(99.0)),
+                            None,
+                            None,
+                        );
+                        last_emit = Instant::now();
+                    }
+                }
+            } else if line == "progress=end" {
+                emit(app, request_id, "transcode", Some(100.0), None, None);
+            }
+        }
+    }
+    if was_cancelled {
+        let _ = child.kill().await;
+        return Err(AppError::Cancelled);
+    }
+    let mut wait = Box::pin(child.wait());
+    let mut wait_cancelled = false;
+    let status = if let Some(token) = token {
+        tokio::select! {
+            _ = token.cancelled() => {
+                wait_cancelled = true;
+                None
+            }
+            status = &mut wait => Some(status),
+        }
+    } else {
+        Some(wait.as_mut().await)
+    };
+    drop(wait);
+    if wait_cancelled {
+        let _ = child.kill().await;
+        return Err(AppError::Cancelled);
+    }
+    let status = status
+        .expect("wait status is set unless the request was cancelled")
+        .map_err(|error| AppError::Io(format!("could not wait for ffmpeg: {error}")))?;
+    if !status.success() {
+        return Err(AppError::Unavailable(
+            "ffmpeg could not remux or transcode this media file".into(),
+        ));
+    }
+    Ok(())
+}
+
+async fn ffmpeg_h264_encoder(ffmpeg: &Path) -> H264Encoder {
+    let output = Command::new(ffmpeg)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .await
+        .ok();
+    let encoders = output
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).to_string())
+        .unwrap_or_default();
+    select_h264_encoder(
+        &encoders,
+        cfg!(any(target_os = "macos", target_os = "ios")),
+        cfg!(target_os = "windows"),
+    )
+}
+
 pub async fn transcode_media(
     app: &AppHandle,
     state: &AppState,
@@ -335,106 +585,79 @@ pub async fn transcode_media(
         }
         emit(app, &request_id, "transcode", Some(0.0), None, None);
 
-        let duration = if let Some(ffprobe) = ffprobe_path(&ffmpeg) {
-            probe_duration(&ffprobe, &source_path).await
+        let ffprobe = ffprobe_path(&ffmpeg);
+        let duration = if let Some(ffprobe) = &ffprobe {
+            probe_duration(ffprobe, &source_path).await
         } else {
             None
         };
-        let output_arg = output.to_string_lossy().to_string();
-        let mut child = Command::new(&ffmpeg)
-            .args(["-y", "-loglevel", "error", "-i"])
-            .arg(&source_path)
-            .args([
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "23",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                "-movflags",
-                "+faststart",
-                "-progress",
-                "pipe:1",
-                "-nostats",
-            ])
-            .arg(&output_arg)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| AppError::Io(format!("could not start ffmpeg: {error}")))?;
-        let mut was_cancelled = false;
-        if let Some(stdout) = child.stdout.take() {
-            let mut lines = BufReader::new(stdout).lines();
-            let mut last_emit = Instant::now();
-            loop {
-                let next = if let Some(token) = token {
-                    tokio::select! {
-                        _ = token.cancelled() => {
-                            was_cancelled = true;
-                            break;
-                        }
-                        line = lines.next_line() => line,
-                    }
-                } else {
-                    lines.next_line().await
-                };
-                let Ok(Some(line)) = next else {
-                    break;
-                };
-                if let Some(value) = line.strip_prefix("out_time=") {
-                    if let (Some(duration), Some(seconds)) = (duration, parse_timecode(value)) {
-                        if last_emit.elapsed() >= Duration::from_millis(150) {
-                            emit(
-                                app,
-                                &request_id,
-                                "transcode",
-                                Some(((seconds / duration) * 100.0).min(99.0)),
-                                None,
-                                None,
-                            );
-                            last_emit = Instant::now();
-                        }
-                    }
-                } else if line == "progress=end" {
-                    emit(app, &request_id, "transcode", Some(100.0), None, None);
-                }
-            }
-        }
-        if was_cancelled {
-            let _ = child.kill().await;
-            return Err(AppError::Cancelled);
-        }
-        let mut wait = Box::pin(child.wait());
-        let mut wait_cancelled = false;
-        let status = if let Some(token) = token {
-            tokio::select! {
-                _ = token.cancelled() => {
-                    wait_cancelled = true;
-                    None
-                }
-                status = &mut wait => Some(status),
-            }
+        let probe = if let Some(ffprobe) = &ffprobe {
+            probe_media(ffprobe, &source_path).await
         } else {
-            Some(wait.as_mut().await)
+            None
         };
-        drop(wait);
-        if wait_cancelled {
-            let _ = child.kill().await;
-            return Err(AppError::Cancelled);
+        let apple = cfg!(any(target_os = "macos", target_os = "ios"));
+        let plan = probe
+            .as_ref()
+            .map(|probe| media_plan(probe, apple))
+            .unwrap_or(MediaPlan::Transcode);
+        let hevc = probe
+            .as_ref()
+            .and_then(|probe| probe.video.as_deref())
+            == Some("hevc");
+        let hardware = ffmpeg_h264_encoder(&ffmpeg).await;
+        let attempts: Vec<MediaPlan> = match plan {
+            MediaPlan::Copy => vec![MediaPlan::Copy, MediaPlan::Transcode],
+            MediaPlan::CopyVideoTranscodeAudio => {
+                vec![MediaPlan::CopyVideoTranscodeAudio, MediaPlan::Transcode]
+            }
+            MediaPlan::CopyAudio => vec![MediaPlan::CopyAudio, MediaPlan::TranscodeAudio],
+            MediaPlan::TranscodeAudio => vec![MediaPlan::TranscodeAudio],
+            MediaPlan::Transcode => vec![MediaPlan::Transcode],
+        };
+        let mut last_error: Option<AppError> = None;
+        let mut succeeded = false;
+        for attempt in attempts {
+            let encoders: Vec<H264Encoder> = if attempt == MediaPlan::Transcode {
+                if hardware == H264Encoder::Libx264 {
+                    vec![H264Encoder::Libx264]
+                } else {
+                    vec![hardware, H264Encoder::Libx264]
+                }
+            } else {
+                vec![H264Encoder::Libx264]
+            };
+            for encoder in encoders {
+                emit(app, &request_id, "transcode", Some(0.0), None, None);
+                let args = plan_args(attempt, hevc, encoder);
+                match run_ffmpeg(
+                    app,
+                    &request_id,
+                    &ffmpeg,
+                    &source_path,
+                    &output,
+                    &args,
+                    duration,
+                    token,
+                )
+                .await
+                {
+                    Ok(()) => {
+                        succeeded = true;
+                        break;
+                    }
+                    Err(AppError::Cancelled) => return Err(AppError::Cancelled),
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            if succeeded {
+                break;
+            }
         }
-        let status = status
-            .expect("wait status is set unless the request was cancelled")
-            .map_err(|error| AppError::Io(format!("could not wait for ffmpeg: {error}")))?;
-        if !status.success() {
-            return Err(AppError::Unavailable(
-                "ffmpeg could not transcode this media file".into(),
-            ));
+        if !succeeded {
+            return Err(last_error.unwrap_or_else(|| {
+                AppError::Unavailable("ffmpeg could not remux or transcode this media file".into())
+            }));
         }
         let output_size = tokio::fs::metadata(&output)
             .await
@@ -467,5 +690,97 @@ mod tests {
         assert_eq!(parse_timecode("00:00:01.500000"), Some(1.5));
         assert_eq!(parse_timecode("01:02:03.000000"), Some(3723.0));
         assert_eq!(parse_timecode("bad"), None);
+    }
+
+    #[test]
+    fn parses_codec_probe_json() {
+        let probe = parse_media_probe(
+            br#"{
+                "streams": [
+                    {"codec_type": "video", "codec_name": "mjpeg"},
+                    {"codec_type": "video", "codec_name": "h264"},
+                    {"codec_type": "audio", "codec_name": "aac"}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(probe.video.as_deref(), Some("h264"));
+        assert_eq!(probe.audio.as_deref(), Some("aac"));
+    }
+
+    #[test]
+    fn remuxes_copyable_codecs_before_transcoding() {
+        let test = |video: &str, audio: &str, apple: bool| {
+            media_plan(
+                &MediaProbe {
+                    video: Some(video.into()),
+                    audio: Some(audio.into()),
+                },
+                apple,
+            )
+        };
+        assert_eq!(test("h264", "aac", false), MediaPlan::Copy);
+        assert_eq!(
+            test("h264", "opus", false),
+            MediaPlan::CopyVideoTranscodeAudio
+        );
+        assert_eq!(test("hevc", "aac", true), MediaPlan::Copy);
+        assert_eq!(test("hevc", "aac", false), MediaPlan::Transcode);
+        assert_eq!(test("vp9", "opus", false), MediaPlan::Transcode);
+        assert_eq!(test("av1", "aac", true), MediaPlan::Transcode);
+    }
+
+    #[test]
+    fn audio_only_files_copy_or_transcode_audio() {
+        let test = |audio: &str| {
+            media_plan(
+                &MediaProbe {
+                    video: None,
+                    audio: Some(audio.into()),
+                },
+                false,
+            )
+        };
+        assert_eq!(test("aac"), MediaPlan::CopyAudio);
+        assert_eq!(test("flac"), MediaPlan::TranscodeAudio);
+    }
+
+    #[test]
+    fn builds_remux_and_transcode_arguments() {
+        let copy = plan_args(MediaPlan::Copy, false, H264Encoder::Libx264);
+        assert!(copy.windows(2).any(|pair| pair == ["-c", "copy"]));
+        assert!(!copy.contains(&"hvc1"));
+
+        let hevc = plan_args(MediaPlan::Copy, true, H264Encoder::Libx264);
+        assert!(hevc.windows(2).any(|pair| pair == ["-tag:v", "hvc1"]));
+
+        let audio = plan_args(
+            MediaPlan::CopyVideoTranscodeAudio,
+            false,
+            H264Encoder::Libx264,
+        );
+        assert!(audio.windows(2).any(|pair| pair == ["-c:v", "copy"]));
+        assert!(audio.windows(2).any(|pair| pair == ["-c:a", "aac"]));
+
+        let hardware = plan_args(MediaPlan::Transcode, false, H264Encoder::VideoToolbox);
+        assert!(hardware
+            .windows(2)
+            .any(|pair| pair == ["-c:v", "h264_videotoolbox"]));
+    }
+
+    #[test]
+    fn selects_available_hardware_encoders() {
+        assert_eq!(
+            select_h264_encoder("h264_videotoolbox\nh264_nvenc", true, false),
+            H264Encoder::VideoToolbox
+        );
+        assert_eq!(
+            select_h264_encoder("h264_nvenc\nh264_qsv", false, true),
+            H264Encoder::Nvenc
+        );
+        assert_eq!(
+            select_h264_encoder("libx264", false, true),
+            H264Encoder::Libx264
+        );
     }
 }

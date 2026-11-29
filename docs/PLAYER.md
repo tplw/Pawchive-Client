@@ -39,6 +39,29 @@ platform webview's media engine instead of bundling a native engine.
 - **Decision**: not bundled as a separate engine. Linux builds still rely on
   the system GStreamer stack (and the AppImage's bundled media framework).
 
+## Desktop conversion fallback
+
+When the user enables **Convert unsupported media**, the backend uses an
+ffmpeg/ffprobe already installed on the system. Nothing is bundled, so the
+application size and codec licensing do not change.
+
+- Compatible streams are **remuxed** into MP4 first. H.264 with AAC/MP3 is
+  copied without re-encoding; HEVC is copied on Apple platforms and tagged
+  `hvc1`. H.264 with Opus/Vorbis/FLAC keeps the video and converts only the
+  audio to AAC.
+- Audio-only AAC/MP3 is copied; other audio is converted to AAC.
+- Unsupported video codecs are converted to H.264/AAC. macOS uses
+  VideoToolbox, Windows prefers NVENC/QSV/AMF and falls back to libx264.
+  Linux uses libx264.
+- A failed remux falls back to a full transcode. A failed hardware encode
+  falls back to libx264.
+- Outputs are cached as MP4 under the media cache and served through the
+  loopback server.
+
+Mobile builds do not ship ffmpeg. They continue to use the codecs provided by
+the OS webview; adding codecs there would require bundling a decoder and is
+intentionally out of scope for this no-bundle path.
+
 ## Consequences
 
 - Playback is streamed; the backend never downloads a whole media file into
