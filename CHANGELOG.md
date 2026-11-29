@@ -53,6 +53,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Nextcloud folder posts now expand with one WebDAV listing instead of a
+  separate metadata request per file, and playback uses that listing instead
+  of a one-byte probe. Large share folders open and start faster.
 - Desktop playback conversion now remuxes compatible MKV/AVI streams into MP4
   before re-encoding, keeps HEVC copyable on Apple platforms, preserves H.264
   video while converting only incompatible audio, and prefers VideoToolbox,

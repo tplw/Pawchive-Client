@@ -144,6 +144,41 @@ impl RemoteResolver {
         nextcloud::unlock(&self.client, &self.passwords, raw).await
     }
 
+    /// Expand a Nextcloud share and seed the media cache with the metadata
+    /// from the folder listing. Post detail and playback can then resolve each
+    /// child without another PROPFIND.
+    async fn expand_nextcloud(
+        &self,
+        share: &nextcloud::NextcloudShare,
+    ) -> AppResult<nextcloud::NextcloudExpansion> {
+        let expansion = nextcloud::expand(&self.client, &self.passwords, share).await?;
+        self.cache_nextcloud_expansion(&expansion).await;
+        Ok(expansion)
+    }
+
+    async fn cache_nextcloud_expansion(&self, expansion: &nextcloud::NextcloudExpansion) {
+        let mut cache = self.cache.lock().await;
+        let mut prime = |file: &nextcloud::NextcloudFile| {
+            if let Some(media) = &file.media {
+                cache.insert(
+                    file.url.clone(),
+                    Timed {
+                        value: media.clone(),
+                        at: Instant::now(),
+                    },
+                );
+            }
+        };
+        match expansion {
+            nextcloud::NextcloudExpansion::File(file) => prime(file),
+            nextcloud::NextcloudExpansion::Folder(files) => {
+                for file in files {
+                    prime(file);
+                }
+            }
+        }
+    }
+
     /// Drop cached media for a Nextcloud share after its password changes.
     /// Cached entries carry the old Authorization header, so reusing them
     /// would keep failing until the cache expires.
@@ -391,7 +426,7 @@ pub async fn expand_folders(
             }
         }
         if let Some(share) = nextcloud::parse_share_link(&attachment.url) {
-            match nextcloud::expand(remote.client(), &remote.passwords, &share).await {
+            match remote.expand_nextcloud(&share).await {
                 Ok(nextcloud::NextcloudExpansion::File(file)) => {
                     attachment.name = crate::shared::security::safe_filename(&file.name);
                     attachment.ext = crate::shared::security::file_extension(&attachment.name);
@@ -1204,6 +1239,34 @@ fn percent_decode(raw: &str) -> String {
 mod tests {
     use super::gofile::{extract_website_secret, pick_gofile_file};
     use super::*;
+
+    #[tokio::test]
+    async fn primes_nextcloud_children_from_a_folder_listing() {
+        let remote = RemoteResolver::new(reqwest::Client::new());
+        let url = "https://cloud.example.com/s/abcdef123456?path=%2Fclip.mp4";
+        let media = RemoteMedia {
+            provider: MediaProvider::Nextcloud,
+            url: "https://cloud.example.com/public.php/dav/files/abcdef123456/clip.mp4".into(),
+            name: "clip.mp4".into(),
+            size: 42,
+            content_type: "video/mp4".into(),
+            kind: MediaKind::Video,
+            headers: Vec::new(),
+            etag: "\"x\"".into(),
+        };
+        let expansion = nextcloud::NextcloudExpansion::Folder(vec![nextcloud::NextcloudFile {
+            name: "clip.mp4".into(),
+            url: url.into(),
+            kind: MediaKind::Video,
+            media: Some(media.clone()),
+        }]);
+        remote.cache_nextcloud_expansion(&expansion).await;
+
+        let resolved = remote.resolve(url).await.unwrap();
+        assert_eq!(resolved.name, "clip.mp4");
+        assert_eq!(resolved.size, 42);
+        assert_eq!(resolved.url, media.url);
+    }
 
     #[tokio::test]
     async fn clears_only_the_changed_nextcloud_share_cache() {

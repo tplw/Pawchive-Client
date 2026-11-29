@@ -336,6 +336,7 @@ async fn authenticate(
     client: &reqwest::Client,
     passwords: &ProviderPasswords,
     share: &NextcloudShare,
+    depth: u8,
 ) -> AppResult<(DavSession, String)> {
     let key = share.key();
     let stored = passwords.get(&key);
@@ -360,7 +361,7 @@ async fn authenticate(
                     continue;
                 }
             };
-            match propfind(client, &target, &auth, 0).await {
+            match propfind(client, &target, &auth, depth).await {
                 Ok(page) if page.status == reqwest::StatusCode::MULTI_STATUS => {
                     if candidate.is_none() && stored.is_some() {
                         // The share no longer needs the saved password.
@@ -632,7 +633,7 @@ async fn inspect(
     passwords: &ProviderPasswords,
     share: &NextcloudShare,
 ) -> AppResult<Inspection> {
-    let (session, body) = authenticate(client, passwords, share).await?;
+    let (session, body) = authenticate(client, passwords, share, 0).await?;
     let endpoint = share.endpoint(session.flavor)?;
     let entries = parse_propfind(&body, share, &endpoint)?;
     if entries.is_empty() {
@@ -659,6 +660,10 @@ pub(super) struct NextcloudFile {
     pub name: String,
     pub url: String,
     pub kind: MediaKind,
+    /// Ready-to-use metadata from the folder listing. Priming the resolver
+    /// cache with this avoids a second PROPFIND per child when the post or
+    /// player resolves the attachment.
+    pub media: Option<RemoteMedia>,
 }
 
 pub(super) enum NextcloudExpansion {
@@ -666,29 +671,113 @@ pub(super) enum NextcloudExpansion {
     Folder(Vec<NextcloudFile>),
 }
 
+fn etag_from(value: Option<&str>, size: u64) -> String {
+    let value = value
+        .map(|value| value.trim_matches('"'))
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{size:x}"));
+    format!("\"nextcloud-{value}\"")
+}
+
+/// Build playable metadata straight from a PROPFIND entry. This is what lets
+/// playback skip the extra one-byte range probe when the listing already
+/// contains a size and MIME type.
+fn media_from_entry(entry: &DavEntry, auth: &str) -> Option<RemoteMedia> {
+    let size = entry.size.filter(|size| *size > 0)?;
+    let declared_type = entry
+        .content_type
+        .as_deref()
+        .filter(|value| !value.is_empty())?;
+    let name = ensure_extension(entry.name.clone(), declared_type);
+    let content_type = normalize_content_type(&name, declared_type);
+    let kind = media_kind_for(&name, &content_type);
+    Some(RemoteMedia {
+        provider: MediaProvider::Nextcloud,
+        url: entry.href_url.to_string(),
+        name,
+        size,
+        content_type,
+        kind,
+        headers: vec![
+            ("Authorization".to_string(), auth.to_string()),
+            ("X-Requested-With".to_string(), "XMLHttpRequest".to_string()),
+        ],
+        etag: etag_from(entry.etag.as_deref(), size),
+    })
+}
+
+fn nextcloud_file(share: &NextcloudShare, entry: &DavEntry, auth: &str) -> NextcloudFile {
+    let media = media_from_entry(entry, auth);
+    let name = media
+        .as_ref()
+        .map(|media| media.name.clone())
+        .unwrap_or_else(|| entry.name.clone());
+    let kind = media
+        .as_ref()
+        .map(|media| media.kind)
+        .unwrap_or_else(|| media_kind_for(&entry.name, ""));
+    NextcloudFile {
+        name,
+        url: child_url(share, &entry.relative),
+        kind,
+        media,
+    }
+}
+
 pub(super) async fn expand(
     client: &reqwest::Client,
     passwords: &ProviderPasswords,
     share: &NextcloudShare,
 ) -> AppResult<NextcloudExpansion> {
-    let inspection = inspect(client, passwords, share).await?;
-    if !inspection.root.is_folder {
-        return Ok(NextcloudExpansion::File(NextcloudFile {
-            name: inspection.root.name.clone(),
-            url: child_url(share, &inspection.root.relative),
-            kind: media_kind_for(&inspection.root.name, ""),
-        }));
+    // A Depth 1 response contains the target itself and its direct children,
+    // so one request is enough to decide between a file and a folder and to
+    // seed the folder walk. Depth 0 here would need a second request for every
+    // share.
+    let (session, body) = authenticate(client, passwords, share, 1).await?;
+    let endpoint = share.endpoint(session.flavor)?;
+    let mut entries = parse_propfind(&body, share, &endpoint)?;
+    if entries.is_empty() {
+        return Err(AppError::InvalidResponse(
+            "the Nextcloud share returned no file metadata".into(),
+        ));
+    }
+    let wanted = share
+        .path
+        .as_deref()
+        .map(|path| path.trim_matches('/').to_string());
+    let root_index = wanted
+        .as_deref()
+        .and_then(|wanted| entries.iter().position(|entry| entry.relative == wanted))
+        .or_else(|| entries.iter().position(|entry| entry.relative.is_empty()))
+        .unwrap_or(0);
+    let root = entries.remove(root_index);
+    if !root.is_folder {
+        let mut file = nextcloud_file(share, &root, &session.auth);
+        // A root file has no child path in the URL. The attachment keeps the
+        // original link, so cache under that URL rather than a canonical one.
+        file.url = share.raw_url.clone();
+        return Ok(NextcloudExpansion::File(file));
     }
 
-    let endpoint = share.endpoint(inspection.session.flavor)?;
     let mut files = Vec::new();
-    let mut pending = vec![(
-        inspection.root.href_url.clone(),
-        inspection.root.relative.clone(),
-        0usize,
-    )];
+    let mut pending = Vec::new();
+    for entry in entries {
+        if entry.relative == root.relative {
+            continue;
+        }
+        if entry.is_folder {
+            pending.push((entry.href_url, entry.relative, 1usize));
+        } else {
+            files.push(nextcloud_file(share, &entry, &session.auth));
+            if files.len() >= MAX_FILES {
+                break;
+            }
+        }
+    }
+
     let mut seen = HashSet::new();
-    let mut folders = 0usize;
+    let mut folders = 1usize;
     while let Some((url, relative, depth)) = pending.pop() {
         if depth > MAX_FOLDER_DEPTH || folders >= MAX_FOLDERS || files.len() >= MAX_FILES {
             break;
@@ -697,33 +786,12 @@ pub(super) async fn expand(
             continue;
         }
         folders += 1;
-        let page = match propfind(client, &url, &inspection.session.auth, 1).await {
+        let page = match propfind(client, &url, &session.auth, 1).await {
             Ok(page) if page.status == reqwest::StatusCode::MULTI_STATUS => page,
-            Ok(page) if page.status == reqwest::StatusCode::UNAUTHORIZED => {
-                if depth == 0 {
-                    return Err(AppError::PasswordRequired {
-                        provider: "Nextcloud",
-                        url: share.raw_url.clone(),
-                        rejected: false,
-                    });
-                }
-                continue;
-            }
-            Ok(page) => {
-                if depth == 0 {
-                    return Err(AppError::Unavailable(format!(
-                        "Nextcloud folder listing answered HTTP {}",
-                        page.status.as_u16()
-                    )));
-                }
-                continue;
-            }
-            Err(error) => {
-                if depth == 0 {
-                    return Err(error);
-                }
-                continue;
-            }
+            // The root listing already succeeded. A single inaccessible
+            // subfolder must not discard the files found around it.
+            Ok(_) => continue,
+            Err(_) => continue,
         };
         let entries = parse_propfind(&page.body, share, &endpoint)?;
         for entry in entries {
@@ -736,11 +804,7 @@ pub(super) async fn expand(
                     pending.push((entry.href_url, entry.relative, depth + 1));
                 }
             } else {
-                files.push(NextcloudFile {
-                    name: entry.name.clone(),
-                    url: child_url(share, &entry.relative),
-                    kind: media_kind_for(&entry.name, ""),
-                });
+                files.push(nextcloud_file(share, &entry, &session.auth));
                 if files.len() >= MAX_FILES {
                     break;
                 }
@@ -764,6 +828,12 @@ pub(super) async fn resolve(
         ));
     }
 
+    // The PROPFIND response already carries the size, MIME type, name and
+    // ETag. Probing the file with a one-byte range only repeats that work and
+    // adds a full provider round trip before playback can start.
+    if let Some(media) = media_from_entry(&inspection.root, &inspection.session.auth) {
+        return Ok(media);
+    }
     let headers = vec![
         ("Authorization".to_string(), inspection.session.auth.clone()),
         ("X-Requested-With".to_string(), "XMLHttpRequest".to_string()),
@@ -826,12 +896,9 @@ pub(super) async fn resolve(
         content_type,
         kind,
         headers,
-        etag: format!(
-            "\"nextcloud-{}\"",
-            probed
-                .etag
-                .or(inspection.root.etag)
-                .unwrap_or_else(|| format!("{size:x}"))
+        etag: etag_from(
+            probed.etag.as_deref().or(inspection.root.etag.as_deref()),
+            size,
         ),
     })
 }
@@ -959,6 +1026,31 @@ mod tests {
         assert_eq!(entries[1].etag.as_deref(), Some("\"abc\""));
         assert_eq!(entries[2].relative, "Sub");
         assert!(entries[2].is_folder);
+    }
+
+    #[test]
+    fn builds_media_metadata_from_a_listing_entry() {
+        let entry = DavEntry {
+            href_url: Url::parse(
+                "https://cloud.example.com/public.php/dav/files/abcdef123456/communityservice.mp4",
+            )
+            .unwrap(),
+            relative: "communityservice.mp4".into(),
+            name: "communityservice.mp4".into(),
+            size: Some(1_590_359_164),
+            content_type: Some("video/mp4".into()),
+            etag: Some("\"abc\"".into()),
+            is_folder: false,
+        };
+        let media = media_from_entry(&entry, "Basic test").unwrap();
+        assert_eq!(media.size, 1_590_359_164);
+        assert_eq!(media.content_type, "video/mp4");
+        assert_eq!(media.kind, MediaKind::Video);
+        assert!(media
+            .headers
+            .iter()
+            .any(|(name, value)| name == "Authorization" && value == "Basic test"));
+        assert!(media.etag.contains("nextcloud-abc"));
     }
 
     #[test]

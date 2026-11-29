@@ -70,6 +70,8 @@ always receives a playable URL with the same Range handling as Pawchive media.
 Nextcloud supports file and folder shares, `?path=`/`?dir=` subpaths, and
 password-protected shares on both the modern
 `/public.php/dav/files/<token>` and legacy `/public.php/webdav` endpoints.
+Folder listings seed the provider cache, so opening a post and starting
+playback do not make a second metadata request for every file in the folder.
 
 ## Consequences
 
