@@ -3,8 +3,8 @@ use crate::features::posts::summary::{build_post_page, build_post_page_unfiltere
 use crate::shared::config::PAGE_SIZE;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{
-    Attachment, Comment, CreatorSummary, DownloadRecord, MediaKind, Post, PostDetail, PostPage,
-    PostSummary, Revision,
+    Attachment, Comment, CreatorSummary, DownloadRecord, MediaFilter, MediaKind, Post, PostDetail,
+    PostPage, PostSummary, Revision,
 };
 use crate::shared::security::sanitize_html;
 use crate::shared::task::blocking;
@@ -729,6 +729,53 @@ impl PostService {
         result
     }
 
+    /// The Popular feed is parsed from server-rendered cards, which only expose
+    /// an attachment count. When a media filter is active, fetch the real post
+    /// summaries so Files only can tell images from other files and text-only
+    /// cards are not kept alive by their cover image.
+    async fn enrich_popular_media(
+        state: &AppState,
+        items: &mut [PostSummary],
+        filter: MediaFilter,
+    ) {
+        let gate = Arc::new(tokio::sync::Semaphore::new(6));
+        let mut jobs = tokio::task::JoinSet::new();
+        for (index, item) in items.iter().enumerate() {
+            // Files and pictures only needs details for cards that report no
+            // attachments; a non-zero count is already enough to keep them.
+            if filter == MediaFilter::FilesAndPictures && item.attachment_count > 0 {
+                continue;
+            }
+            let state = state.clone();
+            let service = item.service.clone();
+            let user = item.user.clone();
+            let id = item.id.clone();
+            let creator_name = item.creator_name.clone();
+            let gate = gate.clone();
+            jobs.spawn(async move {
+                let _permit = gate.acquire_owned().await.ok()?;
+                let post = state.api.post(&service, &user, &id, None).await.ok()?;
+                let summary = PostSummary::from_post(&state.cfg, &post, creator_name);
+                Some((index, summary))
+            });
+        }
+        while let Some(joined) = jobs.join_next().await {
+            let Ok(Some((index, summary))) = joined else {
+                continue;
+            };
+            let Some(item) = items.get_mut(index) else {
+                continue;
+            };
+            item.attachment_count = summary.attachment_count;
+            item.media_kinds = summary.media_kinds;
+            item.unavailable = summary.unavailable;
+            item.exceeds_limit = summary.exceeds_limit;
+            if item.thumbnail_url.is_none() {
+                item.thumbnail_url = summary.thumbnail_url;
+            }
+        }
+    }
+
     pub(crate) async fn popular(
         &self,
         offset: i64,
@@ -756,6 +803,10 @@ impl PostService {
             });
         let has_more = items.len() as i64 >= PAGE_SIZE;
         let settings = self.state.settings();
+        let filter = settings.effective_media_filter();
+        if filter != MediaFilter::All {
+            Self::enrich_popular_media(&self.state, &mut items, filter).await;
+        }
         items.retain(|item| !crate::features::posts::filters::summary_is_hidden(item, &settings));
         Ok(PostPage {
             items,
@@ -775,7 +826,9 @@ mod tests {
     use crate::infra::pawchive_api::ApiClient;
     use crate::shared::config::{NetworkSettings, PawchiveConfig};
     use crate::shared::error::AppError;
-    use crate::shared::models::{AppSettings, Attachment, DownloadRecord, MediaKind, PostSummary};
+    use crate::shared::models::{
+        AppSettings, Attachment, DownloadRecord, MediaFilter, MediaKind, PostSummary,
+    };
     use std::sync::{Arc, Mutex, RwLock};
     use wiremock::matchers::{method, path, query_param, query_param_is_missing};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -850,6 +903,7 @@ mod tests {
     fn state_with_api(base: &str) -> AppState {
         let cfg = PawchiveConfig {
             api_base: format!("{base}/api/v1"),
+            static_base: base.to_string(),
             ..Default::default()
         };
         let api = ApiClient::new(
@@ -884,6 +938,32 @@ mod tests {
         }
     }
 
+    fn popular_html() -> &'static str {
+        r#"
+        <article class="post-card post-card--preview" data-id="p1" data-service="patreon" data-user="42">
+          <a href="/patreon/user/42/post/p1">
+            <header class="post-card__header">Image post</header>
+            <img class="post-card__image" src="https://img.pawchive.pw/thumbnail/data/aa/bb/cover1.jpg">
+            <div>1 attachment<br>10 favorites</div>
+          </a>
+        </article>
+        <article class="post-card post-card--preview" data-id="p2" data-service="patreon" data-user="42">
+          <a href="/patreon/user/42/post/p2">
+            <header class="post-card__header">Video post</header>
+            <img class="post-card__image" src="https://img.pawchive.pw/thumbnail/data/aa/bb/cover2.jpg">
+            <div>1 attachment<br>20 favorites</div>
+          </a>
+        </article>
+        <article class="post-card post-card--preview" data-id="p3" data-service="patreon" data-user="42">
+          <a href="/patreon/user/42/post/p3">
+            <header class="post-card__header">Text post</header>
+            <img class="post-card__image" src="https://img.pawchive.pw/thumbnail/data/aa/bb/cover3.jpg">
+            <div>No attachments<br>30 favorites</div>
+          </a>
+        </article>
+        "#
+    }
+
     fn feed_page(start: i64, count: i64) -> Vec<serde_json::Value> {
         (0..count)
             .map(|offset| {
@@ -897,6 +977,58 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn popular_applies_media_filters_to_server_cards() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/posts/popular"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(popular_html()))
+            .mount(&server)
+            .await;
+        for (id, name, file_path) in [
+            ("p1", "image.jpg", "/aa/bb/image.jpg"),
+            ("p2", "clip.mp4", "/aa/bb/clip.mp4"),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/v1/patreon/user/42/post/{id}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": id,
+                    "user": "42",
+                    "service": "patreon",
+                    "title": name,
+                    "attachments": [{"name": name, "path": file_path}],
+                })))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path("/api/v1/patreon/user/42/post/p3"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "p3",
+                "user": "42",
+                "service": "patreon",
+                "title": "Text post",
+                "content": "",
+            })))
+            .mount(&server)
+            .await;
+
+        let state = state_with_api(&server.uri());
+        state.settings.write().unwrap().media_filter = MediaFilter::FilesOnly;
+        let files_only = PostService::new(state.clone())
+            .popular(0, None)
+            .await
+            .unwrap();
+        assert_eq!(files_only.items.len(), 1);
+        assert_eq!(files_only.items[0].id, "p2");
+        assert_eq!(files_only.items[0].media_kinds, vec![MediaKind::Video]);
+
+        state.settings.write().unwrap().media_filter = MediaFilter::FilesAndPictures;
+        let pictures = PostService::new(state).popular(0, None).await.unwrap();
+        let ids: Vec<&str> = pictures.items.iter().map(|post| post.id.as_str()).collect();
+        assert_eq!(ids, vec!["p1", "p2"]);
     }
 
     #[tokio::test]

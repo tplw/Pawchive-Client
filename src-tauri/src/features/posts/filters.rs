@@ -94,15 +94,23 @@ pub fn summary_is_hidden(post: &PostSummary, settings: &AppSettings) -> bool {
     match settings.effective_media_filter() {
         MediaFilter::All => {}
         MediaFilter::FilesAndPictures => {
-            let has_file_or_picture = post.attachment_count > 0
-                || !post.media_kinds.is_empty()
-                || post.thumbnail_url.is_some();
+            // A thumbnail is often the post cover or creator image, so it is
+            // not evidence that the post has an attachment. Popular summaries
+            // carry only an attachment count until they are enriched.
+            let has_file_or_picture = post.attachment_count > 0 || !post.media_kinds.is_empty();
             if !has_file_or_picture {
                 return true;
             }
         }
         MediaFilter::FilesOnly => {
-            if !post
+            if post.media_kinds.is_empty() {
+                // The summary could not be enriched. Keep a post that reports
+                // attachments instead of emptying the whole feed; a real file
+                // is more important than a rare image-only false positive.
+                if post.attachment_count == 0 {
+                    return true;
+                }
+            } else if !post
                 .media_kinds
                 .iter()
                 .any(|kind| *kind != MediaKind::Image)
@@ -357,7 +365,9 @@ mod tests {
         assert!(summary_is_hidden(&summary("Text only"), &no_media));
         let mut with_thumbnail = summary("Text only");
         with_thumbnail.thumbnail_url = Some("https://img.pawchive.pw/x.png".into());
-        assert!(!summary_is_hidden(&with_thumbnail, &no_media));
+        // A cover image is not an attachment; it must not keep a text-only post
+        // visible under Files and pictures.
+        assert!(summary_is_hidden(&with_thumbnail, &no_media));
         let mut with_attachment = summary("Text only");
         with_attachment.attachment_count = 1;
         assert!(!summary_is_hidden(&with_attachment, &no_media));
@@ -421,6 +431,19 @@ mod tests {
         video_summary.attachment_count = 1;
         video_summary.media_kinds = vec![MediaKind::Video];
         assert!(!summary_is_hidden(&video_summary, &files_only));
+
+        let mut text_with_thumbnail = summary("A text post with a cover");
+        text_with_thumbnail.thumbnail_url =
+            Some("https://img.pawchive.pw/thumbnail/data/aa/bb/cover.jpg".into());
+        assert!(summary_is_hidden(&text_with_thumbnail, &files_and_pictures));
+        assert!(summary_is_hidden(&text_with_thumbnail, &files_only));
+
+        // Popular cards that could not be enriched still report an attachment
+        // count. Keep them visible rather than emptying the filtered feed.
+        let mut unresolved = summary("Attachments not enriched");
+        unresolved.attachment_count = 1;
+        assert!(!summary_is_hidden(&unresolved, &files_and_pictures));
+        assert!(!summary_is_hidden(&unresolved, &files_only));
     }
 
     #[test]

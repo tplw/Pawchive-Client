@@ -105,6 +105,10 @@ Changing any shape requires an explicit migration.
   folders are walked recursively with pagination. Nextcloud public shares use
   the modern `/public.php/dav/files/<token>` endpoint and fall back to
   `/public.php/webdav`; folders are walked recursively up to eight levels.
+- Popular feed cards are server-rendered and carry only an attachment count
+  and a cover image. When the media filter is not `all`, the backend enriches
+  the page with real post summaries before filtering. Files and pictures only
+  enriches cards with no attachments; Files only enriches every card.
 - Loopback media URLs support HTTP Range, HEAD, ETag and provider headers.
 - Cache directory: `app_data/media-cache`; hashed filenames, atomic `.part-*`
   writes, size pruning.

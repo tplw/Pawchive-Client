@@ -53,6 +53,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Discover Popular feed now applies the post media filter. Files and
+  pictures ignores cover images and hides text-only posts; Files only uses the
+  real attachment kinds instead of hiding the whole feed.
 - Playing a direct or cloud-hosted file now retries the source once through
   the loopback proxy or a fresh provider resolve before reporting a codec
   error. The message no longer claims a codec problem when the file may simply
