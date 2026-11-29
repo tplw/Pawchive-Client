@@ -4,7 +4,15 @@ All notable changes to Pawchive Client are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.0.8 - 2026-11-29
+
+This release adds Nextcloud public-share playback and downloads, Dropbox
+folder expansion, playlist editing, and a complete creator download flow with
+daily or weekly schedules. Downloads can keep running in the background on
+mobile, and creator pages can sort oldest first with full 50-post windows. It
+also adds system-ffmpeg remuxing and hardware transcoding, and fixes provider
+media detection, transient playback failures, oversized blank gaps in post
+text, and several creator download and mobile layout problems.
 
 ### Added
 
