@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -37,6 +37,57 @@ enum MediaSource {
     Remote(Arc<RemoteSource>),
 }
 
+/// A token registry entry with its registration time, used for eviction.
+struct Registered {
+    source: MediaSource,
+    at: Instant,
+}
+
+/// Upper bound on registered loopback tokens. Every provider image, cached
+/// file and playback registers one, so a long session would otherwise grow
+/// the registry (and the pinned provider streams it holds) without limit.
+const MAX_REGISTERED_TOKENS: usize = 256;
+
+/// Grace window before a token may be evicted, so an active playback stream
+/// survives bursts of thumbnail registrations. A pruned token is not a hard
+/// failure: the player's fallback chain re-resolves and registers a fresh
+/// token.
+const TOKEN_MIN_AGE: Duration = Duration::from_secs(1800);
+
+/// Evict the oldest registry entries once the cap is exceeded. Entries past
+/// the grace window go first; if extreme churn leaves only young entries,
+/// plain oldest-first eviction still keeps the registry bounded.
+fn prune_tokens(tokens: &mut HashMap<String, Registered>) {
+    if tokens.len() <= MAX_REGISTERED_TOKENS {
+        return;
+    }
+    let now = Instant::now();
+    let mut candidates: Vec<(String, Instant)> = tokens
+        .iter()
+        .map(|(token, registered)| (token.clone(), registered.at))
+        .collect();
+    candidates.sort_by_key(|(_, at)| *at);
+
+    let excess = tokens.len().saturating_sub(MAX_REGISTERED_TOKENS);
+    let mut evicted = 0usize;
+    for (token, at) in candidates.iter() {
+        if evicted >= excess {
+            break;
+        }
+        if now.duration_since(*at) >= TOKEN_MIN_AGE {
+            tokens.remove(token);
+            evicted += 1;
+        }
+    }
+    while tokens.len() > MAX_REGISTERED_TOKENS {
+        let Some((token, _)) = candidates.first() else {
+            break;
+        };
+        tokens.remove(token);
+        candidates.remove(0);
+    }
+}
+
 /// A tiny loopback HTTP server for downloaded media.
 ///
 /// WKWebView's custom asset protocol does not reliably support the Range
@@ -47,7 +98,7 @@ enum MediaSource {
 #[derive(Clone)]
 pub struct LocalMediaServer {
     base_url: String,
-    tokens: Arc<Mutex<HashMap<String, MediaSource>>>,
+    tokens: Arc<Mutex<HashMap<String, Registered>>>,
 }
 
 impl LocalMediaServer {
@@ -95,40 +146,39 @@ impl LocalMediaServer {
         Ok(server)
     }
 
-    pub fn url_for(&self, path: &Path) -> String {
+    fn register(&self, source: MediaSource) -> String {
         let token = uuid::Uuid::new_v4().simple().to_string();
         if let Ok(mut tokens) = self.tokens.lock() {
-            tokens.insert(token.clone(), MediaSource::File(path.to_path_buf()));
+            tokens.insert(
+                token.clone(),
+                Registered {
+                    source,
+                    at: Instant::now(),
+                },
+            );
+            prune_tokens(&mut tokens);
         }
         format!("{}/media/{token}", self.base_url)
+    }
+
+    pub fn url_for(&self, path: &Path) -> String {
+        self.register(MediaSource::File(path.to_path_buf()))
     }
 
     /// Register a decrypted MEGA range stream and return the loopback URL the
     /// webview can play just like any other media file.
     pub fn register_mega(&self, stream: crate::infra::providers::mega::MegaStream) -> String {
-        let token = uuid::Uuid::new_v4().simple().to_string();
-        if let Ok(mut tokens) = self.tokens.lock() {
-            tokens.insert(token.clone(), MediaSource::Mega(Arc::new(stream)));
-        }
-        format!("{}/media/{token}", self.base_url)
+        self.register(MediaSource::Mega(Arc::new(stream)))
     }
 
     /// Register a decrypted Proton Drive range stream.
     pub fn register_proton(&self, stream: crate::infra::providers::proton::ProtonStream) -> String {
-        let token = uuid::Uuid::new_v4().simple().to_string();
-        if let Ok(mut tokens) = self.tokens.lock() {
-            tokens.insert(token.clone(), MediaSource::Proton(Arc::new(stream)));
-        }
-        format!("{}/media/{token}", self.base_url)
+        self.register(MediaSource::Proton(Arc::new(stream)))
     }
 
     /// Register an external provider stream (Google Drive, Dropbox, GoFile).
     pub fn register_remote(&self, source: RemoteSource) -> String {
-        let token = uuid::Uuid::new_v4().simple().to_string();
-        if let Ok(mut tokens) = self.tokens.lock() {
-            tokens.insert(token.clone(), MediaSource::Remote(Arc::new(source)));
-        }
-        format!("{}/media/{token}", self.base_url)
+        self.register(MediaSource::Remote(Arc::new(source)))
     }
 
     #[cfg(test)]
@@ -186,11 +236,11 @@ async fn handle_connection(mut socket: TcpStream, server: LocalMediaServer) -> s
         .and_then(|rest| rest.split('?').next())
         .unwrap_or_default()
         .to_string();
-    let source = server
-        .tokens
-        .lock()
-        .ok()
-        .and_then(|tokens| tokens.get(&token).cloned());
+    let source = server.tokens.lock().ok().and_then(|tokens| {
+        tokens
+            .get(&token)
+            .map(|registered| registered.source.clone())
+    });
     let Some(source) = source else {
         return respond_status(&mut socket, "404 Not Found", "media not found").await;
     };
