@@ -221,14 +221,25 @@ impl Db {
         })
     }
 
-    pub fn reset_stale_downloads(&self) -> AppResult<()> {
+    pub fn reset_stale_downloads(&self) -> AppResult<Vec<String>> {
         self.with_conn(|conn| {
+            // Collect the destination paths before flipping the rows so the
+            // caller can also remove the interrupted partial files.
+            let paths = {
+                let mut statement = conn.prepare(
+                    "SELECT file_path FROM downloads WHERE status IN ('queued', 'downloading')",
+                )?;
+                let rows = statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                rows
+            };
             conn.execute(
                 "UPDATE downloads SET status = 'failed', error = 'Interrupted by app restart',
                  updated_at = ?1 WHERE status IN ('queued', 'downloading')",
                 params![now_ts()],
             )?;
-            Ok(())
+            Ok(paths)
         })
     }
 

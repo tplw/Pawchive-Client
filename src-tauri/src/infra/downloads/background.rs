@@ -40,11 +40,23 @@ pub(super) fn downloads_changed(state: &AppState, app: &AppHandle) {
     }
 }
 
-pub(super) fn download_finished(state: &AppState, app: &AppHandle, success: bool) {
-    if success {
-        COMPLETED.fetch_add(1, Ordering::SeqCst);
-    } else {
-        FAILED.fetch_add(1, Ordering::SeqCst);
+/// The final outcome of one download worker, used for the completion
+/// notification counters. A user cancel is neither a success nor a failure.
+pub(super) enum DownloadOutcome {
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+pub(super) fn download_finished(state: &AppState, app: &AppHandle, outcome: DownloadOutcome) {
+    match outcome {
+        DownloadOutcome::Completed => {
+            COMPLETED.fetch_add(1, Ordering::SeqCst);
+        }
+        DownloadOutcome::Failed => {
+            FAILED.fetch_add(1, Ordering::SeqCst);
+        }
+        DownloadOutcome::Cancelled => {}
     }
     downloads_changed(state, app);
 }

@@ -277,6 +277,18 @@ async fn existing_creator_files(dir: &Path) -> HashSet<String> {
     names
 }
 
+/// Remove the partial files of downloads that were interrupted by an app
+/// restart. `reset_stale_downloads` flipped those rows to failed; their files
+/// were mid-write, so they are incomplete and must not be mistaken for
+/// finished downloads (creator batches with skip-existing would otherwise
+/// treat them as already downloaded).
+pub async fn remove_interrupted_partials(state: &AppState, file_paths: Vec<String>) {
+    let root = state.download_dir();
+    for path in file_paths {
+        remove_if_inside(&root, Path::new(&path)).await;
+    }
+}
+
 fn retry_target_dir(root: &Path, file_path: &Path) -> PathBuf {
     let parent = file_path.parent().unwrap_or(root);
     if parent != root && parent.starts_with(root) {
@@ -746,6 +758,66 @@ mod tests {
         let token = CancellationToken::new();
         let response = fetch_with_retry(&state, &record, &token).await.unwrap();
         assert_eq!(response.status(), reqwest::StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn startup_cleanup_removes_interrupted_partials() {
+        let dir = tempfile::tempdir().unwrap();
+        let partial = dir.path().join("clip.mp4");
+        std::fs::write(&partial, b"half a file").unwrap();
+        let db = crate::infra::sqlite::Db::open_in_memory().unwrap();
+        let record = DownloadRecord {
+            id: "interrupted".into(),
+            url: "https://example.com/clip.mp4".into(),
+            file_path: partial.to_string_lossy().to_string(),
+            file_name: "clip.mp4".into(),
+            media_kind: "video".into(),
+            title: "Clip".into(),
+            creator_name: String::new(),
+            service: String::new(),
+            creator_id: String::new(),
+            post_id: String::new(),
+            playlist_id: None,
+            thumbnail_url: None,
+            total_bytes: Some(100),
+            downloaded_bytes: 12,
+            status: "downloading".into(),
+            error: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        db.insert_download(&record).unwrap();
+        let state = AppState {
+            db: std::sync::Arc::new(db),
+            api: ApiClient::new(PawchiveConfig::default(), NetworkSettings::default()).unwrap(),
+            cfg: PawchiveConfig::default(),
+            settings: Arc::new(RwLock::new(Default::default())),
+            cancellations: Arc::new(Mutex::new(Default::default())),
+            downloads: Arc::new(Mutex::new(Default::default())),
+            download_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+            http: reqwest::Client::new(),
+            mega: crate::infra::providers::mega::MegaResolver::new(reqwest::Client::new()),
+            proton: std::sync::Arc::new(crate::infra::providers::proton::ProtonResolver::new()),
+            passwords: std::sync::Arc::new(
+                crate::infra::provider_passwords::ProviderPasswords::in_memory(),
+            ),
+            remote: std::sync::Arc::new(crate::infra::providers::remote::RemoteResolver::new(
+                reqwest::Client::new(),
+            )),
+            app_data_dir: std::env::temp_dir(),
+            default_download_dir: dir.path().to_path_buf(),
+            media_server: crate::infra::local_http::LocalMediaServer::test_instance(),
+            account: Arc::new(RwLock::new(None)),
+        };
+
+        let paths = state.db.reset_stale_downloads().unwrap();
+        assert_eq!(paths, vec![partial.to_string_lossy().to_string()]);
+        let flipped = state.db.get_download("interrupted").unwrap().unwrap();
+        assert_eq!(flipped.status, "failed");
+        // The file was mid-write, so it must not survive as a fake completed
+        // download that skip-existing would treat as already downloaded.
+        remove_interrupted_partials(&state, paths).await;
+        assert!(!partial.exists());
     }
 
     #[test]

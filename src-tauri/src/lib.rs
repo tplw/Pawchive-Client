@@ -72,9 +72,15 @@ pub fn run() {
             if let Err(error) = db.prune_progress(180 * 24 * 60 * 60) {
                 tracing::warn!(%error, "could not prune old playback progress");
             }
-            if let Err(error) = db.reset_stale_downloads() {
-                tracing::warn!(%error, "could not reset interrupted downloads");
-            }
+            // Collect the interrupted rows' destinations so their partial
+            // files can be removed once the app state exists.
+            let interrupted_paths = match db.reset_stale_downloads() {
+                Ok(paths) => paths,
+                Err(error) => {
+                    tracing::warn!(%error, "could not reset interrupted downloads");
+                    Vec::new()
+                }
+            };
 
             let cfg = PawchiveConfig::default();
             let net = NetworkSettings {
@@ -158,9 +164,18 @@ pub fn run() {
 
             // Remove abandoned partial downloads and enforce the cache limit
             // even if the app previously exited without finishing a cleanup.
+            let cleanup_state = app.state::<AppState>().inner().clone();
             tauri::async_runtime::spawn(async move {
                 crate::infra::media_cache::cleanup_stale(&cache_dir).await;
                 crate::infra::media_cache::prune_cache(&cache_dir, cache_max_bytes).await;
+                // A crash mid-download leaves a truncated file under the real
+                // name. Remove it so skip-existing does not treat it as an
+                // already downloaded file.
+                crate::infra::downloads::remove_interrupted_partials(
+                    &cleanup_state,
+                    interrupted_paths,
+                )
+                .await;
             });
             Ok(())
         })

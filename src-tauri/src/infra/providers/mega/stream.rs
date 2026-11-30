@@ -194,7 +194,17 @@ pub async fn download_to_path<F>(
 where
     F: FnMut(u64, Option<u64>),
 {
-    let file = resolver.resolve(raw_url).await?;
+    // Resolve metadata and open the CDN stream under the cancellation token.
+    // Both are network round-trips that can take seconds; without the guard a
+    // cancel leaves a zombie worker that later truncates and rewrites the
+    // destination path.
+    let file = match token {
+        Some(token) => tokio::select! {
+            _ = token.cancelled() => return Err(AppError::Cancelled),
+            file = resolver.resolve(raw_url) => file?,
+        },
+        None => resolver.resolve(raw_url).await?,
+    };
     if file.size > max_bytes {
         return Err(AppError::Validation(
             "the MEGA file exceeds the size limit".into(),
@@ -212,7 +222,13 @@ where
             .map_err(|error| AppError::Io(format!("could not flush MEGA download: {error}")))?;
         return Ok((file, 0));
     }
-    let mut reader = MegaReader::open(resolver.client(), &file, 0, file.size - 1).await?;
+    let mut reader = match token {
+        Some(token) => tokio::select! {
+            _ = token.cancelled() => return Err(AppError::Cancelled),
+            reader = MegaReader::open(resolver.client(), &file, 0, file.size - 1) => reader?,
+        },
+        None => MegaReader::open(resolver.client(), &file, 0, file.size - 1).await?,
+    };
     let mut downloaded = 0u64;
     loop {
         let next = if let Some(token) = token {

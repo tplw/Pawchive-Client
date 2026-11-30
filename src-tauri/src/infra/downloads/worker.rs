@@ -30,27 +30,51 @@ pub(super) async fn run(
             if let Ok(mut map) = state.downloads.lock() {
                 map.remove(&record.id);
             }
-            super::background::download_finished(&state, &app, false);
+            super::background::download_finished(
+                &state,
+                &app,
+                super::background::DownloadOutcome::Cancelled,
+            );
             return;
         }
         _ = tokio::time::sleep(Duration::from_millis(350)) => {}
     }
     let result = download_file(&state, &app, &mut record, &token).await;
     let succeeded = result.is_ok();
+    let cancelled = matches!(result, Err(AppError::Cancelled));
     let record_id = record.id.clone();
     match result {
         Ok(()) => {
-            let _ = state.db.update_download(
-                &record.id,
-                record.downloaded_bytes,
-                record.total_bytes,
-                "completed",
-                None,
-            );
-            if let Ok(Some(updated)) = state.db.get_download(&record.id) {
-                record = updated;
+            // The record may have been cancelled, deleted or retried while
+            // this worker was still running (for example during provider
+            // metadata resolution). Only an active record may be marked
+            // completed; otherwise the finished file would resurrect a
+            // cancelled row or be orphaned on disk.
+            let current = state.db.get_download(&record.id).ok().flatten();
+            match current.as_ref().map(|record| record.status.as_str()) {
+                Some("queued" | "downloading") => {
+                    let _ = state.db.update_download(
+                        &record.id,
+                        record.downloaded_bytes,
+                        record.total_bytes,
+                        "completed",
+                        None,
+                    );
+                    if let Ok(Some(updated)) = state.db.get_download(&record.id) {
+                        record = updated;
+                    }
+                    let _ = app.emit("download://complete", record);
+                }
+                Some(_) => {
+                    // Cancelled while this worker ran. Discard the finished
+                    // file so it cannot override the cancelled record.
+                    remove_active_file(&state, &record).await;
+                }
+                None => {
+                    // Deleted while this worker ran. Do not leave an orphan.
+                    remove_if_inside(&state.download_dir(), Path::new(&record.file_path)).await;
+                }
             }
-            let _ = app.emit("download://complete", record);
         }
         Err(AppError::Cancelled) => {
             remove_active_file(&state, &record).await;
@@ -73,7 +97,15 @@ pub(super) async fn run(
     if let Ok(mut map) = state.downloads.lock() {
         map.remove(&record_id);
     }
-    super::background::download_finished(&state, &app, succeeded);
+    let outcome = if succeeded {
+        super::background::DownloadOutcome::Completed
+    } else if cancelled {
+        // A user cancel is not a failure; do not count it in the failed total.
+        super::background::DownloadOutcome::Cancelled
+    } else {
+        super::background::DownloadOutcome::Failed
+    };
+    super::background::download_finished(&state, &app, outcome);
 }
 
 /// Only remove the partial file while the download record still exists. If the
@@ -101,7 +133,13 @@ async fn download_file(
         return download_proton_file(state, app, record, token).await;
     }
     if crate::infra::providers::remote::needs_resolution(&record.url) {
-        let media = state.remote.resolve(&record.url).await?;
+        // Provider metadata resolution can take seconds. Let a cancel abort
+        // it instead of letting the worker finish the resolve as a zombie
+        // that resurrects the record afterwards.
+        let media = tokio::select! {
+            _ = token.cancelled() => return Err(AppError::Cancelled),
+            media = state.remote.resolve(&record.url) => media?,
+        };
         let request = media
             .apply_headers(state.http.get(&media.url))
             .header(reqwest::header::ACCEPT, "*/*")
@@ -192,6 +230,15 @@ async fn save_download_response(
     file.flush()
         .await
         .map_err(|e| AppError::Io(format!("could not flush file: {e}")))?;
+    // A connection can drop mid-body without surfacing an error. Treat a short
+    // body as a failure so a truncated file is never marked completed.
+    if let Some(total) = record.total_bytes {
+        if total > 0 && record.downloaded_bytes != total {
+            return Err(AppError::Network(
+                "the download ended before the full file was received".into(),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -201,7 +248,10 @@ async fn download_mega_file(
     record: &mut DownloadRecord,
     token: &CancellationToken,
 ) -> AppResult<()> {
-    let file = state.mega.resolve(&record.url).await?;
+    let file = tokio::select! {
+        _ = token.cancelled() => return Err(AppError::Cancelled),
+        file = state.mega.resolve(&record.url) => file?,
+    };
     record.total_bytes = Some(file.size as i64);
     state
         .db
@@ -241,7 +291,10 @@ async fn download_proton_file(
     record: &mut DownloadRecord,
     token: &CancellationToken,
 ) -> AppResult<()> {
-    let file = state.proton.resolve(&record.url).await?;
+    let file = tokio::select! {
+        _ = token.cancelled() => return Err(AppError::Cancelled),
+        file = state.proton.resolve(&record.url) => file?,
+    };
     record.total_bytes = Some(file.size as i64);
     state
         .db

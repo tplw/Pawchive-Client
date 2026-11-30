@@ -8,6 +8,17 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Cancelling a download now stops it even while provider metadata is still
+  resolving. Previously the worker finished as a zombie, re-created the file
+  and flipped the record back to "completed" (or corrupted a retried download
+  writing to the same path).
+- A download interrupted by quitting the app no longer leaves a truncated file
+  under the real name. Startup now removes the partial files of interrupted
+  downloads so "skip existing" cannot treat them as finished.
+- A download whose connection ends before the full file arrives now fails and
+  removes the partial instead of marking a truncated file "completed".
+- Cancelling a download no longer counts as a failure in the completion
+  notification.
 - GoFile and Google Drive folder metadata requests no longer hang forever when
   the provider accepts the connection but stalls while sending the response
   body. A stalled read now times out after 30 seconds and trips GoFile's

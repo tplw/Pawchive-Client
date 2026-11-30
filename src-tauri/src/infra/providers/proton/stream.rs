@@ -51,7 +51,16 @@ pub async fn download_to_path<F>(
 where
     F: FnMut(u64, Option<u64>),
 {
-    let file = resolver.resolve(raw_url).await?;
+    // Resolve metadata and open the pinned revision under the cancellation
+    // token. Both are network round-trips; without the guard a cancel leaves a
+    // zombie worker that later truncates and rewrites the destination path.
+    let file = match token {
+        Some(token) => tokio::select! {
+            _ = token.cancelled() => return Err(AppError::Cancelled),
+            file = resolver.resolve(raw_url) => file?,
+        },
+        None => resolver.resolve(raw_url).await?,
+    };
     if file.size > max_bytes {
         return Err(AppError::Validation(
             "the Proton Drive file exceeds the size limit".into(),
@@ -70,7 +79,13 @@ where
         return Ok((file, 0));
     }
 
-    let reader = file.reader().await?;
+    let reader = match token {
+        Some(token) => tokio::select! {
+            _ = token.cancelled() => return Err(AppError::Cancelled),
+            reader = file.reader() => reader?,
+        },
+        None => file.reader().await?,
+    };
     let block_sizes = reader.block_sizes().to_vec();
     let mut downloaded = 0u64;
     let mut block_index = 0usize;
