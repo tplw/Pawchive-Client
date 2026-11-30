@@ -250,6 +250,30 @@ pub fn run() {
             commands::local_media_url,
             commands::read_subtitle,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Pawchive");
+        .build(tauri::generate_context!())
+        .expect("error while building Pawchive")
+        .run(|app, event| {
+            if let tauri::RunEvent::Resumed = event {
+                // A long mobile suspension can invalidate the app's sockets
+                // while the process itself survives. If the loopback media
+                // server is dead, rebind it so downloaded and provider media
+                // keep playing without an app restart.
+                let state = app.state::<AppState>();
+                let media_server = state.media_server.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if media_server.healthy() {
+                        return;
+                    }
+                    match media_server.restart_listener() {
+                        Ok(_) => tracing::info!("rebound the media server after resume"),
+                        Err(error) => {
+                            tracing::warn!(
+                                %error,
+                                "could not rebind the media server after resume"
+                            )
+                        }
+                    }
+                });
+            }
+        });
 }

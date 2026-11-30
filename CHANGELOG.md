@@ -8,6 +8,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Downloaded and provider media no longer fail after the app sits in the
+  background for a while on mobile. iOS can invalidate the app's sockets
+  during a long suspension while keeping the process alive, which left the
+  loopback media server dead until Pawchive was restarted. On resume the app
+  now checks the media server and rebinds it on a fresh port automatically.
+
 - Local, cached and provider media could fail with "This media could not be
   played" right after reopening or resuming the app, and kept failing until a
   second restart. The loopback media server stopped accepting new connections

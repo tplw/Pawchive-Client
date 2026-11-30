@@ -101,14 +101,33 @@ fn prune_tokens(tokens: &mut HashMap<String, Registered>) {
 /// webview normal HTTP range support, which is required for seeking and for
 /// large offline videos. Registered MEGA streams use the same route so the
 /// player does not need a separate code path.
+///
+/// The listener is restartable: a long mobile suspension can leave the app
+/// process alive with an invalidated socket, and the only reliable recovery
+/// is a freshly bound listener on a new port.
 #[derive(Clone)]
 pub struct LocalMediaServer {
-    base_url: String,
+    base_url: Arc<std::sync::RwLock<String>>,
     tokens: Arc<Mutex<HashMap<String, Registered>>>,
+    /// Handle of the current accept task so a restart can stop the old one.
+    accept_task: Arc<Mutex<Option<tauri::async_runtime::JoinHandle<()>>>>,
 }
 
 impl LocalMediaServer {
     pub fn start() -> AppResult<Self> {
+        let server = Self {
+            base_url: Arc::new(std::sync::RwLock::new(String::new())),
+            tokens: Arc::new(Mutex::new(HashMap::new())),
+            accept_task: Arc::new(Mutex::new(None)),
+        };
+        server.bind_listener()?;
+        Ok(server)
+    }
+
+    /// Bind a fresh loopback listener, start accepting on it and replace the
+    /// recorded base URL. Tokens survive; previously minted URLs point at
+    /// the dead port and are simply re-minted by callers.
+    fn bind_listener(&self) -> AppResult<String> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0")
             .map_err(|error| AppError::Io(format!("could not start media server: {error}")))?;
         let port = listener
@@ -118,13 +137,10 @@ impl LocalMediaServer {
         listener
             .set_nonblocking(true)
             .map_err(|error| AppError::Io(format!("could not configure media server: {error}")))?;
+        let base_url = format!("http://127.0.0.1:{port}");
 
-        let server = Self {
-            base_url: format!("http://127.0.0.1:{port}"),
-            tokens: Arc::new(Mutex::new(HashMap::new())),
-        };
-        let task_server = server.clone();
-        tauri::async_runtime::spawn(async move {
+        let task_server = self.clone();
+        let task = tauri::async_runtime::spawn(async move {
             let listener = match TcpListener::from_std(listener) {
                 Ok(listener) => listener,
                 Err(error) => {
@@ -163,7 +179,48 @@ impl LocalMediaServer {
                 }
             }
         });
-        Ok(server)
+
+        if let Ok(mut previous) = self.accept_task.lock() {
+            if let Some(old) = previous.take() {
+                old.abort();
+            }
+            *previous = Some(task);
+        }
+        if let Ok(mut url) = self.base_url.write() {
+            *url = base_url.clone();
+        }
+        Ok(base_url)
+    }
+
+    /// Whether the loopback listener still accepts connections. Called after
+    /// the app resumes: a long suspension can leave the socket dead while
+    /// the process itself survives.
+    pub fn healthy(&self) -> bool {
+        let address = match self.base_url.read() {
+            Ok(url) => url.trim_start_matches("http://").to_string(),
+            Err(_) => return false,
+        };
+        let Ok(address) = address.parse::<std::net::SocketAddr>() else {
+            return false;
+        };
+        std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
+    }
+
+    /// Rebind the loopback listener on a fresh port. Tokens are kept, so
+    /// media re-registered after the restart keeps serving without a full
+    /// app restart.
+    pub fn restart_listener(&self) -> AppResult<String> {
+        self.bind_listener()
+    }
+
+    /// Simulate the OS closing the listener during a suspension.
+    #[cfg(test)]
+    pub fn kill_listener(&self) {
+        if let Ok(mut task) = self.accept_task.lock() {
+            if let Some(task) = task.take() {
+                task.abort();
+            }
+        }
     }
 
     fn register(&self, source: MediaSource) -> String {
@@ -178,7 +235,12 @@ impl LocalMediaServer {
             );
             prune_tokens(&mut tokens);
         }
-        format!("{}/media/{token}", self.base_url)
+        let base_url = self
+            .base_url
+            .read()
+            .map(|url| url.clone())
+            .unwrap_or_default();
+        format!("{base_url}/media/{token}")
     }
 
     pub fn url_for(&self, path: &Path) -> String {
@@ -204,8 +266,9 @@ impl LocalMediaServer {
     #[cfg(test)]
     pub fn test_instance() -> Self {
         Self {
-            base_url: "http://127.0.0.1:0".into(),
+            base_url: Arc::new(std::sync::RwLock::new("http://127.0.0.1:0".into())),
             tokens: Arc::new(Mutex::new(HashMap::new())),
+            accept_task: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -891,6 +954,32 @@ mod tests {
         drop(socket);
 
         let response = reqwest::Client::new().get(url).send().await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        assert_eq!(response.bytes().await.unwrap().as_ref(), b"0123456789");
+    }
+
+    #[tokio::test]
+    async fn restarts_a_dead_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        std::fs::write(&path, b"0123456789").unwrap();
+        let server = LocalMediaServer::start().unwrap();
+        let stale_url = server.url_for(&path);
+        assert!(server.healthy());
+
+        // A long mobile suspension can invalidate the app's socket while the
+        // process survives. The stale URL is then unreachable.
+        server.kill_listener();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!server.healthy());
+        assert!(reqwest::Client::new().get(&stale_url).send().await.is_err());
+
+        // Rebinding the listener recovers local serving without an app
+        // restart, and freshly minted URLs work again.
+        server.restart_listener().unwrap();
+        assert!(server.healthy());
+        let fresh_url = server.url_for(&path);
+        let response = reqwest::Client::new().get(fresh_url).send().await.unwrap();
         assert_eq!(response.status(), reqwest::StatusCode::OK);
         assert_eq!(response.bytes().await.unwrap().as_ref(), b"0123456789");
     }
