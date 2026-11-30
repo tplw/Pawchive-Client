@@ -242,7 +242,7 @@ async fn serve_file(
     let body_length = if length == 0 {
         0
     } else {
-        end.saturating_sub(start) + 1
+        end.saturating_sub(start).saturating_add(1)
     };
     write_media_headers(
         &mut socket,
@@ -290,7 +290,7 @@ async fn serve_mega(
     let body_length = if length == 0 {
         0
     } else {
-        end.saturating_sub(start) + 1
+        end.saturating_sub(start).saturating_add(1)
     };
 
     // Open the upstream range before writing headers so an expired link or
@@ -375,7 +375,7 @@ async fn serve_proton(
     let body_length = if length == 0 {
         0
     } else {
-        end.saturating_sub(start) + 1
+        end.saturating_sub(start).saturating_add(1)
     };
 
     // Open the pinned revision before writing headers so an expired share is
@@ -434,7 +434,8 @@ async fn serve_proton(
             match stream.read_at(block_start, requested).await {
                 Ok(chunk) if chunk.len() as u64 == requested => {
                     let from = (offset - block_start) as usize;
-                    let to = ((end + 1 - block_start) as usize).min(chunk.len());
+                    let to = ((end.saturating_add(1).saturating_sub(block_start)) as usize)
+                        .min(chunk.len());
                     if from < to {
                         socket.write_all(&chunk[from..to]).await?;
                         offset = block_start + to as u64;
@@ -484,7 +485,7 @@ async fn serve_remote(
     let body_length = if length == 0 {
         0
     } else {
-        end.saturating_sub(start) + 1
+        end.saturating_sub(start).saturating_add(1)
     };
     let range_header = if length == 0 {
         None
@@ -517,7 +518,12 @@ async fn serve_remote(
     let response = match tokio::time::timeout(Duration::from_secs(30), upstream.send()).await {
         Ok(Ok(response)) => response,
         Ok(Err(error)) => {
-            tracing::warn!(%error, "remote media request failed");
+            // Raw reqwest errors embed the full request URL, which can carry
+            // an expiring provider signature. Log the sanitized form only.
+            tracing::warn!(
+                error = %crate::shared::security::network_error_message(&error),
+                "remote media request failed"
+            );
             return respond_status(
                 &mut socket,
                 "502 Bad Gateway",
@@ -655,7 +661,13 @@ async fn stream_remote_body(
             Ok(Ok(Some(chunk))) => chunk,
             Ok(Ok(None)) => break,
             Ok(Err(error)) => {
-                tracing::warn!(%error, "remote media stream was interrupted");
+                // Raw reqwest errors embed the full request URL, which can
+                // carry an expiring provider signature. Log the sanitized
+                // form only.
+                tracing::warn!(
+                    error = %crate::shared::security::network_error_message(&error),
+                    "remote media stream was interrupted"
+                );
                 break;
             }
             Err(_) => {

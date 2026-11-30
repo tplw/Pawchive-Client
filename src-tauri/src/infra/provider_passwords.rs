@@ -107,12 +107,22 @@ impl ProviderPasswords {
         std::fs::create_dir_all(parent)?;
         let temp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
         let bytes = serde_json::to_vec_pretty(entries)?;
-        std::fs::write(&temp, bytes)?;
+        // Create the temp file with restrictive permissions from the start.
+        // Writing first and chmodding after would leave a window where every
+        // remembered provider password is world-readable.
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&temp)?;
+            file.write_all(&bytes)?;
         }
+        #[cfg(not(unix))]
+        std::fs::write(&temp, bytes)?;
         if std::fs::rename(&temp, path).is_err() {
             // Windows does not replace an existing destination with rename.
             let _ = std::fs::remove_file(path);
