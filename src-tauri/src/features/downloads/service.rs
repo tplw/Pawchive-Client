@@ -133,17 +133,18 @@ impl DownloadService {
 }
 
 /// Locate a downloaded file under the current download root after the app
-/// container moved. Creator batches keep the creator folder name, so try both
-/// the flat name and the same one-level subfolder.
+/// container moved. Creator batches keep the creator folder name, so prefer
+/// the same one-level subfolder and only then fall back to the flat name.
 fn relocated_download_path(download_dir: &Path, file_path: &Path) -> Option<PathBuf> {
     let name = file_path.file_name()?;
-    let direct = download_dir.join(name);
-    if direct.exists() {
-        return Some(direct);
+    if let Some(parent) = file_path.parent().and_then(|path| path.file_name()) {
+        let nested = download_dir.join(parent).join(name);
+        if nested.exists() {
+            return Some(nested);
+        }
     }
-    let parent = file_path.parent().and_then(|path| path.file_name())?;
-    let nested = download_dir.join(parent).join(name);
-    nested.exists().then_some(nested)
+    let direct = download_dir.join(name);
+    direct.exists().then_some(direct)
 }
 
 #[cfg(test)]
@@ -163,6 +164,17 @@ mod tests {
         let creator = root.path().join("Ada");
         fs::create_dir_all(&creator).unwrap();
         fs::write(creator.join("clip.mp4"), b"x").unwrap();
+        assert_eq!(
+            relocated_download_path(
+                root.path(),
+                std::path::Path::new("/old/Downloads/Ada/clip.mp4"),
+            ),
+            Some(creator.join("clip.mp4"))
+        );
+
+        // A flat file that shares the name must not shadow the creator
+        // subfolder download after a container move.
+        fs::write(root.path().join("clip.mp4"), b"flat").unwrap();
         assert_eq!(
             relocated_download_path(
                 root.path(),
