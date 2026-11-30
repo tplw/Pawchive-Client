@@ -18,6 +18,7 @@ vi.mock("../../../shared/api", () => ({
     saveProgress: vi.fn(),
     transcodeMedia: vi.fn(),
     resolveMedia: vi.fn(),
+    localMediaUrl: vi.fn(),
     readSubtitle: vi.fn(),
     openExternal: vi.fn(),
     setStatusBarHidden: vi.fn().mockResolvedValue(undefined),
@@ -50,6 +51,12 @@ const item: QueueItem = {
   service: "patreon",
   creatorId: "1",
   postId: "2",
+};
+
+const localItem: QueueItem = {
+  ...item,
+  id: "patreon:1:2:local:/downloads/clip.mp4",
+  localPath: "/downloads/clip.mp4",
 };
 
 describe("player", () => {
@@ -534,6 +541,86 @@ describe("player", () => {
     await waitFor(() => expect(api.validateMedia).toHaveBeenCalledTimes(2));
     const video = document.querySelector("video") as HTMLVideoElement;
     await waitFor(() => expect(video.src).toBe(item.url));
+  });
+
+  it("retries a downloaded file once before surfacing an error", async () => {
+    vi.stubGlobal("MediaError", {
+      MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
+      MEDIA_ERR_DECODE: 3,
+      MEDIA_ERR_NETWORK: 2,
+    });
+    try {
+      vi.mocked(api.localMediaUrl)
+        .mockResolvedValueOnce("http://127.0.0.1:1/media/first")
+        .mockResolvedValueOnce("http://127.0.0.1:1/media/second");
+      usePlayerStore.setState({
+        queue: [localItem],
+        currentId: localItem.id,
+        playing: true,
+      });
+
+      render(<Player />);
+      const video = document.querySelector("video") as HTMLVideoElement;
+      await waitFor(() =>
+        expect(video.src).toBe("http://127.0.0.1:1/media/first"),
+      );
+      Object.defineProperty(video, "error", {
+        configurable: true,
+        value: { code: 4 },
+      });
+
+      // A transient loopback failure must mint a fresh local URL and reload
+      // instead of declaring a playable file unsupported.
+      fireEvent.error(video);
+      await waitFor(
+        () =>
+          expect(api.localMediaUrl).toHaveBeenCalledWith(localItem.localPath, {
+            fresh: true,
+          }),
+        { timeout: 3000 },
+      );
+      await waitFor(() =>
+        expect(video.src).toBe("http://127.0.0.1:1/media/second"),
+        { timeout: 3000 },
+      );
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("ignores media errors that arrive while the item is still loading", async () => {
+    let release: ((url: string) => void) | undefined;
+    vi.mocked(api.localMediaUrl).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    usePlayerStore.setState({
+      queue: [localItem],
+      currentId: localItem.id,
+      playing: true,
+    });
+
+    render(<Player />);
+    const video = document.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "error", {
+      configurable: true,
+      value: { code: 4 },
+    });
+    // The outgoing element errors while the fresh item's URL is still being
+    // resolved. The queued item must not be failed by the stale error.
+    fireEvent.error(video);
+
+    await act(async () => {
+      release?.("http://127.0.0.1:1/media/late");
+    });
+    await waitFor(() =>
+      expect(video.src).toBe("http://127.0.0.1:1/media/late"),
+      { timeout: 3000 },
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("restores the last playback position after metadata loads", async () => {

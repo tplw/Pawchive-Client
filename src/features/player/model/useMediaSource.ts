@@ -57,6 +57,7 @@ export function useMediaSource({
   const hlsFallbackRef = useRef<string | null>(null);
   const proxyFallbackRef = useRef<string | null>(null);
   const providerFallbackRef = useRef<string | null>(null);
+  const localFallbackRef = useRef<string | null>(null);
   const previousItemRef = useRef<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
 
@@ -68,6 +69,7 @@ export function useMediaSource({
     hlsFallbackRef.current = null;
     proxyFallbackRef.current = null;
     providerFallbackRef.current = null;
+    localFallbackRef.current = null;
   }, [item?.id]);
 
   useEffect(() => {
@@ -188,11 +190,13 @@ export function useMediaSource({
     hlsFallbackRef.current = null;
     proxyFallbackRef.current = null;
     providerFallbackRef.current = null;
+    localFallbackRef.current = null;
     setError(null);
     setLoading(true);
     setReloadToken((value) => value + 1);
   }, [
     hlsFallbackRef,
+    localFallbackRef,
     providerFallbackRef,
     proxyFallbackRef,
     resumeRef,
@@ -240,6 +244,11 @@ export function useMediaSource({
   const onError = useCallback(() => {
     const code = videoRef.current?.error?.code;
 
+    // A queued item starts with no source while local or provider resolution
+    // is still in flight. A late error from the outgoing element must not
+    // fail the item that is still loading.
+    if (!source) return;
+
     const fail = (finalMessage: string) => {
       setError(finalMessage);
       setLoading(false);
@@ -280,6 +289,36 @@ export function useMediaSource({
       code === MediaError.MEDIA_ERR_NETWORK ||
       code === MediaError.MEDIA_ERR_DECODE ||
       code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
+
+    // A downloaded item can fail once when the app resumes or reopens because
+    // the webview dropped its loopback connection. Mint a new loopback URL and
+    // reload once before treating the file as missing or unsupported.
+    if (
+      recoverable &&
+      item &&
+      item.localPath &&
+      source?.startsWith("http://127.0.0.1") &&
+      localFallbackRef.current !== item.id
+    ) {
+      const localPath = item.localPath;
+      localFallbackRef.current = item.id;
+      rememberPosition();
+      loadedItemRef.current = null;
+      setError(null);
+      setLoading(true);
+      setPlaying(true);
+      void api
+        .localMediaUrl(localPath, { fresh: true })
+        .then((url) => {
+          if (localFallbackRef.current !== item.id) return;
+          setSource(url);
+        })
+        .catch(() => {
+          if (localFallbackRef.current !== item.id) return;
+          fail("The downloaded file could not be opened. It may have been moved or deleted.");
+        });
+      return;
+    }
 
     // A provider-backed loopback source can fail because a cached direct URL
     // or token expired. Re-resolve once, bypassing the provider metadata
@@ -378,6 +417,7 @@ export function useMediaSource({
   }, [
     hlsFallbackRef,
     item,
+    localFallbackRef,
     loadedItemRef,
     providerFallbackRef,
     proxyFallbackRef,
