@@ -40,7 +40,7 @@ export function RoutePage({ route }: { route: Route }) {
     case "search":
       return <SearchPage query={route.query ?? ""} />;
     case "playlist":
-      return route.playlistId ? (
+      return route.playlistId !== undefined && route.playlistId !== null ? (
         <PlaylistPage playlistId={route.playlistId} />
       ) : (
         <HomePage />
