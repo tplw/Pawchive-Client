@@ -1016,9 +1016,12 @@ async fn fetch_drive_folder_page(
             response.status().as_u16()
         )));
     }
-    let html = response.text().await.map_err(|error| {
-        AppError::Network(crate::shared::security::network_error_message(&error))
-    })?;
+    let html = tokio::time::timeout(REQUEST_TIMEOUT, response.text())
+        .await
+        .map_err(|_| AppError::Timeout)?
+        .map_err(|error| {
+            AppError::Network(crate::shared::security::network_error_message(&error))
+        })?;
     let entries = parse_drive_folder_html(&html);
     if entries.is_empty()
         && !html.contains("flip-entry")

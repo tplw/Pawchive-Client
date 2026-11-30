@@ -4,6 +4,16 @@ All notable changes to Pawchive Client are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- GoFile and Google Drive folder metadata requests no longer hang forever when
+  the provider accepts the connection but stalls while sending the response
+  body. A stalled read now times out after 30 seconds and trips GoFile's
+  temporary back-off, instead of blocking every GoFile attachment behind the
+  shared resolver.
+
 ## 1.0.8 - 2026-11-29
 
 This release adds Nextcloud public-share playback and downloads, Dropbox

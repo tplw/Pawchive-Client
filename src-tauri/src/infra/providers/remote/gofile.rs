@@ -63,7 +63,10 @@ impl GofileResolver {
                 AppError::Network(crate::shared::security::network_error_message(&error))
             })?;
         let status = response.status();
-        let body: Value = response.json().await.unwrap_or(Value::Null);
+        let body: Value = tokio::time::timeout(REQUEST_TIMEOUT, response.json())
+            .await
+            .map_err(|_| AppError::Timeout)?
+            .unwrap_or(Value::Null);
         let token = body
             .get("data")
             .and_then(|data| data.get("token"))
@@ -118,9 +121,12 @@ impl GofileResolver {
                 response.status().as_u16()
             )));
         }
-        let source = response.text().await.map_err(|error| {
-            AppError::Network(crate::shared::security::network_error_message(&error))
-        })?;
+        let source = tokio::time::timeout(REQUEST_TIMEOUT, response.text())
+            .await
+            .map_err(|_| AppError::Timeout)?
+            .map_err(|error| {
+                AppError::Network(crate::shared::security::network_error_message(&error))
+            })?;
         let secret = extract_website_secret(&source).ok_or_else(|| {
             AppError::Unavailable("could not read GoFile's rotating website token".into())
         })?;
@@ -198,7 +204,13 @@ impl GofileResolver {
                 }
             };
             let status = response.status();
-            let body: Value = response.json().await.unwrap_or(Value::Null);
+            let body: Value = match tokio::time::timeout(REQUEST_TIMEOUT, response.json()).await {
+                Ok(body) => body.unwrap_or(Value::Null),
+                Err(_) => {
+                    state.blocked_until = Some(Instant::now() + Duration::from_secs(60));
+                    return Err(AppError::Timeout);
+                }
+            };
             let api_status = body
                 .get("status")
                 .and_then(Value::as_str)
