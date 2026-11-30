@@ -534,20 +534,27 @@ function CreatorProfileContent({
                   <Button variant="secondary" onClick={() => setPostSearch("")}>
                     Clear search
                   </Button>
+                ) : posts.hasNextPage ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button
+                      variant="secondary"
+                      loading={posts.isFetchingNextPage}
+                      onClick={() => void posts.fetchNextPage()}
+                    >
+                      Load next page
+                    </Button>
+                    {creatorFilterActive(effectiveFilter) ? (
+                      <Button variant="ghost" onClick={clearFilter}>
+                        Clear filters
+                      </Button>
+                    ) : null}
+                  </div>
                 ) : creatorFilterActive(effectiveFilter) ? (
                   <Button
                     variant="secondary"
                     onClick={clearFilter}
                   >
                     Clear filters
-                  </Button>
-                ) : posts.hasNextPage ? (
-                  <Button
-                    variant="secondary"
-                    loading={posts.isFetchingNextPage}
-                    onClick={() => void posts.fetchNextPage()}
-                  >
-                    Load next page
                   </Button>
                 ) : undefined
               }

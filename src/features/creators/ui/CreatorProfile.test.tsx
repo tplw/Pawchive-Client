@@ -343,6 +343,50 @@ describe("creator profile", () => {
     );
   });
 
+  it("keeps Load next page when the global media filter is active", async () => {
+    useAppStore.setState({
+      settings: { ...DEFAULT_SETTINGS, mediaFilter: "filesAndPictures" },
+    });
+    const visiblePost: PostSummary = {
+      ...post,
+      attachmentCount: 1,
+      mediaKinds: ["image"],
+      thumbnailUrl: "https://example.com/thumb.jpg",
+    };
+    vi.mocked(api.getCreatorPosts).mockImplementation(async ({ sort, offset }) => {
+      if (sort === "oldest") {
+        if (offset === -1) {
+          return { items: [], offset: 20, hasMore: true };
+        }
+        if (offset === 20) {
+          return {
+            items: [
+              {
+                ...visiblePost,
+                id: "oldest",
+                title: "Oldest post",
+                published: 10,
+                added: 10,
+              },
+            ],
+            offset: 0,
+            hasMore: false,
+          };
+        }
+      }
+      return { items: [visiblePost], offset: 0, hasMore: false };
+    });
+
+    wrapper(<CreatorProfilePage service="patreon" creatorId="42" />);
+    expect(await screen.findByText("First post")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Oldest" }));
+    expect(await screen.findByText("No visible posts")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load next page" }));
+
+    expect(await screen.findByText("Oldest post")).toBeInTheDocument();
+  });
+
   it("persists auto-detected ASMR for creator previews", async () => {
     window.localStorage.removeItem("pawchive-creator-filter:patreon:42");
     vi.mocked(api.getCreatorPosts).mockResolvedValue({

@@ -62,6 +62,11 @@ fn oldest_page_window(end: i64) -> (i64, i64) {
     ((end - PAGE_SIZE).max(0), end)
 }
 
+/// The first oldest page scans a few windows so a creator whose oldest posts
+/// are all hidden by filters does not open on an empty tab. Later pages keep
+/// the normal one-window response and the UI can continue with Load next page.
+const OLDEST_FIRST_PAGE_SCAN_LIMIT: usize = 6;
+
 /// Newest-first page offsets needed to read the index range `[start, end)`.
 /// The API only accepts 50-post page offsets, so a 50-post window may straddle
 /// two pages when the feed length is not a multiple of 50.
@@ -555,20 +560,34 @@ impl PostService {
         if cursor > 1_000_000 {
             return Err(AppError::Validation("offset is too large".into()));
         }
-        let end = if cursor < 0 {
+        let first_page = cursor < 0;
+        let mut end = if first_page {
             self.creator_post_total(service, creator_id, query, cancel)
                 .await?
         } else {
             cursor
         };
-        let (start, end) = oldest_page_window(end);
-        let posts = self
-            .creator_posts_between(service, creator_id, start, end, query, cancel)
-            .await?;
-        let mut page = build_post_page(&self.state, posts, start, true)?;
-        page.has_more = start > 0;
-        sort_post_summaries_oldest(&mut page.items);
-        Ok(page)
+        let mut scanned = 0;
+        loop {
+            let (start, window_end) = oldest_page_window(end);
+            let posts = self
+                .creator_posts_between(service, creator_id, start, window_end, query, cancel)
+                .await?;
+            let mut page = build_post_page(&self.state, posts, start, true)?;
+            page.has_more = start > 0;
+            sort_post_summaries_oldest(&mut page.items);
+            if !first_page
+                || !page.items.is_empty()
+                || start == 0
+                || scanned + 1 >= OLDEST_FIRST_PAGE_SCAN_LIMIT
+            {
+                return Ok(page);
+            }
+            // Every post in this window was hidden by a filter. Move toward
+            // newer posts and keep looking so the oldest tab shows content.
+            scanned += 1;
+            end = start;
+        }
     }
 
     /// Count the newest-first creator feed. The archive only exposes offsets,
@@ -1040,6 +1059,32 @@ mod tests {
             .collect()
     }
 
+    fn feed_page_with_origin(
+        start: i64,
+        count: i64,
+        origin: &str,
+        has_full: bool,
+    ) -> Vec<serde_json::Value> {
+        (0..count)
+            .map(|offset| {
+                let index = start + offset;
+                serde_json::json!({
+                    "id": format!("p{index:03}"),
+                    "user": "42",
+                    "service": "patreon",
+                    "title": format!("Post {index}"),
+                    "published": 1_700_000_000_i64 - index,
+                    "origin": origin,
+                    "has_full": has_full,
+                    "file": {
+                        "name": format!("cover{index}.jpg"),
+                        "path": format!("/aa/bb/cover{index}.jpg"),
+                    },
+                })
+            })
+            .collect()
+    }
+
     #[tokio::test]
     async fn popular_applies_media_filters_to_server_cards() {
         let server = MockServer::start().await;
@@ -1126,6 +1171,42 @@ mod tests {
         assert!(!second.has_more);
         assert_eq!(second.items.len(), 1);
         assert_eq!(second.items[0].id, "p000");
+    }
+
+    #[tokio::test]
+    async fn oldest_first_page_skips_windows_hidden_by_filters() {
+        let server = MockServer::start().await;
+        for (offset, count, origin, has_full) in [
+            (0, 50, "import", true),
+            (50, 50, "kemono", false),
+            (100, 0, "import", true),
+        ] {
+            let mock = Mock::given(method("GET")).and(path("/api/v1/patreon/user/42"));
+            let mock = if offset == 0 {
+                mock.and(query_param_is_missing("o"))
+            } else {
+                mock.and(query_param("o", offset.to_string()))
+            };
+            mock.respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(feed_page_with_origin(offset, count, origin, has_full)),
+            )
+            .mount(&server)
+            .await;
+        }
+
+        let state = state_with_api(&server.uri());
+        state.settings.write().unwrap().hide_unavailable_posts = true;
+        let page = PostService::new(state)
+            .creator_posts("patreon", "42", -1, None, Some("oldest"), None)
+            .await
+            .unwrap();
+
+        assert_eq!(page.offset, 0);
+        assert!(!page.has_more);
+        assert_eq!(page.items.len(), 50);
+        assert_eq!(page.items.first().unwrap().id, "p049");
+        assert_eq!(page.items.last().unwrap().id, "p000");
     }
 
     fn media_attachment(url: &str, kind: MediaKind) -> Attachment {
