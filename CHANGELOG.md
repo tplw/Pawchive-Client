@@ -8,6 +8,21 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Local, cached and provider media could fail with "This media could not be
+  played" right after reopening or resuming the app, and kept failing until a
+  second restart. The loopback media server stopped accepting new connections
+  for the rest of the process after one transient accept error (a connection
+  aborted during a suspend, a short file-descriptor burst). It now backs off
+  briefly and keeps listening, and clients that connect without finishing a
+  request are closed after 20 seconds instead of pinning a connection slot.
+- A downloaded file that fails to start once after reopening or resuming now
+  reloads automatically from a freshly minted local URL before any error is
+  shown, and media errors that arrive while an item is still loading are
+  ignored instead of failing it.
+- Saved media paths recorded under a previous app-container location resolve
+  through the download-root relocation fallback again, so downloaded files
+  keep playing after the container moves.
+
 - Cancelling a download now stops it even while provider metadata is still
   resolving. Previously the worker finished as a zombie, re-created the file
   and flipped the record back to "completed" (or corrupted a retried download
