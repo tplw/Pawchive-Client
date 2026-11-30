@@ -1,6 +1,6 @@
 cask "pawchive" do
-  version "1.0.7"
-  sha256 "e6563ae4b083c1ccf22c8be783c32c21dd4e9c50f2708b00024a483dbd8b7493"
+  version "1.0.8"
+  sha256 "dd7aadf22e8e8aea4e2e96071e04911c96cfe7572369e99a8b44da304f05f111"
 
   url "https://github.com/tplw/Pawchive-Client/releases/download/v#{version}/Pawchive_#{version}_universal.dmg"
   name "Pawchive"
