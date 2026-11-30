@@ -684,7 +684,11 @@ fn etag_from(value: Option<&str>, size: u64) -> String {
 /// playback skip the extra one-byte range probe when the listing already
 /// contains a size and MIME type.
 fn media_from_entry(entry: &DavEntry, auth: &str) -> Option<RemoteMedia> {
-    let size = entry.size.filter(|size| *size > 0)?;
+    // Reject absurd declared sizes: a self-hosted share controls its own
+    // getcontentlength and u64::MAX would overflow loopback range math.
+    let size = entry
+        .size
+        .filter(|size| *size > 0 && *size <= super::MAX_DECLARED_MEDIA_SIZE)?;
     let declared_type = entry
         .content_type
         .as_deref()

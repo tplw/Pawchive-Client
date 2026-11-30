@@ -1191,12 +1191,18 @@ fn normalize_content_type(name: &str, content_type: &str) -> String {
     content_type.to_string()
 }
 
+/// A provider can declare any `u64` size (a self-hosted Nextcloud share
+/// controls its own `<d:getcontentlength>`). Sizes beyond this bound are
+/// rejected at resolve time so the loopback range math can never wrap.
+const MAX_DECLARED_MEDIA_SIZE: u64 = 1 << 40;
+
 fn content_range_total(headers: &reqwest::header::HeaderMap) -> Option<u64> {
     headers
         .get(reqwest::header::CONTENT_RANGE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.rsplit('/').next())
         .and_then(|total| total.trim().parse::<u64>().ok())
+        .filter(|total| *total <= MAX_DECLARED_MEDIA_SIZE)
 }
 
 pub fn filename_from_disposition(raw: &str) -> Option<String> {

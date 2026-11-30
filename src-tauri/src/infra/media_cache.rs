@@ -271,23 +271,36 @@ pub async fn cache_media(
                     return Err(AppError::Cancelled);
                 }
                 chunk = tokio::time::timeout(CHUNK_TIMEOUT, response.chunk()) => {
-                    match chunk {
-                        Ok(chunk) => chunk.map_err(|error| {
-                            AppError::Network(crate::shared::security::network_error_message(&error))
-                        })?,
+                    let chunk = match chunk {
+                        Ok(chunk) => chunk,
                         Err(_) => {
                             drop(file);
                             let _ = tokio::fs::remove_file(&temp_path).await;
                             return Err(AppError::Timeout);
+                        }
+                    };
+                    match chunk {
+                        Ok(chunk) => chunk,
+                        Err(error) => {
+                            drop(file);
+                            let _ = tokio::fs::remove_file(&temp_path).await;
+                            return Err(AppError::Network(
+                                crate::shared::security::network_error_message(&error),
+                            ));
                         }
                     }
                 }
             }
         } else {
             match tokio::time::timeout(CHUNK_TIMEOUT, response.chunk()).await {
-                Ok(chunk) => chunk.map_err(|error| {
-                    AppError::Network(crate::shared::security::network_error_message(&error))
-                })?,
+                Ok(Ok(chunk)) => chunk,
+                Ok(Err(error)) => {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&temp_path).await;
+                    return Err(AppError::Network(
+                        crate::shared::security::network_error_message(&error),
+                    ));
+                }
                 Err(_) => {
                     drop(file);
                     let _ = tokio::fs::remove_file(&temp_path).await;
@@ -308,9 +321,13 @@ pub async fn cache_media(
             }
             return Ok(url);
         }
-        file.write_all(&chunk)
-            .await
-            .map_err(|error| AppError::Io(format!("could not write media cache: {error}")))?;
+        if let Err(error) = file.write_all(&chunk).await {
+            drop(file);
+            let _ = tokio::fs::remove_file(&temp_path).await;
+            return Err(AppError::Io(format!(
+                "could not write media cache: {error}"
+            )));
+        }
         if last_emit.elapsed() >= Duration::from_millis(150) {
             let _ = app.emit(
                 "media-cache://progress",
@@ -324,9 +341,13 @@ pub async fn cache_media(
             last_emit = Instant::now();
         }
     }
-    file.flush()
-        .await
-        .map_err(|error| AppError::Io(format!("could not flush media cache: {error}")))?;
+    if let Err(error) = file.flush().await {
+        drop(file);
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        return Err(AppError::Io(format!(
+            "could not flush media cache: {error}"
+        )));
+    }
     drop(file);
 
     if total.is_some_and(|expected| downloaded != expected) {
@@ -338,9 +359,12 @@ pub async fn cache_media(
         return Ok(url);
     }
 
-    tokio::fs::rename(&temp_path, &final_path)
-        .await
-        .map_err(|error| AppError::Io(format!("could not finish media cache: {error}")))?;
+    if let Err(error) = tokio::fs::rename(&temp_path, &final_path).await {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        return Err(AppError::Io(format!(
+            "could not finish media cache: {error}"
+        )));
+    }
     prune_cache(&dir, max_bytes).await;
     let _ = app.emit(
         "media-cache://progress",
@@ -393,6 +417,16 @@ pub(crate) async fn prune_cache(dir: &Path, max_bytes: u64) {
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with(".part-"))
+        {
+            continue;
+        }
+        // A running transcode downloads its source into the cache folder
+        // under this prefix. It is a temp file, not cache weight, and
+        // deleting it mid-transcode breaks ffmpeg's input.
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(".transcode-source-"))
         {
             continue;
         }
