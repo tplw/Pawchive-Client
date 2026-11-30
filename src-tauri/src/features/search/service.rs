@@ -124,7 +124,9 @@ impl SearchService {
         let creators = {
             let db = Arc::clone(&self.state.db);
             let q = query.clone();
-            blocking(move || db.query_creators(&q, None, "popular", 0, 12))
+            // Apply the service refine control to creator suggestions too;
+            // only filtering the posts half was inconsistent.
+            blocking(move || db.query_creators(&q, service.as_deref(), "popular", 0, 12))
                 .await?
                 .0
         };
