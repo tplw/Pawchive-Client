@@ -1,5 +1,5 @@
 #!/bin/sh
-# Remove build output and regenerable caches. Keeps node_modules and artifacts.
+# Remove build output and regenerable caches. Keeps node_modules.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -32,4 +32,4 @@ rm -rf src-tauri/gen/apple/xcuserdata
 
 find . -name .DS_Store -not -path "./node_modules/*" -delete 2>/dev/null || true
 
-echo "Removed build output and caches. Kept node_modules and artifacts."
+echo "Removed build output and caches. Kept node_modules."

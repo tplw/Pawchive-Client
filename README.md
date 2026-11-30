@@ -151,8 +151,8 @@ npm run ios:build   # build an archive for Xcode export
 See [docs/IOS.md](docs/IOS.md) for signing, device setup and unsigned IPA
 export.
 
-Build output and caches can be removed with `npm run clean`; `node_modules` and
-`artifacts` are kept.
+Build output and caches can be removed with `npm run clean`; `node_modules` is
+kept.
 
 ## Project structure
 

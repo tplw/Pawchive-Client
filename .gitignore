@@ -52,9 +52,7 @@ coverage/
 .eslintcache
 *.tsbuildinfo
 
-# Release artifacts (built by CI or locally; see artifacts/README.txt)
-artifacts/*
-!artifacts/README.txt
+# Release artifacts
 *.apk
 *.aab
 *.dmg

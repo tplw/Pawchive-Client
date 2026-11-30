@@ -155,8 +155,8 @@ needed to browse the archive and, when signed in, account/favorite requests.
   app does not preserve remote permissions or metadata.
 - Android release builds currently disable R8/minification because the minified
   build rendered a blank WebView. Re-enable it only after device testing.
-- The Android APK in `artifacts/`, when present, is signed with the local debug
-  keystore and is not a production-signed build.
+- A locally built Android release APK is signed with the local debug keystore
+  and is not a production-signed build.
 
 ## Dependency and release hygiene
 

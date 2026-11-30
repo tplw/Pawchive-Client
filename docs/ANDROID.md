@@ -233,7 +233,7 @@ adb uninstall pw.pawchive.client
 
 ## Known limitations
 
-- The release APK in `artifacts/` (when present) is debug-signed for testing.
+- A locally built Android release APK is debug-signed for testing.
 - App-specific downloads are removed when the app is uninstalled and are not
   exposed through the system Files app on all devices.
 - Background playback and picture-in-picture are not implemented; watch
