@@ -470,6 +470,58 @@ describe("player", () => {
     }
   });
 
+  it("surfaces an error when the transcoded source also fails", async () => {
+    vi.stubGlobal("MediaError", {
+      MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
+      MEDIA_ERR_DECODE: 3,
+      MEDIA_ERR_NETWORK: 2,
+    });
+    try {
+      useAppStore.setState({
+        settings: {
+          ...useAppStore.getState().settings,
+          transcodeMedia: true,
+        },
+      });
+      const proxied = "http://127.0.0.1:1/media/proxy";
+      vi.mocked(api.resolveMedia).mockResolvedValue({
+        url: proxied,
+        name: "clip.mp4",
+        size: 10,
+        kind: "video",
+        provider: "pawchive",
+      });
+      const transcoded = "http://127.0.0.1:1/media/transcoded";
+      vi.mocked(api.transcodeMedia).mockResolvedValue(transcoded);
+
+      render(<Player />);
+      const video = document.querySelector("video") as HTMLVideoElement;
+      await waitFor(() => expect(video.src).toBe(item.url), { timeout: 3000 });
+      Object.defineProperty(video, "error", {
+        configurable: true,
+        value: { code: 4 },
+      });
+
+      // Direct source fails, proxy fails, transcode runs and succeeds.
+      fireEvent.error(video);
+      await waitFor(() => expect(video.src).toBe(proxied), { timeout: 3000 });
+      fireEvent.error(video);
+      await waitFor(() => expect(video.src).toBe(transcoded), {
+        timeout: 3000,
+      });
+
+      // The transcoded source fails the same way. An error with a retry must
+      // surface instead of an endless loading spinner.
+      fireEvent.error(video);
+      const retry = await screen.findByRole("button", { name: "Retry" }, {
+        timeout: 3000,
+      });
+      expect(retry).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("retries source resolution when loading failed", async () => {
     vi.mocked(api.validateMedia)
       .mockRejectedValueOnce(new Error("temporary network failure"))

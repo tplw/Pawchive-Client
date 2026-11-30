@@ -50,6 +50,28 @@ const memoryStorage: StateStorage = (() => {
   };
 })();
 
+/**
+ * timeupdate fires several times a second during playback and every store set
+ * runs the persist middleware. The partialized value only changes when the
+ * queue or current item changes, so skip identical serializations instead of
+ * hitting localStorage on every tick.
+ */
+function dedupingStorage(storage: StateStorage): StateStorage {
+  let last: string | null = null;
+  return {
+    getItem: (name) => storage.getItem(name),
+    setItem: (name, value) => {
+      if (value === last) return;
+      last = value;
+      storage.setItem(name, value);
+    },
+    removeItem: (name) => {
+      last = null;
+      storage.removeItem(name);
+    },
+  };
+}
+
 function playerStorage() {
   try {
     if (typeof window !== "undefined" && window.localStorage) {
@@ -59,6 +81,21 @@ function playerStorage() {
     // Private browsing or a restricted webview can deny localStorage.
   }
   return memoryStorage;
+}
+
+/**
+ * Re-enqueueing the same media always builds fresh objects upstream. Reuse
+ * the stored queue entry when it points at the same media so hooks keyed on
+ * item identity (the player's load effect) do not reload and restart a file
+ * that is already playing.
+ */
+function sameMediaSource(a: QueueItem, b: QueueItem): boolean {
+  return (
+    a.id === b.id &&
+    a.url === b.url &&
+    (a.localPath ?? "") === (b.localPath ?? "") &&
+    (a.downloadUrl ?? "") === (b.downloadUrl ?? "")
+  );
 }
 
 function isStoredQueueItem(entry: unknown): entry is QueueItem {
@@ -115,7 +152,13 @@ export const usePlayerStore = create<PlayerStore>()(
   playItems: (items, startIndex = 0) => {
     if (items.length === 0) return;
     const requested = items[Math.min(Math.max(startIndex, 0), items.length - 1)];
-    const playable = items.filter((entry) => isPlayableMediaKind(entry.mediaKind));
+    const existing = new Map(get().queue.map((entry) => [entry.id, entry] as const));
+    const playable = items
+      .filter((entry) => isPlayableMediaKind(entry.mediaKind))
+      .map((entry) => {
+        const current = existing.get(entry.id);
+        return current && sameMediaSource(current, entry) ? current : entry;
+      });
     if (playable.length === 0) return;
     const requestedIndex = requested
       ? playable.findIndex((entry) => entry.id === requested.id)
@@ -143,7 +186,13 @@ export const usePlayerStore = create<PlayerStore>()(
     if (playable.length === 0) return;
     const existing = get().queue;
     const byId = new Map(existing.map((item) => [item.id, item]));
-    for (const item of playable) byId.set(item.id, item);
+    for (const item of playable) {
+      const current = byId.get(item.id);
+      byId.set(
+        item.id,
+        current && sameMediaSource(current, item) ? current : item,
+      );
+    }
     const queue = [...byId.values()];
     const currentId = get().currentId;
     const target = playNow || !currentId ? playable[0] : null;
@@ -318,7 +367,7 @@ export const usePlayerStore = create<PlayerStore>()(
     }),
     {
       name: "pawchive-player",
-      storage: createJSONStorage(playerStorage),
+      storage: createJSONStorage(() => dedupingStorage(playerStorage())),
       partialize: (state) => ({
         queue: trimPlayedQueue(state.queue, state.currentId),
         currentId: state.currentId,

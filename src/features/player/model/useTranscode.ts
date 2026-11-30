@@ -63,9 +63,16 @@ export function useTranscode({
     };
   }, []);
 
-  const startTranscode = useCallback(async () => {
-    if (!item) return;
-    if (attemptedRef.current === item.id) return;
+  /**
+   * Start a transcode for the current item. Resolves to false when no
+   * transcode can be started (no item, or one was already attempted for this
+   * item), so callers can surface their own error instead of waiting
+   * forever. Resolves to true once this call owns the outcome, including the
+   * failure case, which sets its own error state.
+   */
+  const startTranscode = useCallback(async (): Promise<boolean> => {
+    if (!item) return false;
+    if (attemptedRef.current === item.id) return false;
     attemptedRef.current = item.id;
     const requestId =
       typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -82,7 +89,9 @@ export function useTranscode({
         item.downloadUrl ?? item.url,
         requestId,
       );
-      if (requestRef.current !== requestId) return;
+      // A superseded request must stay silent; the new item's load flow owns
+      // the player state.
+      if (requestRef.current !== requestId) return true;
       requestRef.current = null;
       setSource(localUrl);
       setError(null);
@@ -90,8 +99,9 @@ export function useTranscode({
       setPlaying(true);
       setPhase(null);
       setProgress(null);
+      return true;
     } catch (transcodeError) {
-      if (requestRef.current !== requestId) return;
+      if (requestRef.current !== requestId) return true;
       requestRef.current = null;
       const message = errorMessage(transcodeError);
       setError(message);
@@ -100,6 +110,7 @@ export function useTranscode({
       setPhase(null);
       setProgress(null);
       toast("error", "Transcoding failed", message);
+      return true;
     }
   }, [item, setError, setLoading, setPlaying, setSource, toast]);
 

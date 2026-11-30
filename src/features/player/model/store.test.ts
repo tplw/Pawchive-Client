@@ -96,6 +96,39 @@ describe("player queue", () => {
     expect(usePlayerStore.getState().playing).toBe(true);
   });
 
+  it("reuses the stored queue entry when the same media plays again", () => {
+    const first = item("a");
+    usePlayerStore.getState().playItems([first], 0);
+    const stored = usePlayerStore.getState().queue[0];
+    expect(stored).toBe(first);
+
+    // Re-playing the same attachment builds a fresh object upstream. The
+    // store must keep the existing entry so the player's identity-keyed load
+    // effect does not reload the file that is already playing.
+    usePlayerStore.getState().playItems([item("a")], 0);
+    expect(usePlayerStore.getState().queue[0]).toBe(stored);
+
+    usePlayerStore.getState().enqueue([item("a")]);
+    expect(usePlayerStore.getState().queue[0]).toBe(stored);
+
+    // A different media source for the same id must replace the entry.
+    const changed = { ...item("a"), url: "https://file.pawchive.pw/other.mp3" };
+    usePlayerStore.getState().playItems([changed], 0);
+    expect(usePlayerStore.getState().queue[0]).not.toBe(stored);
+    expect(usePlayerStore.getState().queue[0].url).toBe(changed.url);
+  });
+
+  it("skips persist writes while playback ticks do not change the queue", () => {
+    const setItem = vi.spyOn(window.localStorage, "setItem");
+    usePlayerStore.getState().playItems([item("tick")], 0);
+    const writes = setItem.mock.calls.length;
+    for (let tick = 0; tick < 50; tick += 1) {
+      usePlayerStore.getState().setPosition(tick, 100);
+    }
+    expect(setItem.mock.calls.length).toBe(writes);
+    setItem.mockRestore();
+  });
+
   it("emits seek events and clamps to the duration", () => {
     const listener = vi.fn();
     window.addEventListener("pawchive:seek", listener);

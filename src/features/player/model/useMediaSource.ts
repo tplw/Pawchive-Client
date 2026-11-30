@@ -50,7 +50,7 @@ export function useMediaSource({
   setPosition: (current: number, duration: number) => void;
   setDuration: (duration: number) => void;
   setPlaying: (playing: boolean) => void;
-  startTranscode: () => void;
+  startTranscode: () => Promise<boolean>;
 }) {
   const toast = useAppStore((state) => state.toast);
   const settings = useAppStore((state) => state.settings);
@@ -362,7 +362,15 @@ export function useMediaSource({
         code === MediaError.MEDIA_ERR_DECODE)
     ) {
       loadedItemRef.current = null;
-      startTranscode();
+      // Keep the position like the provider and proxy fallbacks do, so the
+      // transcoded source resumes where playback failed.
+      rememberPosition();
+      void startTranscode().then((attempted) => {
+        // A transcode was already attempted for this item and its output
+        // failed the same way. Surface the error instead of leaving an
+        // endless loading spinner with no retry.
+        if (!attempted) fail(message);
+      });
       return;
     }
 
