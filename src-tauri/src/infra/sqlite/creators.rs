@@ -49,6 +49,7 @@ impl Db {
         sort: &str,
         offset: i64,
         limit: i64,
+        blocked: &[(String, String)],
     ) -> AppResult<(Vec<CreatorSummary>, i64)> {
         let mut where_parts: Vec<String> = Vec::new();
         let mut values: Vec<SqlValue> = Vec::new();
@@ -66,6 +67,20 @@ impl Db {
         if let Some(service) = service.filter(|s| !s.trim().is_empty()) {
             where_parts.push("service = ?".to_string());
             values.push(SqlValue::Text(service.to_string()));
+        }
+        // Filter blocked creators in SQL (case-insensitively, matching
+        // is_creator_blocked) so the page, its total and has_more all agree.
+        if !blocked.is_empty() {
+            let pairs = blocked
+                .iter()
+                .map(|_| "(service = ? COLLATE NOCASE AND id = ? COLLATE NOCASE)")
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            where_parts.push(format!("NOT ({pairs})"));
+            for (service, id) in blocked {
+                values.push(SqlValue::Text(service.clone()));
+                values.push(SqlValue::Text(id.clone()));
+            }
         }
         let where_sql = if where_parts.is_empty() {
             String::new()

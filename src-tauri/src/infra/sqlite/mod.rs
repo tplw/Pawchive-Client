@@ -316,21 +316,31 @@ mod tests {
         .unwrap();
         assert_eq!(db.creator_count().unwrap(), 3);
 
-        let (page, total) = db.query_creators("", None, "updated", 0, 2).unwrap();
+        let (page, total) = db.query_creators("", None, "updated", 0, 2, &[]).unwrap();
         assert_eq!(total, 3);
         assert_eq!(page.len(), 2);
         assert_eq!(page[0].id, "2");
 
-        let (popular, _) = db.query_creators("", None, "popular", 0, 3).unwrap();
+        let (popular, _) = db.query_creators("", None, "popular", 0, 3, &[]).unwrap();
         assert_eq!(popular[0].id, "2");
         assert_eq!(popular[1].id, "3");
 
-        let (search, _) = db.query_creators("amm", None, "name", 0, 10).unwrap();
+        let (search, _) = db.query_creators("amm", None, "name", 0, 10, &[]).unwrap();
         assert_eq!(search.len(), 1);
         assert_eq!(search[0].name, "Gamma");
 
+        // Blocked creators are excluded in SQL, case-insensitively, and the
+        // total drops with them.
+        let blocked = vec![("FANBOX".to_string(), "2".to_string())];
+        let (page, total) = db
+            .query_creators("", None, "updated", 0, 10, &blocked)
+            .unwrap();
+        assert_eq!(total, 2);
+        let ids: Vec<&str> = page.iter().map(|creator| creator.id.as_str()).collect();
+        assert_eq!(ids, vec!["3", "1"]);
+
         let (service, _) = db
-            .query_creators("", Some("patreon"), "name", 0, 10)
+            .query_creators("", Some("patreon"), "name", 0, 10, &[])
             .unwrap();
         assert!(service.is_empty());
     }

@@ -100,20 +100,16 @@ impl CreatorService {
             validate_service(service)?;
         }
         let db = Arc::clone(&self.state.db);
-        let (items, total) =
-            blocking(move || db.query_creators(&query, service.as_deref(), &sort, offset, limit))
-                .await?;
         let settings = self.state.settings();
-        let items: Vec<_> = items
-            .into_iter()
-            .filter(|creator| {
-                !crate::features::posts::filters::is_creator_blocked(
-                    &creator.service,
-                    &creator.id,
-                    &settings,
-                )
-            })
+        let blocked: Vec<(String, String)> = settings
+            .blocked_creators
+            .iter()
+            .map(|blocked| (blocked.service.clone(), blocked.id.clone()))
             .collect();
+        let (items, total) = blocking(move || {
+            db.query_creators(&query, service.as_deref(), &sort, offset, limit, &blocked)
+        })
+        .await?;
         Ok(CreatorPage {
             items,
             offset,

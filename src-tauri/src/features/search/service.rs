@@ -125,8 +125,16 @@ impl SearchService {
             let db = Arc::clone(&self.state.db);
             let q = query.clone();
             // Apply the service refine control to creator suggestions too;
-            // only filtering the posts half was inconsistent.
-            blocking(move || db.query_creators(&q, service.as_deref(), "popular", 0, 12))
+            // only filtering the posts half was inconsistent. Blocked creators
+            // are excluded in SQL, matching the directory.
+            let blocked: Vec<(String, String)> = self
+                .state
+                .settings()
+                .blocked_creators
+                .iter()
+                .map(|blocked| (blocked.service.clone(), blocked.id.clone()))
+                .collect();
+            blocking(move || db.query_creators(&q, service.as_deref(), "popular", 0, 12, &blocked))
                 .await?
                 .0
         };
