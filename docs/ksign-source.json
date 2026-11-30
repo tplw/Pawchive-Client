@@ -26,11 +26,11 @@
         {
           "version": "1.0.8",
           "buildVersion": "1.0.8",
-          "date": "2026-11-30T00:00:32Z",
+          "date": "2026-11-30T03:45:41Z",
           "downloadURL": "https://github.com/tplw/Pawchive-Client/releases/download/v1.0.8/Pawchive_1.0.8_ios-unsigned.ipa",
-          "size": 6775073,
+          "size": 6775121,
           "minOSVersion": "15.0",
-          "localizedDescription": "Adds Nextcloud public-share playback and folders, Dropbox folder expansion, playlist editing, creator downloads with schedules, background mobile downloads, creator post sorting, system-ffmpeg remuxing and hardware transcoding, plus provider media and playback fixes."
+          "localizedDescription": "Adds Nextcloud public-share playback and folders, Dropbox folder expansion, playlist editing, creator downloads with schedules, background mobile downloads, creator post sorting, system-ffmpeg remuxing and hardware transcoding, plus provider media, playback and Oldest creator tab fixes."
         },
         {
           "version": "1.0.7",
