@@ -1,5 +1,7 @@
 use crate::app::state::AppState;
-use crate::features::posts::summary::{build_post_page, build_post_page_unfiltered};
+use crate::features::posts::summary::{
+    build_post_page_blocking, build_post_page_unfiltered_blocking, creator_names_blocking,
+};
 use crate::shared::config::PAGE_SIZE;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{
@@ -8,6 +10,7 @@ use crate::shared::models::{
 };
 use crate::shared::security::sanitize_html;
 use crate::shared::task::blocking;
+use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 
@@ -139,7 +142,7 @@ impl PostService {
         if let Some(id) = request_id {
             self.state.finish_cancel(id);
         }
-        build_post_page(&self.state, result?, offset, false)
+        build_post_page_blocking(&self.state, result?, offset, false).await
     }
 
     pub(crate) async fn summary(
@@ -160,7 +163,12 @@ impl PostService {
         ) {
             return Err(AppError::Blocked);
         }
-        let creator = self.state.db.get_creator(&post.service, &post.user)?;
+        let creator = {
+            let db = Arc::clone(&self.state.db);
+            let service = post.service.clone();
+            let user = post.user.clone();
+            blocking(move || db.get_creator(&service, &user)).await?
+        };
         let mut summary =
             PostSummary::from_post(&self.state.cfg, &post, creator.map(|creator| creator.name));
         if summary.media_pending {
@@ -253,18 +261,21 @@ impl PostService {
             blocking(move || db.downloads_for_post(&post_service, &post_creator, &post_id_value))
                 .await?;
         apply_local_downloads(&mut attachments, &downloads);
-        let creator = self
-            .state
-            .db
-            .get_creator(&post.service, &post.user)?
-            .or_else(|| {
-                Some(CreatorSummary {
-                    id: post.user.clone(),
-                    name: post.user.clone(),
-                    service: post.service.clone(),
-                    ..Default::default()
+        let creator = {
+            let db = Arc::clone(&self.state.db);
+            let post_service = post.service.clone();
+            let post_creator = post.user.clone();
+            blocking(move || db.get_creator(&post_service, &post_creator))
+                .await?
+                .or_else(|| {
+                    Some(CreatorSummary {
+                        id: post.user.clone(),
+                        name: post.user.clone(),
+                        service: post.service.clone(),
+                        ..Default::default()
+                    })
                 })
-            });
+        };
         Ok(PostDetail {
             post,
             attachments,
@@ -534,7 +545,7 @@ impl PostService {
                     .api
                     .creator_posts(service, creator_id, offset, query, token.as_ref())
                     .await?;
-                build_post_page(&self.state, posts, offset, true)
+                build_post_page_blocking(&self.state, posts, offset, true).await
             }
         }
         .await;
@@ -573,7 +584,7 @@ impl PostService {
             let posts = self
                 .creator_posts_between(service, creator_id, start, window_end, query, cancel)
                 .await?;
-            let mut page = build_post_page(&self.state, posts, start, true)?;
+            let mut page = build_post_page_blocking(&self.state, posts, start, true).await?;
             page.has_more = start > 0;
             sort_post_summaries_oldest(&mut page.items);
             if !first_page
@@ -793,7 +804,7 @@ impl PostService {
                 .creator_posts(service, creator_id, offset, None, token.as_ref())
                 .await?;
             let resolved = self.resolve_scan_media_kinds(&posts, token.as_ref()).await;
-            let mut page = build_post_page_unfiltered(&self.state, posts, offset)?;
+            let mut page = build_post_page_unfiltered_blocking(&self.state, posts, offset).await?;
             for (item, resolved) in page.items.iter_mut().zip(resolved) {
                 if let Some(kinds) = resolved {
                     item.media_kinds = kinds;
@@ -872,15 +883,24 @@ impl PostService {
             self.state.finish_cancel(id);
         }
         let html = result?;
-        let mut items =
-            crate::features::posts::popular::parse_popular_posts(&html, |service, user| {
-                self.state
-                    .db
-                    .get_creator(service, user)
-                    .ok()
-                    .flatten()
-                    .map(|creator| creator.name)
-            });
+        let mut items = crate::features::posts::popular::parse_popular_posts(&html, |_, _| None);
+        // Resolve every card's creator name in one blocking-pool batch
+        // instead of one synchronous creator query per card on the worker
+        // thread.
+        let mut seen = HashSet::new();
+        let keys: Vec<(String, String)> = items
+            .iter()
+            .filter_map(|item| {
+                let key = (item.service.clone(), item.user.clone());
+                seen.insert(key.clone()).then_some(key)
+            })
+            .collect();
+        let names = creator_names_blocking(Arc::clone(&self.state.db), keys).await;
+        for item in &mut items {
+            if let Some(name) = names.get(&(item.service.clone(), item.user.clone())) {
+                item.creator_name = Some(name.clone());
+            }
+        }
         let has_more = items.len() as i64 >= PAGE_SIZE;
         let settings = self.state.settings();
         let filter = settings.effective_media_filter();

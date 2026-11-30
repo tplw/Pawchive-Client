@@ -114,7 +114,10 @@ impl DownloadService {
                 .await
             {
                 if let Some(thumbnail) = post_thumbnail(&self.state, &post) {
-                    let _ = self.state.db.set_download_thumbnail(&record.id, &thumbnail);
+                    let db = Arc::clone(&self.state.db);
+                    let id = record.id.clone();
+                    let stored = thumbnail.clone();
+                    let _ = blocking(move || db.set_download_thumbnail(&id, &stored)).await;
                     if let Some(target) = records.iter_mut().find(|entry| entry.id == record.id) {
                         target.thumbnail_url = Some(thumbnail);
                     }

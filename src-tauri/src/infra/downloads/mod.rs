@@ -118,7 +118,9 @@ pub async fn enqueue(
         created_at: now,
         updated_at: now,
     };
-    if let Err(error) = state.db.insert_download(&record) {
+    let db = Arc::clone(&state.db);
+    let inserted = record.clone();
+    if let Err(error) = blocking(move || db.insert_download(&inserted)).await {
         let _ = tokio::fs::remove_file(&file_path).await;
         return Err(error);
     }
@@ -140,7 +142,11 @@ pub async fn enqueue(
 /// Requeue a failed or cancelled download. The record keeps its id so the
 /// Downloads list can update in place instead of showing a duplicate.
 pub async fn retry(state: &AppState, app: &AppHandle, id: &str) -> AppResult<DownloadRecord> {
-    let mut record = state.db.get_download(id)?.ok_or(AppError::NotFound)?;
+    let db = Arc::clone(&state.db);
+    let record_id = id.to_string();
+    let mut record = blocking(move || db.get_download(&record_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
     if record.status == "queued" || record.status == "downloading" {
         return Ok(record);
     }
@@ -170,9 +176,13 @@ pub async fn retry(state: &AppState, app: &AppHandle, id: &str) -> AppResult<Dow
     record.status = "queued".into();
     record.error = None;
     record.updated_at = now_ts();
-    if let Err(error) = state.db.reset_download(&record) {
-        let _ = tokio::fs::remove_file(&file_path).await;
-        return Err(error);
+    {
+        let db = Arc::clone(&state.db);
+        let reset = record.clone();
+        if let Err(error) = blocking(move || db.reset_download(&reset)).await {
+            let _ = tokio::fs::remove_file(&file_path).await;
+            return Err(error);
+        }
     }
 
     let token = CancellationToken::new();
@@ -191,23 +201,30 @@ pub async fn retry(state: &AppState, app: &AppHandle, id: &str) -> AppResult<Dow
 
 pub async fn cancel(state: &AppState, id: &str) -> AppResult<()> {
     cancel_active(state, id).await;
-    if let Some(record) = state.db.get_download(id)? {
+    let db = Arc::clone(&state.db);
+    let record_id = id.to_string();
+    if let Some(record) = blocking(move || db.get_download(&record_id)).await? {
         if record.status != "queued" && record.status != "downloading" {
             return Ok(());
         }
         remove_if_inside(&state.download_dir(), Path::new(&record.file_path)).await;
-        state
-            .db
-            .update_download(id, 0, record.total_bytes, "cancelled", None)?;
+        let db = Arc::clone(&state.db);
+        let record_id = id.to_string();
+        let total = record.total_bytes;
+        blocking(move || db.update_download(&record_id, 0, total, "cancelled", None)).await?;
     }
     Ok(())
 }
 
 pub async fn delete(state: &AppState, id: &str) -> AppResult<()> {
     cancel_active(state, id).await;
-    if let Some(record) = state.db.get_download(id)? {
+    let db = Arc::clone(&state.db);
+    let record_id = id.to_string();
+    if let Some(record) = blocking(move || db.get_download(&record_id)).await? {
         remove_if_inside(&state.download_dir(), Path::new(&record.file_path)).await;
-        state.db.delete_download(id)?;
+        let db = Arc::clone(&state.db);
+        let record_id = id.to_string();
+        blocking(move || db.delete_download(&record_id)).await?;
     }
     Ok(())
 }
@@ -215,7 +232,8 @@ pub async fn delete(state: &AppState, id: &str) -> AppResult<()> {
 pub async fn clear_completed(state: &AppState) -> AppResult<u64> {
     // Clearing the download list must not remove media the user already kept
     // offline. Only the database records go away.
-    let records = state.db.clear_completed_downloads()?;
+    let db = Arc::clone(&state.db);
+    let records = blocking(move || db.clear_completed_downloads()).await?;
     Ok(records.len() as u64)
 }
 
@@ -243,7 +261,8 @@ pub async fn clear_all(state: &AppState) -> AppResult<u64> {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let records = state.db.clear_all_downloads()?;
+    let db = Arc::clone(&state.db);
+    let records = blocking(move || db.clear_all_downloads()).await?;
     // Completed media is the user's offline library and must survive a list
     // clear. Only incomplete leftovers are removed so they cannot be orphaned.
     for record in records.iter().filter(|record| record.status != "completed") {
@@ -412,9 +431,11 @@ pub async fn download_creator_posts(
     } else {
         HashSet::new()
     };
-    let creator_name = state
-        .db
-        .get_creator(&service, &creator_id)?
+    let db = Arc::clone(&state.db);
+    let lookup_service = service.clone();
+    let lookup_creator = creator_id.clone();
+    let creator_name = blocking(move || db.get_creator(&lookup_service, &lookup_creator))
+        .await?
         .map(|creator| creator.name)
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| creator_id.clone());
@@ -524,9 +545,11 @@ pub async fn download_post(
     ) {
         return Err(AppError::Blocked);
     }
-    let creator_name = state
-        .db
-        .get_creator(service, creator_id)?
+    let db = Arc::clone(&state.db);
+    let lookup_service = service.to_string();
+    let lookup_creator = creator_id.to_string();
+    let creator_name = blocking(move || db.get_creator(&lookup_service, &lookup_creator))
+        .await?
         .map(|c| c.name)
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| creator_id.to_string());
@@ -610,7 +633,8 @@ pub async fn download_playlist(
     app: &AppHandle,
     playlist_id: i64,
 ) -> AppResult<u64> {
-    let items = state.db.list_playlist_items(playlist_id)?;
+    let db = Arc::clone(&state.db);
+    let items = blocking(move || db.list_playlist_items(playlist_id)).await?;
     // Validate passwords before queueing anything, so a prompt cannot leave a
     // partially queued playlist that duplicates items when the user retries.
     for item in &items {

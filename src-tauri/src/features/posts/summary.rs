@@ -1,19 +1,55 @@
 use crate::app::state::AppState;
+use crate::infra::sqlite::Db;
 use crate::shared::config::PAGE_SIZE;
 use crate::shared::error::AppResult;
 use crate::shared::models::{MediaKind, Post, PostPage, PostSummary};
+use crate::shared::task::blocking;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub(crate) fn creator_lookup(st: &AppState, posts: &[Post]) -> HashMap<(String, String), String> {
-    let mut map = HashMap::new();
+    lookup_creator_names(&st.db, distinct_creator_keys(posts))
+}
+
+/// Same creator-name batch as `creator_lookup`, but the whole run of
+/// per-creator queries executes once on the blocking pool instead of the
+/// Tokio worker thread. Like `creator_lookup`, lookup failures only leave
+/// the matching name unset.
+pub(crate) async fn creator_lookup_blocking(
+    db: Arc<Db>,
+    posts: &[Post],
+) -> HashMap<(String, String), String> {
+    creator_names_blocking(db, distinct_creator_keys(posts)).await
+}
+
+/// Same, for callers that only have (service, creator id) pairs.
+pub(crate) async fn creator_names_blocking(
+    db: Arc<Db>,
+    keys: Vec<(String, String)>,
+) -> HashMap<(String, String), String> {
+    blocking(move || Ok(lookup_creator_names(&db, keys)))
+        .await
+        .unwrap_or_default()
+}
+
+/// Distinct (service, creator id) pairs in feed order.
+fn distinct_creator_keys(posts: &[Post]) -> Vec<(String, String)> {
+    let mut seen = HashSet::new();
+    let mut keys = Vec::new();
     for post in posts {
         let key = (post.service.clone(), post.user.clone());
-        if map.contains_key(&key) {
-            continue;
+        if seen.insert(key.clone()) {
+            keys.push(key);
         }
-        if let Ok(Some(creator)) = st.db.get_creator(&post.service, &post.user) {
-            map.insert(key, creator.name);
+    }
+    keys
+}
+
+fn lookup_creator_names(db: &Db, keys: Vec<(String, String)>) -> HashMap<(String, String), String> {
+    let mut map = HashMap::new();
+    for (service, user) in &keys {
+        if let Ok(Some(creator)) = db.get_creator(service, user) {
+            map.insert((service.clone(), user.clone()), creator.name);
         }
     }
     map
@@ -43,14 +79,12 @@ pub(crate) fn post_thumbnail(st: &AppState, post: &Post) -> Option<String> {
         .find_map(|file| thumbnail_for_file(st, file))
 }
 
-pub(crate) fn build_post_page_unfiltered(
+fn post_summaries(
     st: &AppState,
-    posts: Vec<Post>,
-    offset: i64,
-) -> AppResult<PostPage> {
-    let has_more = posts.len() as i64 >= PAGE_SIZE;
-    let names = creator_lookup(st, &posts);
-    let items = posts
+    posts: &[Post],
+    names: &HashMap<(String, String), String>,
+) -> Vec<PostSummary> {
+    posts
         .iter()
         .map(|post| {
             PostSummary::from_post(
@@ -61,22 +95,33 @@ pub(crate) fn build_post_page_unfiltered(
                     .cloned(),
             )
         })
-        .collect();
+        .collect()
+}
+
+/// Unfiltered creator post feed with the whole creator-name batch resolved
+/// once on the blocking pool. Use from async contexts.
+pub(crate) async fn build_post_page_unfiltered_blocking(
+    st: &AppState,
+    posts: Vec<Post>,
+    offset: i64,
+) -> AppResult<PostPage> {
+    let has_more = posts.len() as i64 >= PAGE_SIZE;
+    let names = creator_lookup_blocking(Arc::clone(&st.db), &posts).await;
     Ok(PostPage {
-        items,
+        items: post_summaries(st, &posts, &names),
         offset,
         has_more,
     })
 }
 
-pub(crate) fn build_post_page(
+fn filtered_post_page(
     st: &AppState,
-    posts: Vec<Post>,
+    posts: &[Post],
     offset: i64,
+    has_more: bool,
+    names: &HashMap<(String, String), String>,
     skip_global_keywords: bool,
-) -> AppResult<PostPage> {
-    let has_more = posts.len() as i64 >= PAGE_SIZE;
-    let names = creator_lookup(st, &posts);
+) -> PostPage {
     let mut settings = st.settings();
     if skip_global_keywords {
         // Creator pages apply global keywords in the client so a creator can
@@ -104,11 +149,52 @@ pub(crate) fn build_post_page(
             )
         })
         .collect();
-    Ok(PostPage {
+    PostPage {
         items,
         offset,
         has_more,
-    })
+    }
+}
+
+/// Test-only sync twin; production callers use `build_post_page_blocking`
+/// so the creator-name batch runs on the blocking pool.
+#[cfg(test)]
+pub(crate) fn build_post_page(
+    st: &AppState,
+    posts: Vec<Post>,
+    offset: i64,
+    skip_global_keywords: bool,
+) -> AppResult<PostPage> {
+    let has_more = posts.len() as i64 >= PAGE_SIZE;
+    let names = creator_lookup(st, &posts);
+    Ok(filtered_post_page(
+        st,
+        &posts,
+        offset,
+        has_more,
+        &names,
+        skip_global_keywords,
+    ))
+}
+
+/// `build_post_page` with the creator-name batch on the blocking pool. Use
+/// from async contexts.
+pub(crate) async fn build_post_page_blocking(
+    st: &AppState,
+    posts: Vec<Post>,
+    offset: i64,
+    skip_global_keywords: bool,
+) -> AppResult<PostPage> {
+    let has_more = posts.len() as i64 >= PAGE_SIZE;
+    let names = creator_lookup_blocking(Arc::clone(&st.db), &posts).await;
+    Ok(filtered_post_page(
+        st,
+        &posts,
+        offset,
+        has_more,
+        &names,
+        skip_global_keywords,
+    ))
 }
 
 /// Thumbnail lookups are best-effort. Remember failures for the rest of the

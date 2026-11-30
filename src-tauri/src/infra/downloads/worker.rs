@@ -2,7 +2,9 @@ use super::paths::remove_if_inside;
 use crate::app::state::AppState;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{now_ts, DownloadRecord};
+use crate::shared::task::blocking;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncWriteExt, BufWriter};
@@ -19,7 +21,7 @@ pub(super) async fn run(
     let _permit = match state.download_gate.acquire().await {
         Ok(permit) => permit,
         Err(_) => {
-            finish_error(&state, &app, &record, "download queue is closed");
+            finish_error(&state, &app, &record, "download queue is closed").await;
             return;
         }
     };
@@ -50,17 +52,24 @@ pub(super) async fn run(
             // metadata resolution). Only an active record may be marked
             // completed; otherwise the finished file would resurrect a
             // cancelled row or be orphaned on disk.
-            let current = state.db.get_download(&record.id).ok().flatten();
+            let current = {
+                let db = Arc::clone(&state.db);
+                let id = record.id.clone();
+                blocking(move || db.get_download(&id)).await.ok().flatten()
+            };
             match current.as_ref().map(|record| record.status.as_str()) {
                 Some("queued" | "downloading") => {
-                    let _ = state.db.update_download(
-                        &record.id,
-                        record.downloaded_bytes,
-                        record.total_bytes,
-                        "completed",
-                        None,
-                    );
-                    if let Ok(Some(updated)) = state.db.get_download(&record.id) {
+                    let db = Arc::clone(&state.db);
+                    let id = record.id.clone();
+                    let downloaded = record.downloaded_bytes;
+                    let total = record.total_bytes;
+                    let _ = blocking(move || {
+                        db.update_download(&id, downloaded, total, "completed", None)
+                    })
+                    .await;
+                    let db = Arc::clone(&state.db);
+                    let id = record.id.clone();
+                    if let Ok(Some(updated)) = blocking(move || db.get_download(&id)).await {
                         record = updated;
                     }
                     let _ = app.emit("download://complete", record);
@@ -78,17 +87,20 @@ pub(super) async fn run(
         }
         Err(AppError::Cancelled) => {
             remove_active_file(&state, &record).await;
-            let _ = state
-                .db
-                .update_download(&record.id, 0, record.total_bytes, "cancelled", None);
-            if let Ok(Some(updated)) = state.db.get_download(&record.id) {
+            let db = Arc::clone(&state.db);
+            let id = record.id.clone();
+            let total = record.total_bytes;
+            let _ = blocking(move || db.update_download(&id, 0, total, "cancelled", None)).await;
+            let db = Arc::clone(&state.db);
+            let id = record.id.clone();
+            if let Ok(Some(updated)) = blocking(move || db.get_download(&id)).await {
                 record = updated;
             }
             let _ = app.emit("download://progress", record);
         }
         Err(error) => {
             remove_active_file(&state, &record).await;
-            finish_error(&state, &app, &record, &error.to_string());
+            finish_error(&state, &app, &record, &error.to_string()).await;
         }
     }
     // Remove the worker only after its final file/DB work. Callers such as
@@ -111,7 +123,14 @@ pub(super) async fn run(
 /// Only remove the partial file while the download record still exists. If the
 /// user deleted the record, its filename may already have been reused.
 async fn remove_active_file(state: &AppState, record: &DownloadRecord) {
-    if state.db.get_download(&record.id).ok().flatten().is_some() {
+    let db = Arc::clone(&state.db);
+    let id = record.id.clone();
+    let exists = blocking(move || db.get_download(&id))
+        .await
+        .ok()
+        .flatten()
+        .is_some();
+    if exists {
         remove_if_inside(&state.download_dir(), Path::new(&record.file_path)).await;
     }
 }
@@ -187,9 +206,12 @@ async fn save_download_response(
     token: &CancellationToken,
 ) -> AppResult<()> {
     record.total_bytes = known_total.or_else(|| response.content_length().map(|v| v as i64));
-    state
-        .db
-        .update_download(&record.id, 0, record.total_bytes, "downloading", None)?;
+    {
+        let db = Arc::clone(&state.db);
+        let id = record.id.clone();
+        let total = record.total_bytes;
+        blocking(move || db.update_download(&id, 0, total, "downloading", None)).await?;
+    }
     let file = tokio::fs::File::create(&record.file_path)
         .await
         .map_err(|e| AppError::Io(format!("could not create file: {e}")))?;
@@ -217,13 +239,13 @@ async fn save_download_response(
         record.downloaded_bytes += chunk.len() as i64;
         if last_emit.elapsed() >= Duration::from_millis(220) {
             last_emit = Instant::now();
-            let _ = state.db.update_download(
-                &record.id,
-                record.downloaded_bytes,
-                record.total_bytes,
-                "downloading",
-                None,
-            );
+            let db = Arc::clone(&state.db);
+            let id = record.id.clone();
+            let downloaded = record.downloaded_bytes;
+            let total = record.total_bytes;
+            let _ =
+                blocking(move || db.update_download(&id, downloaded, total, "downloading", None))
+                    .await;
             let _ = app.emit("download://progress", record.clone());
         }
     }
@@ -253,9 +275,12 @@ async fn download_mega_file(
         file = state.mega.resolve(&record.url) => file?,
     };
     record.total_bytes = Some(file.size as i64);
-    state
-        .db
-        .update_download(&record.id, 0, record.total_bytes, "downloading", None)?;
+    {
+        let db = Arc::clone(&state.db);
+        let id = record.id.clone();
+        let total = record.total_bytes;
+        blocking(move || db.update_download(&id, 0, total, "downloading", None)).await?;
+    }
     let path = PathBuf::from(&record.file_path);
     let url = record.url.clone();
     let mut last_emit = Instant::now();
@@ -296,9 +321,12 @@ async fn download_proton_file(
         file = state.proton.resolve(&record.url) => file?,
     };
     record.total_bytes = Some(file.size as i64);
-    state
-        .db
-        .update_download(&record.id, 0, record.total_bytes, "downloading", None)?;
+    {
+        let db = Arc::clone(&state.db);
+        let id = record.id.clone();
+        let total = record.total_bytes;
+        blocking(move || db.update_download(&id, 0, total, "downloading", None)).await?;
+    }
     let path = PathBuf::from(&record.file_path);
     let url = record.url.clone();
     let mut last_emit = Instant::now();
@@ -390,11 +418,19 @@ pub(super) async fn fetch_with_retry(
     }
 }
 
-fn finish_error(state: &AppState, app: &AppHandle, record: &DownloadRecord, message: &str) {
-    let _ = state
-        .db
-        .update_download(&record.id, 0, record.total_bytes, "failed", Some(message));
-    if let Ok(Some(updated)) = state.db.get_download(&record.id) {
+async fn finish_error(state: &AppState, app: &AppHandle, record: &DownloadRecord, message: &str) {
+    {
+        let db = Arc::clone(&state.db);
+        let id = record.id.clone();
+        let total = record.total_bytes;
+        let message = message.to_string();
+        let _ =
+            blocking(move || db.update_download(&id, 0, total, "failed", Some(message.as_str())))
+                .await;
+    }
+    let db = Arc::clone(&state.db);
+    let id = record.id.clone();
+    if let Ok(Some(updated)) = blocking(move || db.get_download(&id)).await {
         let _ = app.emit("download://error", updated);
     }
 }
