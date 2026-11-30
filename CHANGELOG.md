@@ -24,6 +24,40 @@ project follows [Semantic Versioning](https://semver.org/).
   body. A stalled read now times out after 30 seconds and trips GoFile's
   temporary back-off, instead of blocking every GoFile attachment behind the
   shared resolver.
+- Playing the item that is already playing no longer reloads and restarts it;
+  the queue keeps its position and playback continues seamlessly.
+- When transcoded media also fails to play, the player now shows an error with
+  a retry instead of an endless loading spinner, and the transcode fallback
+  keeps the playback position like the other fallbacks.
+- The player store no longer writes its persisted queue to localStorage on
+  every playback tick; identical snapshots are skipped.
+- The Popular feed now applies "Hide unavailable posts" consistently with the
+  Recent feed: previews with a playable direct link stay visible and imported
+  over-limit posts are hidden.
+- Creator search suggestions now respect the selected service, and blocked
+  creators are excluded from the creators page count and pagination.
+- Search and directory pages no longer count blocked creators in their result
+  totals.
+- Media error logs from the loopback server no longer contain the full
+  provider URL, which can include an expiring signature.
+- Remembered provider passwords are written through a temp file created with
+  owner-only permissions instead of being chmodded after the fact.
+- A provider-declared absurd file size no longer breaks loopback range
+  responses; declared sizes above 1 TiB are rejected at resolve time.
+- The media cache no longer deletes a running transcode's source file when
+  pruning its size budget, and mid-stream cache errors clean their temp files
+  immediately instead of waiting for the next startup.
+- After an iOS app container move, download records repair to the creator
+  subfolder file instead of an unrelated flat file with the same name.
+- `#/playlist/0` now opens the playlist page instead of silently falling back
+  to the home page.
+- Account sign-in accepts the same multibyte username and password lengths the
+  input fields allow, instead of rejecting them with a misleading error.
+- Long browsing sessions no longer accumulate every registered media stream in
+  the loopback server; the registry is capped and evicts oldest entries first.
+- GoFile link resolution no longer holds the shared resolver state while
+  fetching credentials or folder contents, so one slow response cannot queue
+  every other GoFile attachment in the app.
 
 ## 1.0.8 - 2026-11-29
 
