@@ -30,6 +30,11 @@ struct GofileState {
 pub struct GofileResolver {
     client: reqwest::Client,
     state: Mutex<GofileState>,
+    /// Serializes guest-account and website-token refreshes. GoFile rate
+    /// limits guest accounts, so only one task may mint credentials at a
+    /// time. Held across network I/O on purpose, but it never blocks tasks
+    /// whose cached credentials are still fresh.
+    refresh: Mutex<()>,
 }
 
 impl GofileResolver {
@@ -37,17 +42,51 @@ impl GofileResolver {
         Self {
             client,
             state: Mutex::new(GofileState::default()),
+            refresh: Mutex::new(()),
         }
     }
 
-    async fn account(&self, state: &mut GofileState) -> AppResult<String> {
-        if let Some(account) = state
+    async fn block(&self, seconds: u64) {
+        self.state.lock().await.blocked_until = Some(Instant::now() + Duration::from_secs(seconds));
+    }
+
+    async fn cached_account(&self) -> Option<String> {
+        let state = self.state.lock().await;
+        state
             .account
             .as_ref()
             .filter(|account| account.fresh(GOFILE_ACCOUNT_TTL))
-        {
-            return Ok(account.value.clone());
+            .map(|account| account.value.clone())
+    }
+
+    async fn cached_secret(&self) -> Option<String> {
+        let state = self.state.lock().await;
+        state
+            .secret
+            .as_ref()
+            .filter(|secret| secret.fresh(GOFILE_SECRET_TTL))
+            .map(|secret| secret.value.clone())
+    }
+
+    async fn fresh_account(&self) -> AppResult<String> {
+        if let Some(account) = self.cached_account().await {
+            return Ok(account);
         }
+        // Single-flight: only one task refreshes at a time; the others find
+        // the refreshed cache after acquiring the refresh lock.
+        let _refresh = self.refresh.lock().await;
+        if let Some(account) = self.cached_account().await {
+            return Ok(account);
+        }
+        let account = self.fetch_account().await?;
+        self.state.lock().await.account = Some(Timed {
+            value: account.clone(),
+            at: Instant::now(),
+        });
+        Ok(account)
+    }
+
+    async fn fetch_account(&self) -> AppResult<String> {
         let request = self
             .client
             .post("https://api.gofile.io/accounts")
@@ -74,10 +113,6 @@ impl GofileResolver {
             .filter(|token| !token.is_empty())
             .map(str::to_string);
         if let Some(token) = token {
-            state.account = Some(Timed {
-                value: token.clone(),
-                at: Instant::now(),
-            });
             return Ok(token);
         }
         let api_status = body
@@ -94,14 +129,23 @@ impl GofileResolver {
         ))
     }
 
-    async fn secret(&self, state: &mut GofileState) -> AppResult<String> {
-        if let Some(secret) = state
-            .secret
-            .as_ref()
-            .filter(|secret| secret.fresh(GOFILE_SECRET_TTL))
-        {
-            return Ok(secret.value.clone());
+    async fn fresh_secret(&self) -> AppResult<String> {
+        if let Some(secret) = self.cached_secret().await {
+            return Ok(secret);
         }
+        let _refresh = self.refresh.lock().await;
+        if let Some(secret) = self.cached_secret().await {
+            return Ok(secret);
+        }
+        let secret = self.fetch_secret().await?;
+        self.state.lock().await.secret = Some(Timed {
+            value: secret.clone(),
+            at: Instant::now(),
+        });
+        Ok(secret)
+    }
+
+    async fn fetch_secret(&self) -> AppResult<String> {
         let request = self
             .client
             .get("https://gofile.io/js/wt.obf.js")
@@ -127,14 +171,9 @@ impl GofileResolver {
             .map_err(|error| {
                 AppError::Network(crate::shared::security::network_error_message(&error))
             })?;
-        let secret = extract_website_secret(&source).ok_or_else(|| {
+        extract_website_secret(&source).ok_or_else(|| {
             AppError::Unavailable("could not read GoFile's rotating website token".into())
-        })?;
-        state.secret = Some(Timed {
-            value: secret.clone(),
-            at: Instant::now(),
-        });
-        Ok(secret)
+        })
     }
 
     fn token(account: &str, secret: &str) -> String {
@@ -152,26 +191,32 @@ impl GofileResolver {
     }
 
     async fn contents_page(&self, content_id: &str, page: u32) -> AppResult<(Value, String)> {
-        let mut state = self.state.lock().await;
-        if let Some(until) = state.blocked_until {
-            if Instant::now() < until {
-                return Err(AppError::Unavailable(
-                    "GoFile is temporarily unavailable; try again shortly".into(),
-                ));
+        {
+            let state = self.state.lock().await;
+            if let Some(until) = state.blocked_until {
+                if Instant::now() < until {
+                    return Err(AppError::Unavailable(
+                        "GoFile is temporarily unavailable; try again shortly".into(),
+                    ));
+                }
             }
         }
         for attempt in 0..2 {
-            let account = match self.account(&mut state).await {
+            // Credentials and the contents request run without the state
+            // lock. The refresh mutex alone serializes credential minting, so
+            // a slow GoFile response never blocks other attachments behind
+            // the shared resolver state.
+            let account = match self.fresh_account().await {
                 Ok(account) => account,
                 Err(error) => {
-                    state.blocked_until = Some(Instant::now() + Duration::from_secs(60));
+                    self.block(60).await;
                     return Err(error);
                 }
             };
-            let secret = match self.secret(&mut state).await {
+            let secret = match self.fresh_secret().await {
                 Ok(secret) => secret,
                 Err(error) => {
-                    state.blocked_until = Some(Instant::now() + Duration::from_secs(60));
+                    self.block(60).await;
                     return Err(error);
                 }
             };
@@ -193,13 +238,13 @@ impl GofileResolver {
             let response = match tokio::time::timeout(REQUEST_TIMEOUT, request.send()).await {
                 Ok(Ok(response)) => response,
                 Ok(Err(error)) => {
-                    state.blocked_until = Some(Instant::now() + Duration::from_secs(60));
+                    self.block(60).await;
                     return Err(AppError::Network(
                         crate::shared::security::network_error_message(&error),
                     ));
                 }
                 Err(_) => {
-                    state.blocked_until = Some(Instant::now() + Duration::from_secs(60));
+                    self.block(60).await;
                     return Err(AppError::Timeout);
                 }
             };
@@ -207,7 +252,7 @@ impl GofileResolver {
             let body: Value = match tokio::time::timeout(REQUEST_TIMEOUT, response.json()).await {
                 Ok(body) => body.unwrap_or(Value::Null),
                 Err(_) => {
-                    state.blocked_until = Some(Instant::now() + Duration::from_secs(60));
+                    self.block(60).await;
                     return Err(AppError::Timeout);
                 }
             };
@@ -224,12 +269,13 @@ impl GofileResolver {
             if attempt == 0
                 && (api_status == "error-notPremium" || status == reqwest::StatusCode::UNAUTHORIZED)
             {
+                let mut state = self.state.lock().await;
                 state.account = None;
                 state.secret = None;
                 continue;
             }
             if api_status == "error-rateLimit" {
-                state.blocked_until = Some(Instant::now() + Duration::from_secs(300));
+                self.block(300).await;
             }
             return Err(match api_status {
                 "error-rateLimit" => AppError::Unavailable(
