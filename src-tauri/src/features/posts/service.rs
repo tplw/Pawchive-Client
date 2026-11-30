@@ -884,7 +884,11 @@ impl PostService {
         let has_more = items.len() as i64 >= PAGE_SIZE;
         let settings = self.state.settings();
         let filter = settings.effective_media_filter();
-        if filter != MediaFilter::All {
+        // The unavailable-post filter needs per-attachment media kinds, which
+        // only enrichment computes. Without it, hide-unavailable hides
+        // unimported previews that carry a playable direct link while keeping
+        // imported over-limit posts, both contradicting the Recent feed.
+        if filter != MediaFilter::All || settings.hide_unavailable_posts {
             Self::enrich_popular_media(&self.state, &mut items, filter).await;
         }
         items.retain(|item| !crate::features::posts::filters::summary_is_hidden(item, &settings));
