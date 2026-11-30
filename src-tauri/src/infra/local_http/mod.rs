@@ -16,6 +16,12 @@ use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+/// Idle clients must not hold a connection slot forever. The webview can
+/// connect and never finish a request (speculative preconnects, an iOS
+/// suspend mid-handshake), and leaked slots eventually make accept fail
+/// with EMFILE, which would break local playback.
+const REQUEST_HEADER_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// An external provider stream proxied through the loopback server. Proxying
 /// gives the webview a stable HTTPS-free localhost URL with Range support even
 /// when the provider requires cookies, a specific user agent or redirects.
@@ -126,9 +132,12 @@ impl LocalMediaServer {
                     return;
                 }
             };
+            let mut failures = 0u32;
             loop {
                 match listener.accept().await {
                     Ok((socket, _)) => {
+                        // One good accept clears the backoff.
+                        failures = 0;
                         let state = task_server.clone();
                         tauri::async_runtime::spawn(async move {
                             if let Err(error) = handle_connection(socket, state).await {
@@ -137,8 +146,19 @@ impl LocalMediaServer {
                         });
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "local media server stopped accepting requests");
-                        break;
+                        // One transient error (a connection aborted while the
+                        // OS suspends the app, a short EMFILE burst, ...) must
+                        // not stop local playback for the rest of the
+                        // process. Back off briefly and keep listening.
+                        failures = failures.saturating_add(1);
+                        let delay = Duration::from_millis(u64::from(failures.min(20)) * 50);
+                        tracing::warn!(
+                            %error,
+                            failures,
+                            delay_ms = delay.as_millis() as u64,
+                            "local media server could not accept a connection; retrying"
+                        );
+                        tokio::time::sleep(delay).await;
                     }
                 }
             }
@@ -194,7 +214,13 @@ async fn read_request(socket: &mut TcpStream) -> std::io::Result<Option<String>>
     let mut data = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     loop {
-        let read = socket.read(&mut chunk).await?;
+        let read = match tokio::time::timeout(REQUEST_HEADER_TIMEOUT, socket.read(&mut chunk)).await
+        {
+            Ok(read) => read?,
+            // A client that connects and never finishes its headers is gone.
+            // Close it so it cannot pin a connection slot forever.
+            Err(_) => return Ok(None),
+        };
         if read == 0 {
             break;
         }
@@ -848,6 +874,25 @@ mod tests {
             "bytes 2-5/10"
         );
         assert_eq!(response.bytes().await.unwrap().as_ref(), b"2345");
+    }
+
+    #[tokio::test]
+    async fn keeps_serving_after_an_empty_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        std::fs::write(&path, b"0123456789").unwrap();
+        let server = LocalMediaServer::start().unwrap();
+        let url = server.url_for(&path);
+        let address = url.trim_start_matches("http://").split('/').next().unwrap();
+
+        // A resume can leave a connection that is opened and closed before it
+        // sends headers. It must not disturb the listener.
+        let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+        drop(socket);
+
+        let response = reqwest::Client::new().get(url).send().await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        assert_eq!(response.bytes().await.unwrap().as_ref(), b"0123456789");
     }
 
     #[tokio::test]
