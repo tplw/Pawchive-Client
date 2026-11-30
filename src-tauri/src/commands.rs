@@ -749,17 +749,11 @@ pub fn local_media_url(state: State<'_, AppState>, path: String) -> AppResult<St
         .download_dir()
         .canonicalize()
         .map_err(|error| AppError::Io(format!("could not read download folder: {error}")))?;
-    let file = std::path::Path::new(&path)
-        .canonicalize()
-        .map_err(|error| AppError::Io(format!("could not read media file: {error}")))?;
-    if !file.starts_with(&root) {
-        return Err(AppError::UnsafeUrl(
-            "local media must be inside the download folder".into(),
-        ));
-    }
-    if !file.is_file() {
-        return Err(AppError::NotFound);
-    }
+    // The iOS app container can move between installs, so a path saved in the
+    // player queue can be stale even though the file still exists under the
+    // current root. Resolve through the relocation fallback instead of
+    // failing the playback outright.
+    let file = crate::infra::downloads::local_media_file(&root, std::path::Path::new(&path))?;
     Ok(st.media_server.url_for(&file))
 }
 

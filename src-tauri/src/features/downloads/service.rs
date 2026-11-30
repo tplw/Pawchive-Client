@@ -2,12 +2,12 @@ use crate::app::state::AppState;
 use crate::features::posts::summary::{
     mark_thumbnail_attempted, post_thumbnail, thumbnail_attempted,
 };
+use crate::infra::downloads::relocated_download_path;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{
     CreatorDownloadRequest, CreatorDownloadResult, DownloadRecord, DownloadRequest,
 };
 use crate::shared::task::blocking;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::AppHandle;
 
@@ -132,66 +132,5 @@ impl DownloadService {
         std::fs::create_dir_all(&dir)?;
         tauri_plugin_opener::open_path(dir, None::<&str>)
             .map_err(|e| AppError::Io(format!("could not open downloads folder: {e}")))
-    }
-}
-
-/// Locate a downloaded file under the current download root after the app
-/// container moved. Creator batches keep the creator folder name, so prefer
-/// the same one-level subfolder and only then fall back to the flat name.
-fn relocated_download_path(download_dir: &Path, file_path: &Path) -> Option<PathBuf> {
-    let name = file_path.file_name()?;
-    if let Some(parent) = file_path.parent().and_then(|path| path.file_name()) {
-        let nested = download_dir.join(parent).join(name);
-        if nested.exists() {
-            return Some(nested);
-        }
-    }
-    let direct = download_dir.join(name);
-    direct.exists().then_some(direct)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::relocated_download_path;
-    use std::fs;
-
-    #[test]
-    fn relocates_flat_and_creator_folder_downloads() {
-        let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("flat.mp4"), b"x").unwrap();
-        assert_eq!(
-            relocated_download_path(root.path(), std::path::Path::new("/old/Downloads/flat.mp4")),
-            Some(root.path().join("flat.mp4"))
-        );
-
-        let creator = root.path().join("Ada");
-        fs::create_dir_all(&creator).unwrap();
-        fs::write(creator.join("clip.mp4"), b"x").unwrap();
-        assert_eq!(
-            relocated_download_path(
-                root.path(),
-                std::path::Path::new("/old/Downloads/Ada/clip.mp4"),
-            ),
-            Some(creator.join("clip.mp4"))
-        );
-
-        // A flat file that shares the name must not shadow the creator
-        // subfolder download after a container move.
-        fs::write(root.path().join("clip.mp4"), b"flat").unwrap();
-        assert_eq!(
-            relocated_download_path(
-                root.path(),
-                std::path::Path::new("/old/Downloads/Ada/clip.mp4"),
-            ),
-            Some(creator.join("clip.mp4"))
-        );
-
-        assert_eq!(
-            relocated_download_path(
-                root.path(),
-                std::path::Path::new("/old/Downloads/missing.mp4")
-            ),
-            None
-        );
     }
 }

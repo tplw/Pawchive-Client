@@ -2,6 +2,7 @@ mod background;
 mod paths;
 mod worker;
 
+pub(crate) use paths::{local_media_file, relocated_download_path};
 use paths::{remove_if_inside, reserve_unique_path};
 use worker::{cancel_active, run};
 
