@@ -51,10 +51,12 @@ impl AccountService {
         remember: Option<bool>,
     ) -> AppResult<AccountState> {
         let username = username.trim().to_string();
+        // Compare character counts, matching the frontend input maxLength.
+        // Byte lengths would reject valid multibyte input the UI accepts.
         if username.is_empty()
-            || username.len() > 200
+            || username.chars().count() > 200
             || password.is_empty()
-            || password.len() > 500
+            || password.chars().count() > 500
         {
             return Err(AppError::Validation("enter a username and password".into()));
         }
