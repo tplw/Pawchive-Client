@@ -4,15 +4,6 @@ All notable changes to Pawchive Client are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
-
-### Fixed
-
-- The Oldest creator sort no longer opens on an empty tab when the oldest
-  posts are hidden by the unavailable-post filter. The first page skips fully
-  filtered windows, and Load next page stays available when another page can
-  be loaded.
-
 ## 1.0.8 - 2026-11-29
 
 This release adds Nextcloud public-share playback and downloads, Dropbox
@@ -70,6 +61,10 @@ text, and several creator download and mobile layout problems.
 
 ### Fixed
 
+- The Oldest creator sort no longer opens on an empty tab when the oldest
+  posts are hidden by the unavailable-post filter. The first page skips fully
+  filtered windows, and Load next page stays available when another page can
+  be loaded.
 - Post cards no longer show a play button or video badge for a cloud-provider
   link until its real media type is resolved. A Proton Drive image, for
   example, stays an image instead of looking playable.
