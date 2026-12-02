@@ -519,8 +519,13 @@ pub struct PostSummary {
     pub media_kinds: Vec<MediaKind>,
     /// True when a provider link's real media type is still unknown. The
     /// guessed kind is omitted until the link is resolved, so cards do not
-    /// advertise a play button for a file that may be an image.
+    /// advertise a play button for a file that may be an image. Card views
+    /// keep this true and show the cloud-drive marker; the link is resolved
+    /// only when the post is opened.
     pub media_pending: bool,
+    /// True when any file comes from a cloud drive. Cards use this for the
+    /// static cloud-drive marker without contacting the provider.
+    pub has_cloud_links: bool,
     pub preview_state: Option<String>,
     pub has_full: Option<bool>,
     /// False when the post is a Kemono preview the archive has not imported.
@@ -540,9 +545,16 @@ impl PostSummary {
         let mut kinds: Vec<MediaKind> = Vec::new();
         let mut thumbnail_url = None;
         let mut media_pending = false;
+        let mut has_cloud_links = false;
         let files = post.all_files_including_direct();
         for file in &files {
             let attachment = Attachment::new(cfg, file);
+            if attachment
+                .as_ref()
+                .is_some_and(|attachment| attachment.provider.is_cloud_drive())
+            {
+                has_cloud_links = true;
+            }
             if attachment
                 .as_ref()
                 .is_some_and(Attachment::needs_kind_resolution)
@@ -590,6 +602,7 @@ impl PostSummary {
             attachment_count: files.len(),
             media_kinds: kinds,
             media_pending,
+            has_cloud_links,
             preview_state: post.preview_state.clone(),
             has_full: post.has_full,
             imported: post.is_imported(),

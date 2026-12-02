@@ -169,55 +169,11 @@ impl PostService {
             let user = post.user.clone();
             blocking(move || db.get_creator(&service, &user)).await?
         };
-        let mut summary =
-            PostSummary::from_post(&self.state.cfg, &post, creator.map(|creator| creator.name));
-        if summary.media_pending {
-            let attachments: Vec<Attachment> = post
-                .all_files_including_direct()
-                .into_iter()
-                .filter_map(|file| Attachment::new(&self.state.cfg, &file))
-                .collect();
-            summary.media_kinds = self.resolved_media_kinds(attachments).await;
-            summary.media_pending = false;
-        }
-        Ok(summary)
-    }
-
-    /// Resolve the real kind of every provider file in one summary without
-    /// expanding folders. A folder is not playable on its own, so probing its
-    /// type is enough for a card; listing its children would make one card
-    /// trigger many provider requests.
-    async fn resolved_media_kinds(&self, mut attachments: Vec<Attachment>) -> Vec<MediaKind> {
-        let gate = media_resolve_gate();
-        let _permit = gate.acquire_owned().await.ok();
-        let mut kinds = Vec::new();
-        for attachment in attachments.iter_mut() {
-            if attachment.needs_kind_resolution()
-                && crate::infra::providers::resolve_attachment_kind(
-                    &self.state.mega,
-                    &self.state.proton,
-                    &self.state.remote,
-                    attachment,
-                )
-                .await
-                .is_err()
-            {
-                // A failed lookup is not evidence of playable media.
-                continue;
-            }
-            if attachment.resolving
-                || attachment.locked
-                || attachment.preview_only
-                || attachment.unavailable
-                || attachment.local_path.is_some()
-            {
-                continue;
-            }
-            if !kinds.contains(&attachment.kind) {
-                kinds.push(attachment.kind);
-            }
-        }
-        kinds
+        Ok(PostSummary::from_post(
+            &self.state.cfg,
+            &post,
+            creator.map(|creator| creator.name),
+        ))
     }
 
     pub(crate) async fn detail(
@@ -859,6 +815,8 @@ impl PostService {
             };
             item.attachment_count = summary.attachment_count;
             item.media_kinds = summary.media_kinds;
+            item.media_pending = summary.media_pending;
+            item.has_cloud_links = summary.has_cloud_links;
             item.unavailable = summary.unavailable;
             item.exceeds_limit = summary.exceeds_limit;
             if item.thumbnail_url.is_none() {
@@ -1002,6 +960,50 @@ mod tests {
 
         assert!(attachments[1].local_path.is_none());
         assert!(attachments[1].resolving);
+    }
+
+    #[tokio::test]
+    async fn summary_does_not_fetch_cloud_drives() {
+        let post = r#"{
+            "id": "173930919",
+            "user": "95437433",
+            "service": "patreon",
+            "title": "Belle x Remielle",
+            "content": "<p>https://mega.nz/folder/CREzFDTT#BWkWbIj7voywTx7aAPMq1g</p>",
+            "file": {
+                "name": "0294.png",
+                "path": "/2ab/91/ab91cf2b8e13db759c71df7b20561b33697968e616c782cec1f2ed7c4da45757.png"
+            },
+            "attachments": [],
+            "preview_state": "scraped",
+            "has_full": true,
+            "origin": "import"
+        }"#;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/patreon/user/95437433/post/173930919"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(post))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/mega"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(r#"[{"f":[]}]"#))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let mut state = state_with_api(&server.uri());
+        state.mega = crate::infra::providers::mega::MegaResolver::with_folder_api_url(
+            reqwest::Client::new(),
+            &format!("{}/mega", server.uri()),
+        );
+        let summary = PostService::new(state)
+            .summary("patreon", "95437433", "173930919")
+            .await
+            .unwrap();
+        assert!(summary.has_cloud_links);
+        assert!(summary.media_pending);
+        assert_eq!(summary.media_kinds, vec![MediaKind::Image]);
+        server.verify().await;
     }
 
     fn state_with_api(base: &str) -> AppState {

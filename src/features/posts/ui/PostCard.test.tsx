@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../shared/api";
 import { DEFAULT_SETTINGS } from "../../../shared/lib/constants";
@@ -26,6 +26,7 @@ const basePost: PostSummary = {
   attachmentCount: 2,
   mediaKinds: ["image"],
   mediaPending: true,
+  hasCloudLinks: true,
   previewState: null,
   hasFull: true,
   imported: true,
@@ -53,37 +54,27 @@ describe("post card media state", () => {
     });
   });
 
-  it("does not offer play until a provider link resolves", async () => {
-    vi.mocked(api.getPostSummary).mockResolvedValue({
-      ...basePost,
-      mediaKinds: ["image"],
-      mediaPending: false,
-    });
-
+  it("marks cloud links without fetching provider metadata", () => {
     renderCard(basePost);
 
-    expect(screen.queryByRole("button", { name: /Play/ })).toBeNull();
-    await waitFor(() => expect(api.getPostSummary).toHaveBeenCalled());
+    expect(api.getPostSummary).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Play/ })).toBeNull();
     expect(screen.getByTitle("image")).toBeInTheDocument();
+    expect(screen.getByTitle("cloud drive")).toBeInTheDocument();
   });
 
-  it("offers play when a provider link resolves to video", async () => {
-    const pending: PostSummary = {
+  it("offers play when the post already has a playable kind", () => {
+    renderCard({
       ...basePost,
       attachmentCount: 1,
-      mediaKinds: [],
-    };
-    vi.mocked(api.getPostSummary).mockResolvedValue({
-      ...pending,
       mediaKinds: ["video"],
-      mediaPending: false,
+      mediaPending: true,
     });
 
-    renderCard(pending);
-
     expect(
-      await screen.findByRole("button", { name: "Play Poster" }),
+      screen.getByRole("button", { name: "Play Poster" }),
     ).toBeInTheDocument();
+    expect(screen.getByTitle("cloud drive")).toBeInTheDocument();
+    expect(api.getPostSummary).not.toHaveBeenCalled();
   });
 });

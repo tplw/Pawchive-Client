@@ -170,6 +170,68 @@ async fn fetch_folder_file(
     Err(last_error)
 }
 
+/// Read the decrypted `n` attribute for a node key. Attribute metadata is the
+/// only reliable way to confirm that a compound node key was decrypted with
+/// the right share key.
+fn attribute_name(attributes: Option<&str>, key: &[u8; 16]) -> Option<String> {
+    let attributes = decode_base64_url(attributes?)?;
+    let attributes = decrypt_attributes(&attributes, key)?;
+    attributes
+        .get("n")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+/// Decrypt a MEGA node key from the `k` attribute. Folder-link listings use
+/// both `handle:key` and compound `handle:key/handle:key` values, where each
+/// entry is the node key encrypted with a different share key. Try every entry
+/// whose handle already has a folder key. The decrypted attributes must match
+/// before the key is accepted, so a wrong share key cannot list a file with an
+/// unusable key.
+fn decrypt_node_key(
+    key_field: &str,
+    node_type: i64,
+    attributes: Option<&str>,
+    folder_keys: &HashMap<String, [u8; 16]>,
+) -> Option<(Vec<u8>, String)> {
+    for entry in key_field.split('/') {
+        let Some((handle, encoded)) = entry.split_once(':') else {
+            continue;
+        };
+        let Some(parent_key) = folder_keys.get(handle) else {
+            continue;
+        };
+        let Some(encrypted) = decode_base64_url(encoded) else {
+            continue;
+        };
+        let Some(key_bytes) = decrypt_key_blocks(&encrypted, parent_key) else {
+            continue;
+        };
+        let key = if node_type == 1 {
+            if key_bytes.len() != 16 {
+                continue;
+            }
+            let Some(folder_key) = folder_key_from_bytes(&key_bytes) else {
+                continue;
+            };
+            folder_key
+        } else {
+            if key_bytes.len() != 32 {
+                continue;
+            }
+            let Some((key, _)) = derive_keys(&key_bytes) else {
+                continue;
+            };
+            key
+        };
+        let Some(name) = attribute_name(attributes, &key) else {
+            continue;
+        };
+        return Some((key_bytes, name));
+    }
+    None
+}
+
 #[derive(Clone)]
 struct CachedFile {
     file: MegaFile,
@@ -187,6 +249,7 @@ struct CachedFolder {
 #[derive(Clone)]
 pub struct MegaResolver {
     client: reqwest::Client,
+    folder_api_url: String,
     cache: Arc<Mutex<HashMap<String, CachedFile>>>,
     folders: Arc<Mutex<HashMap<String, CachedFolder>>>,
     passwords: Arc<ProviderPasswords>,
@@ -199,9 +262,17 @@ impl MegaResolver {
         Self::with_passwords(client, Arc::new(ProviderPasswords::in_memory()))
     }
 
+    #[cfg(test)]
+    pub fn with_folder_api_url(client: reqwest::Client, api_url: &str) -> Self {
+        let mut resolver = Self::with_passwords(client, Arc::new(ProviderPasswords::in_memory()));
+        resolver.folder_api_url = api_url.to_string();
+        resolver
+    }
+
     pub fn with_passwords(client: reqwest::Client, passwords: Arc<ProviderPasswords>) -> Self {
         Self {
             client,
+            folder_api_url: API_URL.to_string(),
             cache: Arc::new(Mutex::new(HashMap::new())),
             folders: Arc::new(Mutex::new(HashMap::new())),
             passwords,
@@ -410,7 +481,7 @@ impl MegaResolver {
         let sequence = NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let request = self
             .client
-            .post(API_URL)
+            .post(self.folder_api_url.as_str())
             .query(&[("id", sequence.to_string()), ("n", link.handle.clone())])
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .timeout(API_TIMEOUT)
@@ -467,50 +538,26 @@ impl MegaResolver {
             let mut next = Vec::new();
             let mut progress = false;
             for node in pending.drain(..) {
-                let parent = node
-                    .get("p")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let Some(parent_key) = folder_keys.get(&parent).copied() else {
-                    next.push(node);
-                    continue;
-                };
                 let Some(handle) = node.get("h").and_then(Value::as_str) else {
                     continue;
                 };
-                let key_field = node.get("k").and_then(Value::as_str).unwrap_or_default();
-                let encrypted_key = key_field
-                    .split_once(':')
-                    .map(|(_, key)| key)
-                    .unwrap_or(key_field);
-                let Some(encrypted) = decode_base64_url(encrypted_key) else {
-                    continue;
-                };
-                let Some(key_bytes) = decrypt_key_blocks(&encrypted, &parent_key) else {
-                    continue;
-                };
                 let node_type = node.get("t").and_then(Value::as_i64).unwrap_or(0);
+                let key_field = node.get("k").and_then(Value::as_str).unwrap_or_default();
+                let attributes = node.get("a").and_then(Value::as_str);
+                let Some((key_bytes, name)) =
+                    decrypt_node_key(key_field, node_type, attributes, &folder_keys)
+                else {
+                    next.push(node);
+                    continue;
+                };
                 if node_type == 1 {
                     if let Some(child_key) = folder_key_from_bytes(&key_bytes) {
-                        folder_keys.insert(handle.to_string(), child_key);
+                        // The root folder handle keeps the link key: child
+                        // node keys tagged with that handle are encrypted
+                        // with the link key, not with the root node's key.
+                        folder_keys.entry(handle.to_string()).or_insert(child_key);
                     }
                 } else if key_bytes.len() == 32 {
-                    let name = node
-                        .get("a")
-                        .and_then(Value::as_str)
-                        .and_then(decode_base64_url)
-                        .and_then(|attributes| {
-                            let (key, _) = derive_keys(&key_bytes)?;
-                            decrypt_attributes(&attributes, &key)
-                        })
-                        .and_then(|attributes| {
-                            attributes
-                                .get("n")
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                        })
-                        .unwrap_or_else(|| format!("mega-{handle}"));
                     files.push(MegaFolderFile {
                         handle: handle.to_string(),
                         key: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&key_bytes),
@@ -526,5 +573,107 @@ impl MegaResolver {
         }
         self.store_folder(cache_key, files.clone());
         Ok(files)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn url_key(raw: &str) -> [u8; 16] {
+        folder_key_from_bytes(&decode_base64_url(raw).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn lists_compound_mega_folder_keys_from_the_api() {
+        let listing = r#"[{"f":[
+            {"h":"LQlEFRhZ","p":"vAlyGbIa","t":1,"a":"_3MLLyrWgDUiRojSekwJiwkyd8W5u1VqXGv7aSRH0tg","k":"vAlyGbIa:hyYhUDaxKKykKVyH4HPcwA/LQlEFRhZ:Ps89P1K7L8SsyUp3KINBww"},
+            {"h":"GItQmBJS","p":"LQlEFRhZ","t":0,"a":"C61DoZOaSdWUThpY3FBJ8JP6RdGuYtdF-osUW5Zp1o8KnN3_STSVt2hNleke1l45mmnnpHpM8BtCW7Zdkkb35PlY8sfC0w-zyJQTqUgF2gc","k":"vAlyGbIa:nQDLDL-09FWKbpzgOCpviMDCfn-los-19T2RNzOXZ50/LQlEFRhZ:mDTxB1s1B3GSYhiNyNK_kcXJxAKxYhRXCF0DvUNmeHE"},
+            {"h":"Sct0zRgD","p":"LQlEFRhZ","t":0,"a":"aQdmPmV0pgHGZcRgSFEGJpQiV6287AYjYJP6fe3G8qkLlTPOrcO_p9p2X2F3YCXTcTri359VMob_UzUcd_1Ia3Im14Z4PunEs0jtFXDKPzs","k":"vAlyGbIa:gwyBGtQh9znwzJg6Vv1mG61t9T-5_RSYgOoQN_FgpHI/LQlEFRhZ:FfVSsRsX2D7hH11HGexmxv6QyRAkux96G7aAp1H71RE"},
+            {"h":"mVsmUJSa","p":"LQlEFRhZ","t":0,"a":"jUlxzXgABq3d6DQY1yBbmeczr0V29TbJlIdXJYmyZpkPib_aAHkFFsXPYxwF-lkah6ySRjSIHolRbCxXtg3KPBnwQ6wvpbiL_22NxQxTg-8","k":"vAlyGbIa:SO2RLpQa2m1gJ6dJvNf3Gz10yUytccdni2LXTMfTpKY/LQlEFRhZ:14IEixwLTNwkQ47sQ_yNnXbQ_ryRSvnkQ27LFM4HwyU"}
+        ]}]"#;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/mega"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(listing))
+            .mount(&server)
+            .await;
+        let resolver = MegaResolver::with_folder_api_url(
+            reqwest::Client::new(),
+            &format!("{}/mega", server.uri()),
+        );
+        let link = crate::infra::providers::mega::parse_folder_link(
+            "https://mega.nz/folder/CREzFDTT#BWkWbIj7voywTx7aAPMq1g",
+        )
+        .unwrap();
+        let files = resolver.list_folder(&link).await.unwrap();
+        let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "BellexRemielle_1080p.mp4",
+                "BellexRemielle4K_H.264.mp4",
+                "BellexRemielle4K_H.265.mp4",
+            ]
+        );
+    }
+
+    #[test]
+    fn decrypts_compound_mega_folder_node_keys() {
+        // Belle x Remielle folder link: every node key is encoded twice, once
+        // for the parent folder and once for the folder-link root. Only the
+        // segment whose handle is a known folder key can be decrypted.
+        let root_key = url_key("BWkWbIj7voywTx7aAPMq1g");
+        let mut folder_keys = HashMap::new();
+        folder_keys.insert("LQlEFRhZ".to_string(), root_key);
+
+        let (folder_bytes, folder_name) = decrypt_node_key(
+            "vAlyGbIa:hyYhUDaxKKykKVyH4HPcwA/LQlEFRhZ:Ps89P1K7L8SsyUp3KINBww",
+            1,
+            Some("_3MLLyrWgDUiRojSekwJiwkyd8W5u1VqXGv7aSRH0tg"),
+            &folder_keys,
+        )
+        .unwrap();
+        assert_eq!(folder_bytes.len(), 16);
+        assert_eq!(folder_name, "BellexRemielle");
+
+        let (file_bytes, file_name) = decrypt_node_key(
+            "vAlyGbIa:nQDLDL-09FWKbpzgOCpviMDCfn-los-19T2RNzOXZ50/LQlEFRhZ:mDTxB1s1B3GSYhiNyNK_kcXJxAKxYhRXCF0DvUNmeHE",
+            0,
+            Some("C61DoZOaSdWUThpY3FBJ8JP6RdGuYtdF-osUW5Zp1o8KnN3_STSVt2hNleke1l45mmnnpHpM8BtCW7Zdkkb35PlY8sfC0w-zyJQTqUgF2gc"),
+            &folder_keys,
+        )
+        .unwrap();
+        assert_eq!(file_bytes.len(), 32);
+        assert_eq!(file_name, "BellexRemielle_1080p.mp4");
+    }
+
+    #[test]
+    fn decrypts_single_part_mega_folder_node_keys() {
+        let root_key = url_key("XY4HOpTC78AT6BM1XwXIlQ");
+        let mut folder_keys = HashMap::new();
+        folder_keys.insert("nY81FQDZ".to_string(), root_key);
+
+        let (folder_bytes, folder_name) = decrypt_node_key(
+            "nY81FQDZ:4ucASU92b7NnSWW1U0YoWA",
+            1,
+            Some("UR7XtLmpyuNjfm2_37nmCFwrryCQ6wojiYe8f5GzK4o"),
+            &folder_keys,
+        )
+        .unwrap();
+        assert_eq!(folder_bytes.len(), 16);
+        assert_eq!(folder_name, "CitlaliVik");
+
+        let (file_bytes, file_name) = decrypt_node_key(
+            "nY81FQDZ:VkFSKJIjIGFfzdlpXiNrvO9E0ntpLdN3rfFzdMYRZSY",
+            0,
+            Some("7-G5n56BCv1tlp7D-qcpLtbbLHaETp2akVcTfiEJMgL_pZHL6axTSyKsPRolkOYOvooXb-68wofjAwi0fZkLwrmgFR6roUkPzxROxOWBibo"),
+            &folder_keys,
+        )
+        .unwrap();
+        assert_eq!(file_bytes.len(), 32);
+        assert_eq!(file_name, "CitlaliVik1080p.mp4");
     }
 }

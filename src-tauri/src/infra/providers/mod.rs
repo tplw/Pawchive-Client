@@ -36,6 +36,21 @@ impl MediaProvider {
             Self::External => "external",
         }
     }
+
+    /// True for providers that need a remote metadata lookup before their
+    /// files can be listed or played. Archive and generic external URLs are
+    /// already classified from their path.
+    pub fn is_cloud_drive(self) -> bool {
+        matches!(
+            self,
+            Self::Mega
+                | Self::Proton
+                | Self::GoogleDrive
+                | Self::Dropbox
+                | Self::Gofile
+                | Self::Nextcloud
+        )
+    }
 }
 
 /// Classify a media URL by its host. Relative archive paths are Pawchive
@@ -179,5 +194,21 @@ mod tests {
             provider_for_url("https://cdn.example.com/photos/abcdef123456"),
             MediaProvider::External
         );
+    }
+
+    #[test]
+    fn classifies_cloud_drive_providers() {
+        for provider in [
+            MediaProvider::Mega,
+            MediaProvider::Proton,
+            MediaProvider::GoogleDrive,
+            MediaProvider::Dropbox,
+            MediaProvider::Gofile,
+            MediaProvider::Nextcloud,
+        ] {
+            assert!(provider.is_cloud_drive(), "{provider:?}");
+        }
+        assert!(!MediaProvider::Pawchive.is_cloud_drive());
+        assert!(!MediaProvider::External.is_cloud_drive());
     }
 }

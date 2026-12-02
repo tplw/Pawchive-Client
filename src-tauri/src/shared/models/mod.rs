@@ -266,6 +266,7 @@ mod tests {
         assert_eq!(summary.attachment_count, 1);
         assert_eq!(summary.media_kinds, vec![MediaKind::Video]);
         assert!(!summary.media_pending);
+        assert!(!summary.has_cloud_links);
     }
 
     #[test]
@@ -287,6 +288,7 @@ mod tests {
         };
         let summary = PostSummary::from_post(&cfg, &post, None);
         assert!(summary.media_pending);
+        assert!(summary.has_cloud_links);
         assert_eq!(summary.media_kinds, vec![MediaKind::Image]);
         assert_eq!(summary.attachment_count, 2);
     }
@@ -305,6 +307,7 @@ mod tests {
         };
         let summary = PostSummary::from_post(&cfg, &post, None);
         assert!(summary.media_pending);
+        assert!(summary.has_cloud_links);
         assert!(summary.media_kinds.is_empty());
         assert_eq!(summary.attachment_count, 1);
     }

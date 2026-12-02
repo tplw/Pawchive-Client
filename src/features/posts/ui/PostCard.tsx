@@ -50,7 +50,8 @@ export function PostCard({
   const hidePostPlayButton = useAppStore(
     (state) => state.settings.hidePostPlayButton,
   );
-  const { ref: cardRef, inView } = useInView<HTMLElement>();  const queryClient = useQueryClient();
+  const { ref: cardRef, inView } = useInView<HTMLElement>();
+  const queryClient = useQueryClient();
   const enqueue = usePlayerStore((state) => state.enqueue);
   const toast = useAppStore((state) => state.toast);
   const reportError = useAppStore((state) => state.reportError);
@@ -58,8 +59,8 @@ export function PostCard({
 
   const needsEnrichment = Boolean(
     post.attachmentCount > 0 &&
-      (post.mediaPending === true ||
-        (enrichMedia && (post.mediaKinds?.length ?? 0) === 0)),
+      enrichMedia &&
+      (post.mediaKinds?.length ?? 0) === 0,
   );
   const mediaInfo = useQuery({
     queryKey: queryKeys.postSummary(post.service, post.user, post.id),
@@ -78,10 +79,12 @@ export function PostCard({
         mediaKinds: mediaInfo.data.mediaKinds,
         attachmentCount: mediaInfo.data.attachmentCount,
         mediaPending: mediaInfo.data.mediaPending,
+        hasCloudLinks: mediaInfo.data.hasCloudLinks ?? post.hasCloudLinks,
       }
     : post;
   const kinds = displayPost.mediaKinds ?? [];
   const attachmentCount = displayPost.attachmentCount;
+  const hasCloudLinks = displayPost.hasCloudLinks === true;
 
   useEffect(() => {
     setImageLoaded(false);
@@ -202,9 +205,7 @@ export function PostCard({
     }
   };
 
-  const canPlay =
-    displayPost.mediaPending !== true &&
-    kinds.some((kind) => kind === "audio" || kind === "video");
+  const canPlay = kinds.some((kind) => kind === "audio" || kind === "video");
 
   const playControl = canPlay && !hidePostPlayButton ? (
     <button
@@ -248,6 +249,14 @@ export function PostCard({
           title="files"
         >
           <FileText className="h-3 w-3" />
+        </span>
+      ) : null}
+      {hasCloudLinks && !kinds.includes("other") ? (
+        <span
+          className="grid h-6 w-6 place-items-center rounded bg-black/70 text-white/80"
+          title="cloud drive"
+        >
+          <Layers className="h-3 w-3" />
         </span>
       ) : null}
       {attachmentCount > 0 ? (

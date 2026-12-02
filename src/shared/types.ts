@@ -104,6 +104,9 @@ export interface PostSummary {
   mediaKinds: MediaKind[];
   /** True while a provider link's real media type is still being resolved. */
   mediaPending?: boolean;
+  /** True when any attachment is a cloud-drive link. Cards show a marker
+   * without contacting the provider; metadata loads when the post opens. */
+  hasCloudLinks?: boolean;
   previewState: string | null;
   hasFull: boolean | null;
   /** False for Kemono previews the archive has not imported yet. */

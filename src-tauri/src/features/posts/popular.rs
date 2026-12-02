@@ -97,6 +97,7 @@ where
             attachment_count,
             media_kinds: Vec::new(),
             media_pending: false,
+            has_cloud_links: false,
             preview_state: None,
             has_full: None,
             imported,

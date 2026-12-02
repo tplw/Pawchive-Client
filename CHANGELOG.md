@@ -79,6 +79,12 @@ project follows [Semantic Versioning](https://semver.org/).
 - GoFile link resolution no longer holds the shared resolver state while
   fetching credentials or folder contents, so one slow response cannot queue
   every other GoFile attachment in the app.
+- Post cards now mark posts that contain Dropbox, MEGA or other cloud-drive
+  links with a cloud-drive badge. Provider metadata is fetched only when the
+  post is opened, so browsing cards no longer contacts cloud providers.
+- MEGA folder links whose node keys are stored under more than one share
+  handle now expand into their files. Previously folders such as the Belle x
+  Remielle post returned an empty "MEGA folder" attachment.
 
 ## 1.0.8 - 2026-11-29
 
