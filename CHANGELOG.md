@@ -6,6 +6,15 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- Settings can be exported to a JSON backup and restored from one. The backup
+  can include every saved per-creator filter and every locally starred
+  creator, so both survive a reinstall or move to another device. Backups
+  never contain provider passwords, account sessions or the download folder.
+  Importing keeps the current device's download folder, and turning off an
+  import option leaves that part of the device untouched.
+
 ### Fixed
 
 - Downloaded and provider media no longer fail after the app sits in the

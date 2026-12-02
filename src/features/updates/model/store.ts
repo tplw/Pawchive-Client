@@ -46,9 +46,11 @@ export function createUpdateActions({
     dismissUpdate: () => {
       const info = get().updateInfo;
       if (!info?.updateAvailable) return Promise.resolve();
-      return get().saveSettings({
-        dismissedUpdateVersion: info.latestVersion,
-      });
+      return get()
+        .saveSettings({
+          dismissedUpdateVersion: info.latestVersion,
+        })
+        .then(() => undefined);
     },
   };
 }

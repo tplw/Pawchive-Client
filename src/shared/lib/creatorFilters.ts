@@ -1,18 +1,11 @@
-import type { AppSettings, MediaFilter, PostSummary } from "../types";
+import type {
+  AppSettings,
+  CreatorFilter,
+  MediaFilter,
+  PostSummary,
+} from "../types";
 
-export interface CreatorFilter {
-  audioOnly: boolean;
-  mediaFilter: MediaFilter;
-  hideUnavailable: boolean;
-  overrideGlobalKeywords: boolean;
-  /** undefined = use the main comic setting. */
-  firstImageOnly?: boolean;
-  /** undefined = use the main comic setting. */
-  autoComicMode?: boolean;
-  keywords: string[];
-  /** undefined = auto-detect, true = manually tagged, false = manually rejected. */
-  asmr?: boolean;
-}
+export type { CreatorFilter } from "../types";
 
 const EMPTY_FILTER: CreatorFilter = {
   audioOnly: false,
@@ -55,35 +48,13 @@ export function effectiveMediaFilter(
 export function applyMediaFilterToCreators(value: MediaFilter): void {
   globalMediaFilterDefault = value;
   try {
-    const keys: string[] = [];
-    for (let index = 0; index < window.localStorage.length; index += 1) {
-      const key = window.localStorage.key(index);
-      if (key?.startsWith(FILTER_PREFIX)) keys.push(key);
-    }
-    for (const key of keys) {
+    for (const key of storedFilterKeys()) {
       const raw = window.localStorage.getItem(key);
       if (!raw) continue;
       try {
-        const parsed = JSON.parse(raw) as Partial<CreatorFilter> & {
-          hideNoMedia?: unknown;
-        };
         const next: CreatorFilter = {
-          audioOnly: Boolean(parsed.audioOnly),
+          ...normalizeCreatorFilter(JSON.parse(raw), value),
           mediaFilter: value,
-          hideUnavailable: Boolean(parsed.hideUnavailable),
-          overrideGlobalKeywords: Boolean(parsed.overrideGlobalKeywords),
-          ...(typeof parsed.firstImageOnly === "boolean"
-            ? { firstImageOnly: parsed.firstImageOnly }
-            : {}),
-          ...(typeof parsed.autoComicMode === "boolean"
-            ? { autoComicMode: parsed.autoComicMode }
-            : {}),
-          keywords: Array.isArray(parsed.keywords)
-            ? parsed.keywords.filter(
-                (keyword): keyword is string => typeof keyword === "string",
-              )
-            : [],
-          ...(typeof parsed.asmr === "boolean" ? { asmr: parsed.asmr } : {}),
         };
         if (filterHasStoredRules(next)) {
           window.localStorage.setItem(key, JSON.stringify(next));
@@ -97,6 +68,62 @@ export function applyMediaFilterToCreators(value: MediaFilter): void {
   } catch {
     // Filters still work for the current session if storage is unavailable.
   }
+}
+
+function storedFilterKeys(): string[] {
+  const keys: string[] = [];
+  for (let index = 0; index < window.localStorage.length; index += 1) {
+    const key = window.localStorage.key(index);
+    if (key?.startsWith(FILTER_PREFIX)) keys.push(key);
+  }
+  return keys;
+}
+
+function normalizeCreatorFilter(
+  parsed: unknown,
+  fallbackMediaFilter: MediaFilter = globalMediaFilterDefault,
+): CreatorFilter {
+  const value =
+    parsed && typeof parsed === "object"
+      ? (parsed as Partial<CreatorFilter> & { hideNoMedia?: unknown })
+      : {};
+  const mediaFilter: MediaFilter =
+    value.mediaFilter === "filesAndPictures" ||
+    value.mediaFilter === "filesOnly" ||
+    value.mediaFilter === "all"
+      ? value.mediaFilter
+      : value.hideNoMedia === true
+        ? "filesAndPictures"
+        : fallbackMediaFilter;
+  return {
+    audioOnly: Boolean(value.audioOnly),
+    mediaFilter,
+    hideUnavailable: Boolean(value.hideUnavailable),
+    overrideGlobalKeywords: Boolean(value.overrideGlobalKeywords),
+    ...(typeof value.firstImageOnly === "boolean"
+      ? { firstImageOnly: value.firstImageOnly }
+      : {}),
+    ...(typeof value.autoComicMode === "boolean"
+      ? { autoComicMode: value.autoComicMode }
+      : {}),
+    keywords: Array.isArray(value.keywords)
+      ? value.keywords
+          .filter((keyword): keyword is string => typeof keyword === "string")
+          .map((keyword) => keyword.trim())
+          .filter(Boolean)
+          .slice(0, 100)
+      : [],
+    ...(typeof value.asmr === "boolean" ? { asmr: value.asmr } : {}),
+  };
+}
+
+function isValidFilterKey(key: string): boolean {
+  const separator = key.indexOf(":");
+  if (separator <= 0 || separator === key.length - 1) return false;
+  return (
+    key.slice(0, separator).length <= 40 &&
+    key.slice(separator + 1).length <= 200
+  );
 }
 
 function filterHasStoredRules(filter: CreatorFilter): boolean {
@@ -125,36 +152,113 @@ export function loadCreatorFilter(
     if (!raw) {
       return { ...EMPTY_FILTER, mediaFilter: globalMediaFilterDefault };
     }
-    const parsed = JSON.parse(raw) as Partial<CreatorFilter> & {
-      hideNoMedia?: unknown;
-    };
-    const mediaFilter: MediaFilter =
-      parsed.mediaFilter === "filesAndPictures" ||
-      parsed.mediaFilter === "filesOnly" ||
-      parsed.mediaFilter === "all"
-        ? parsed.mediaFilter
-        : parsed.hideNoMedia === true
-          ? "filesAndPictures"
-          : globalMediaFilterDefault;
-    return {
-      audioOnly: Boolean(parsed.audioOnly),
-      mediaFilter,
-      hideUnavailable: Boolean(parsed.hideUnavailable),
-      overrideGlobalKeywords: Boolean(parsed.overrideGlobalKeywords),
-      ...(typeof parsed.firstImageOnly === "boolean"
-        ? { firstImageOnly: parsed.firstImageOnly }
-        : {}),
-      ...(typeof parsed.autoComicMode === "boolean"
-        ? { autoComicMode: parsed.autoComicMode }
-        : {}),
-      keywords: Array.isArray(parsed.keywords)
-        ? parsed.keywords.filter((keyword): keyword is string => typeof keyword === "string")
-        : [],
-      ...(typeof parsed.asmr === "boolean" ? { asmr: parsed.asmr } : {}),
-    };
+    return normalizeCreatorFilter(JSON.parse(raw));
   } catch {
     return { ...EMPTY_FILTER, mediaFilter: globalMediaFilterDefault };
   }
+}
+
+/** Snapshot every saved creator filter for a settings backup. */
+export function exportCreatorFilters(): Record<string, CreatorFilter> {
+  const filters: Record<string, CreatorFilter> = {};
+  try {
+    for (const key of storedFilterKeys()) {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const id = key.slice(FILTER_PREFIX.length);
+      if (!isValidFilterKey(id)) continue;
+      try {
+        filters[id] = normalizeCreatorFilter(JSON.parse(raw));
+      } catch {
+        // Skip one malformed entry instead of failing the whole backup.
+      }
+    }
+  } catch {
+    // Storage is unavailable; return whatever was collected.
+  }
+  return filters;
+}
+
+/**
+ * Restore creator filters from a settings backup. Replacing also clears
+ * filters that are not in the backup so a full restore is predictable.
+ * Writes are rolled back if storage rejects any of them, so a failed import
+ * does not leave the user with a cleared filter set. Returns the number of
+ * custom rules that were stored.
+ */
+export function importCreatorFilters(
+  filters: Record<string, CreatorFilter>,
+  options: { replace?: boolean } = {},
+): number {
+  const entries = Object.entries(filters ?? {})
+    .filter(([key]) => isValidFilterKey(key))
+    .slice(0, 5000);
+  const previous = snapshotStoredFilters();
+  try {
+    if (options.replace !== false) {
+      for (const key of storedFilterKeys()) {
+        window.localStorage.removeItem(key);
+      }
+    }
+    let imported = 0;
+    for (const [key, filter] of entries) {
+      const separator = key.indexOf(":");
+      if (
+        writeCreatorFilter(
+          key.slice(0, separator),
+          key.slice(separator + 1),
+          normalizeCreatorFilter(filter),
+        )
+      ) {
+        imported += 1;
+      }
+    }
+    return imported;
+  } catch (error) {
+    try {
+      restoreStoredFilters(previous);
+    } catch {
+      // Nothing else can be done when storage itself is unavailable.
+    }
+    throw error instanceof Error
+      ? error
+      : new Error("Could not save creator filters");
+  }
+}
+
+function snapshotStoredFilters(): Array<[string, string]> {
+  const entries: Array<[string, string]> = [];
+  for (const key of storedFilterKeys()) {
+    const value = window.localStorage.getItem(key);
+    if (value !== null) entries.push([key, value]);
+  }
+  return entries;
+}
+
+function restoreStoredFilters(entries: Array<[string, string]>): void {
+  for (const key of storedFilterKeys()) {
+    window.localStorage.removeItem(key);
+  }
+  for (const [key, value] of entries) {
+    window.localStorage.setItem(key, value);
+  }
+}
+
+/** Write one filter and report whether it is a stored custom rule. */
+function writeCreatorFilter(
+  service: string,
+  creatorId: string,
+  filter: CreatorFilter,
+): boolean {
+  if (filterHasStoredRules(filter)) {
+    window.localStorage.setItem(
+      storageKey(service, creatorId),
+      JSON.stringify(filter),
+    );
+    return true;
+  }
+  window.localStorage.removeItem(storageKey(service, creatorId));
+  return false;
 }
 
 export function saveCreatorFilter(
@@ -163,14 +267,7 @@ export function saveCreatorFilter(
   filter: CreatorFilter,
 ): void {
   try {
-    if (filterHasStoredRules(filter)) {
-      window.localStorage.setItem(
-        storageKey(service, creatorId),
-        JSON.stringify(filter),
-      );
-    } else {
-      window.localStorage.removeItem(storageKey(service, creatorId));
-    }
+    writeCreatorFilter(service, creatorId, filter);
   } catch {
     // Filters still work for the current session if storage is unavailable.
   }

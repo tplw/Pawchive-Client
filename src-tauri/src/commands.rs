@@ -12,11 +12,13 @@ use crate::shared::config::PawchiveConfig;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{
     AccountState, Announcement, AppSettings, Attachment, Comment, CreatorDownloadRequest,
-    CreatorDownloadResult, CreatorIndexStatus, CreatorPage, CreatorProfile, CreatorSummary,
-    DownloadRecord, DownloadRequest, PlaybackProgress, Playlist, PlaylistItem, PostDetail,
-    PostPage, PostSummary, Revision, SearchPage,
+    CreatorDownloadResult, CreatorFilterSnapshot, CreatorIndexStatus, CreatorPage, CreatorProfile,
+    CreatorSummary, DownloadRecord, DownloadRequest, FavoriteCreatorSnapshot, PlaybackProgress,
+    Playlist, PlaylistItem, PostDetail, PostPage, PostSummary, Revision, SearchPage,
+    SettingsBundle,
 };
 use crate::shared::task::blocking;
+use std::collections::BTreeMap;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -43,6 +45,39 @@ pub async fn save_settings(
         .await?;
     crate::infra::downloads::refresh_background(&app_state, &app);
     Ok(saved)
+}
+
+#[tauri::command]
+pub async fn export_settings_bundle(
+    state: State<'_, AppState>,
+    settings: AppSettings,
+    creator_filters: BTreeMap<String, CreatorFilterSnapshot>,
+    include_favorites: bool,
+    path: Option<String>,
+) -> AppResult<String> {
+    SettingsService::new(st(&state))
+        .export_bundle(settings, creator_filters, include_favorites, path)
+        .await
+}
+
+#[tauri::command]
+pub async fn parse_settings_bundle(
+    state: State<'_, AppState>,
+    contents: String,
+) -> AppResult<SettingsBundle> {
+    SettingsService::new(st(&state))
+        .parse_bundle(contents)
+        .await
+}
+
+#[tauri::command]
+pub async fn restore_favorite_creators(
+    state: State<'_, AppState>,
+    favorites: Vec<FavoriteCreatorSnapshot>,
+) -> AppResult<usize> {
+    SettingsService::new(st(&state))
+        .restore_favorites(favorites)
+        .await
 }
 
 #[tauri::command]

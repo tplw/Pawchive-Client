@@ -6,7 +6,9 @@ moves between modules.
 ## Tauri commands (64)
 
 Settings/system: `get_settings`, `save_settings`, `get_config`,
-`check_for_update`, `open_external`, `set_status_bar_hidden`.
+`check_for_update`, `open_external`, `set_status_bar_hidden`,
+`export_settings_bundle`, `parse_settings_bundle`,
+`restore_favorite_creators`.
 
 Creators: `sync_creators`, `get_creator_count`, `get_creator_index_status`,
 `list_creators`, `get_creator`, `get_creator_profile`, `get_creator_links`,
@@ -43,6 +45,32 @@ once when a provider stream fails and a cached URL or token may be stale.
 
 Command function names, parameter names, camelCase DTO fields and `AppError`
 codes/messages/retryability stay unchanged.
+
+### Settings backup
+
+`export_settings_bundle` accepts `settings`, `creatorFilters`,
+`includeFavorites` and an optional `path`, and returns the written path.
+Without a `path` it writes to the current downloads folder, which is how mobile
+exports work. Desktop paths must be absolute and cannot contain `..`; mobile
+ignores a supplied path and always uses the app folder. `parse_settings_bundle`
+accepts the raw file `contents`, validates them and returns the bundle with the
+current device's `downloadDir`. `restore_favorite_creators` replaces the local
+`favorite_creators` rows from the bundle and never pushes to the archive
+account. Importing still goes through `save_settings` and the frontend filter
+helpers.
+
+The JSON envelope is `format: "pawchive-settings"`, `version: 1`, `exportedAt`,
+`appVersion`, `settings`, `creatorFilters` keyed by `<service>:<creatorId>`,
+and `favorites` as a newest-first list of
+`{ service, creatorId, name, publicId, addedAt }`. Backups never contain
+provider passwords, the account session, media cache entries or the download
+folder path. Reject unknown formats, newer versions and files over 5 MB. The
+default limits are 5,000 creator filters, 5,000 favorite creators and 100
+keywords per filter. Duplicate favorite creators are rejected. A v1 `settings`
+object must contain every `AppSettings` field; incomplete files are rejected
+instead of resetting the missing settings to defaults. Adding a field to
+`AppSettings` requires a bundle version bump and a migration. The optional
+`favorites` list keeps older v1 backups compatible.
 
 ## Tauri events
 

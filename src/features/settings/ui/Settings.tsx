@@ -3,6 +3,7 @@ import {
   Ban,
   BookOpen,
   ChevronDown,
+  Download,
   ExternalLink,
   Filter,
   FolderOpen,
@@ -13,9 +14,17 @@ import {
   RefreshCw,
   Settings2,
   Trash2,
+  Upload,
   UserRound,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+} from "react";
 import { SPEEDS, serviceLabel } from "../../../shared/lib/constants";
 import { removeBlockedCreator } from "../../../shared/lib/blockedCreators";
 import { queryKeys } from "../../../shared/query/keys";
@@ -23,13 +32,20 @@ import { isAndroid, isIos, isMobile } from "../../../shared/lib/platform";
 import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
 import { AccountPanel } from "../../account/ui/AccountPanel";
-import { Button, Toggle } from "../../../shared/ui";
-import { effectiveMediaFilter } from "../../../shared/lib/creatorFilters";
+import { Button, Modal, Toggle } from "../../../shared/ui";
+import {
+  effectiveMediaFilter,
+  exportCreatorFilters,
+  importCreatorFilters,
+} from "../../../shared/lib/creatorFilters";
 import type {
   BlockedCreator,
   MediaFilter,
   PostCardSize,
+  SettingsBundle,
 } from "../../../shared/types";
+
+const MAX_SETTINGS_BACKUP_BYTES = 5 * 1024 * 1024;
 
 const ACCENT_PRESETS = [
   "#d6aea8",
@@ -41,11 +57,41 @@ const ACCENT_PRESETS = [
 ];
 
 function parseKeywords(value: string): string[] {
+  const seen = new Set<string>();
   return value
     .split(/[,\n]/)
     .map((keyword) => keyword.trim())
     .filter(Boolean)
+    .filter((keyword) => {
+      const key = keyword.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
     .slice(0, 100);
+}
+
+function readBackupFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("Could not read the file"));
+    reader.onload = () =>
+      resolve(typeof reader.result === "string" ? reader.result : "");
+    reader.readAsText(file);
+  });
+}
+
+function formatBackupDate(value: string): string {
+  if (!value) return "unknown date";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "unknown date" : date.toLocaleString();
+}
+
+function describeCount(count: number, singular: string): string {
+  return count === 0
+    ? `no ${singular}s`
+    : `${count} ${singular}${count === 1 ? "" : "s"}`;
 }
 
 export function SettingsPage() {
@@ -77,6 +123,20 @@ export function SettingsPage() {
   );
   const [hideAi, setHideAi] = useState(settings.hideAiPosts);
   const [clearingCache, setClearingCache] = useState(false);
+  const [includeCreatorFilters, setIncludeCreatorFilters] = useState(true);
+  const [includeFavorites, setIncludeFavorites] = useState(true);
+  const [exportingSettings, setExportingSettings] = useState(false);
+  const [pendingBundle, setPendingBundle] = useState<SettingsBundle | null>(
+    null,
+  );
+  const [restoreCreatorFilters, setRestoreCreatorFilters] = useState(false);
+  const [restoreFavorites, setRestoreFavorites] = useState(false);
+  const [importingSettings, setImportingSettings] = useState(false);
+  const backupInput = useRef<HTMLInputElement>(null);
+  const pendingFilterCount = Object.keys(
+    pendingBundle?.creatorFilters ?? {},
+  ).length;
+  const pendingFavoriteCount = (pendingBundle?.favorites ?? []).length;
   // Remember the last value we tried to persist. Without this, a failed save
   // rolls the store back and the debounce effect immediately retries forever.
   const lastVolumeSave = useRef<number | null>(null);
@@ -218,6 +278,148 @@ export function SettingsPage() {
       }
     } catch (error) {
       reportError(error, "Could not choose a download folder");
+    }
+  };
+
+  const exportSettingsBackup = async () => {
+    setExportingSettings(true);
+    try {
+      const filters = includeCreatorFilters ? exportCreatorFilters() : {};
+      const current = {
+        ...settings,
+        volume,
+        hiddenKeywords: parseKeywords(keywordText),
+      };
+      let path: string | null = null;
+      if (!isMobile) {
+        const { save } = await import("@tauri-apps/plugin-dialog");
+        path = await save({
+          defaultPath: `pawchive-settings-${new Date().toISOString().slice(0, 10)}.json`,
+          filters: [{ name: "Pawchive settings", extensions: ["json"] }],
+        });
+        if (!path) return;
+      }
+      const written = await api.exportSettingsBundle({
+        settings: current,
+        creatorFilters: filters,
+        includeFavorites,
+        path,
+      });
+      const count = Object.keys(filters).length;
+      toast(
+        "success",
+        "Settings exported",
+        count > 0
+          ? `${count} creator filter${count === 1 ? "" : "s"} · ${written}`
+          : written,
+      );
+    } catch (error) {
+      reportError(error, "Could not export settings");
+    } finally {
+      setExportingSettings(false);
+    }
+  };
+
+  const readSettingsBackup = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > MAX_SETTINGS_BACKUP_BYTES) {
+      toast(
+        "error",
+        "Backup is too large",
+        "Settings backups must be 5 MB or smaller.",
+      );
+      return;
+    }
+    try {
+      const bundle = await api.parseSettingsBundle(await readBackupFile(file));
+      setPendingBundle(bundle);
+      setRestoreCreatorFilters(
+        Object.keys(bundle.creatorFilters ?? {}).length > 0,
+      );
+      setRestoreFavorites((bundle.favorites ?? []).length > 0);
+    } catch (error) {
+      reportError(error, "Could not read the settings backup");
+    }
+  };
+
+  const restoreSettings = async () => {
+    const bundle = pendingBundle;
+    if (!bundle) return;
+    setImportingSettings(true);
+    try {
+      // Sync the local controls before the store changes so the volume and
+      // keyword debounces do not write the old values back over the import.
+      setVolume(bundle.settings.volume);
+      setSpeed(bundle.settings.playbackSpeed);
+      setKeywordText((bundle.settings.hiddenKeywords ?? []).join(", "));
+      setHideAi(bundle.settings.hideAiPosts);
+      lastVolumeSave.current = null;
+      lastKeywordSave.current = null;
+      keywordDirty.current = false;
+
+      const saved = await saveSettings(bundle.settings, {
+        preserveCreatorFilters: true,
+      });
+      if (!saved) return;
+
+      const favoriteCount = (bundle.favorites ?? []).length;
+      let restoredFavorites = 0;
+      let favoriteError: unknown = null;
+      let filterError: unknown = null;
+
+      if (restoreFavorites && favoriteCount > 0) {
+        try {
+          restoredFavorites = await api.restoreFavoriteCreators(
+            bundle.favorites ?? [],
+          );
+        } catch (error) {
+          favoriteError = error;
+        }
+      }
+
+      let restoredFilters = 0;
+      if (restoreCreatorFilters) {
+        try {
+          restoredFilters = importCreatorFilters(bundle.creatorFilters ?? {}, {
+            replace: true,
+          });
+        } catch (error) {
+          filterError = error;
+        }
+      }
+
+      await queryClient.invalidateQueries();
+      setPendingBundle(null);
+      if (favoriteError || filterError) {
+        reportError(
+          favoriteError ?? filterError,
+          favoriteError
+            ? "Settings restored, but favorite creators could not be saved"
+            : "Settings restored, but the creator filters could not be saved",
+        );
+        return;
+      }
+
+      const restored: string[] = [];
+      if (restoredFavorites > 0) {
+        restored.push(describeCount(restoredFavorites, "favorite creator"));
+      }
+      if (restoredFilters > 0) {
+        restored.push(describeCount(restoredFilters, "creator filter"));
+      }
+      toast(
+        "success",
+        "Settings imported",
+        restored.length > 0
+          ? `${restored.join(" · ")} restored.`
+          : "Settings restored from the backup.",
+      );
+    } catch (error) {
+      reportError(error, "Could not import settings");
+    } finally {
+      setImportingSettings(false);
     }
   };
 
@@ -664,6 +866,57 @@ export function SettingsPage() {
 
       </div>
 
+        <SettingsDetails icon={Download} title="Settings backup">
+          <div className="space-y-2">
+            <Toggle
+              compact
+              checked={includeCreatorFilters}
+              onChange={setIncludeCreatorFilters}
+              label="Include creator filters"
+              description="Add every custom per-creator filter to the backup."
+            />
+            <Toggle
+              compact
+              checked={includeFavorites}
+              onChange={setIncludeFavorites}
+              label="Include favorite creators"
+              description="Add the creators starred on this device to the backup."
+            />
+            <p className="text-[10px] leading-relaxed text-muted">
+              {isMobile
+                ? "Exports are saved to the app's Downloads folder. Use Import to restore a backup."
+                : "Save a JSON backup anywhere, then restore it with Import."}{" "}
+              Passwords, account sessions and the download folder are never
+              included in a backup.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                loading={exportingSettings}
+                onClick={() => void exportSettingsBackup()}
+              >
+                <Download className="h-3.5 w-3.5" /> Export
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => backupInput.current?.click()}
+              >
+                <Upload className="h-3.5 w-3.5" /> Import
+              </Button>
+              <input
+                ref={backupInput}
+                type="file"
+                accept="application/json,.json"
+                aria-label="Settings backup file"
+                className="sr-only"
+                onChange={(event) => void readSettingsBackup(event)}
+              />
+            </div>
+          </div>
+        </SettingsDetails>
+
         <SettingsDetails icon={Ban} title="Blocked creators">
           {blockedCreators.length === 0 ? (
             <p className="text-xs leading-relaxed text-muted">
@@ -775,6 +1028,63 @@ export function SettingsPage() {
             </div>
           </dl>
       </SettingsDetails>
+
+      <Modal
+        open={pendingBundle !== null}
+        onClose={() => setPendingBundle(null)}
+        title="Restore settings"
+        description="Review the backup before applying it."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setPendingBundle(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              loading={importingSettings}
+              onClick={() => void restoreSettings()}
+            >
+              Restore
+            </Button>
+          </>
+        }
+      >
+        {pendingBundle ? (
+          <div className="space-y-3 text-xs leading-relaxed text-muted">
+            <p>
+              Pawchive {pendingBundle.appVersion || "backup"} ·{" "}
+              {formatBackupDate(pendingBundle.exportedAt)}
+            </p>
+            <p>
+              This backup contains{" "}
+              {describeCount(pendingFilterCount, "creator filter")} and{" "}
+              {describeCount(pendingFavoriteCount, "favorite creator")}.
+            </p>
+            {pendingFilterCount > 0 ? (
+              <Toggle
+                compact
+                checked={restoreCreatorFilters}
+                onChange={setRestoreCreatorFilters}
+                label={`Restore creator filters (${pendingFilterCount})`}
+                description="Replace the filters saved on this device with the ones in the backup."
+              />
+            ) : null}
+            {pendingFavoriteCount > 0 ? (
+              <Toggle
+                compact
+                checked={restoreFavorites}
+                onChange={setRestoreFavorites}
+                label={`Restore favorite creators (${pendingFavoriteCount})`}
+                description="Replace the favorite creators saved on this device with the ones in the backup."
+              />
+            ) : null}
+            <p className="text-[10px] text-muted">
+              This replaces your current settings. Your download folder stays
+              as it is on this device.
+            </p>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }

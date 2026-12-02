@@ -43,7 +43,10 @@ export interface AppStore {
   checkForUpdates: (options?: { silent?: boolean }) => Promise<void>;
   dismissUpdate: () => Promise<void>;
   ensureCreatorIndex: (force?: boolean) => Promise<void>;
-  saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  saveSettings: (
+    patch: Partial<AppSettings>,
+    options?: { preserveCreatorFilters?: boolean },
+  ) => Promise<boolean>;
   navigate: (route: Route) => void;
   replaceRoute: (route: Route) => void;
   switchTab: (tab: TabName) => void;

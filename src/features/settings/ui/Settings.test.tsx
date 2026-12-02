@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { save } from "@tauri-apps/plugin-dialog";
 import {
   fireEvent,
   render,
@@ -8,8 +9,18 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../shared/api";
 import { DEFAULT_SETTINGS } from "../../../shared/lib/constants";
+import {
+  loadCreatorFilter,
+  saveCreatorFilter,
+} from "../../../shared/lib/creatorFilters";
 import { useAppStore } from "../../../app/store";
 import { SettingsPage } from "./Settings";
+import type { SettingsBundle } from "../../../shared/types";
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: vi.fn(),
+  save: vi.fn(),
+}));
 
 vi.mock("../../../shared/api", () => ({
   api: {
@@ -17,6 +28,9 @@ vi.mock("../../../shared/api", () => ({
     getAccountState: vi.fn(),
     getSettings: vi.fn(),
     saveSettings: vi.fn(),
+    exportSettingsBundle: vi.fn(),
+    parseSettingsBundle: vi.fn(),
+    restoreFavoriteCreators: vi.fn(),
     login: vi.fn(),
     logout: vi.fn(),
     syncAccountFavorites: vi.fn(),
@@ -25,6 +39,19 @@ vi.mock("../../../shared/api", () => ({
     openExternal: vi.fn(),
   },
 }));
+
+function bundle(overrides: Partial<SettingsBundle> = {}): SettingsBundle {
+  return {
+    format: "pawchive-settings",
+    version: 1,
+    exportedAt: "2026-12-01T12:00:00Z",
+    appVersion: "1.0.8",
+    settings: DEFAULT_SETTINGS,
+    creatorFilters: {},
+    favorites: [],
+    ...overrides,
+  };
+}
 
 function wrapper(ui: React.ReactNode) {
   const client = new QueryClient({
@@ -36,6 +63,7 @@ function wrapper(ui: React.ReactNode) {
 describe("settings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
     useAppStore.setState({
       settings: DEFAULT_SETTINGS,
       toasts: [],
@@ -47,6 +75,11 @@ describe("settings", () => {
     });
     vi.mocked(api.getSettings).mockResolvedValue(DEFAULT_SETTINGS);
     vi.mocked(api.saveSettings).mockImplementation(async (settings) => settings);
+    vi.mocked(api.exportSettingsBundle).mockResolvedValue(
+      "/tmp/pawchive-settings.json",
+    );
+    vi.mocked(api.restoreFavoriteCreators).mockResolvedValue(1);
+    vi.mocked(save).mockResolvedValue("/tmp/pawchive-settings.json");
   });
 
   it("saves the tag visibility toggles", async () => {
@@ -152,5 +185,182 @@ describe("settings", () => {
         expect.objectContaining({ hiddenKeywords: ["spoiler"] }),
       ),
     );
+  });
+
+  it("exports settings with every creator filter", async () => {
+    saveCreatorFilter("patreon", "1", {
+      audioOnly: true,
+      mediaFilter: "all",
+      hideUnavailable: false,
+      overrideGlobalKeywords: false,
+      keywords: ["sketch"],
+    });
+    wrapper(<SettingsPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Export" }));
+
+    await waitFor(() => expect(api.exportSettingsBundle).toHaveBeenCalledOnce());
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        defaultPath: expect.stringContaining("pawchive-settings-"),
+      }),
+    );
+    expect(api.exportSettingsBundle).toHaveBeenCalledWith(
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          hiddenKeywords: DEFAULT_SETTINGS.hiddenKeywords,
+        }),
+        creatorFilters: {
+          "patreon:1": expect.objectContaining({
+            audioOnly: true,
+            keywords: ["sketch"],
+          }),
+        },
+        includeFavorites: true,
+        path: "/tmp/pawchive-settings.json",
+      }),
+    );
+  });
+
+  it("restores settings and creator filters from a backup", async () => {
+    vi.mocked(api.parseSettingsBundle).mockResolvedValue(
+      bundle({
+        settings: { ...DEFAULT_SETTINGS, accentColor: "#66d9ff" },
+        creatorFilters: {
+          "fanbox:7": {
+            audioOnly: false,
+            mediaFilter: "all",
+            hideUnavailable: false,
+            overrideGlobalKeywords: false,
+            keywords: ["sketch"],
+          },
+        },
+        favorites: [
+          {
+            service: "patreon",
+            creatorId: "5",
+            name: "Ada",
+            publicId: "ada",
+            addedAt: 1_700_000_000,
+          },
+        ],
+      }),
+    );
+    wrapper(<SettingsPage />);
+
+    const input = await screen.findByLabelText("Settings backup file");
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["{}"], "backup.json", { type: "application/json" })],
+      },
+    });
+
+    expect(await screen.findByText("Restore settings")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ accentColor: "#66d9ff" }),
+      ),
+    );
+    await waitFor(() =>
+      expect(loadCreatorFilter("fanbox", "7").keywords).toEqual(["sketch"]),
+    );
+    expect(api.restoreFavoriteCreators).toHaveBeenCalledWith([
+      {
+        service: "patreon",
+        creatorId: "5",
+        name: "Ada",
+        publicId: "ada",
+        addedAt: 1_700_000_000,
+      },
+    ]);
+    expect(api.parseSettingsBundle).toHaveBeenCalledWith("{}");
+  });
+
+  it("skips favorite creators when restore favorites is off", async () => {
+    vi.mocked(api.parseSettingsBundle).mockResolvedValue(
+      bundle({
+        favorites: [
+          {
+            service: "patreon",
+            creatorId: "5",
+            name: "Ada",
+            publicId: "ada",
+            addedAt: 1_700_000_000,
+          },
+        ],
+      }),
+    );
+    wrapper(<SettingsPage />);
+
+    fireEvent.change(await screen.findByLabelText("Settings backup file"), {
+      target: {
+        files: [new File(["{}"], "backup.json", { type: "application/json" })],
+      },
+    });
+    fireEvent.click(
+      await screen.findByRole("switch", {
+        name: "Restore favorite creators (1)",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+
+    await waitFor(() =>
+      expect(
+        useAppStore
+          .getState()
+          .toasts.some((toast) => toast.title === "Settings imported"),
+      ).toBe(true),
+    );
+    expect(api.restoreFavoriteCreators).not.toHaveBeenCalled();
+  });
+
+  it("leaves creator filters alone when restore filters is off", async () => {
+    saveCreatorFilter("patreon", "9", {
+      audioOnly: false,
+      mediaFilter: "all",
+      hideUnavailable: false,
+      overrideGlobalKeywords: false,
+      keywords: ["keep"],
+    });
+    vi.mocked(api.parseSettingsBundle).mockResolvedValue(
+      bundle({
+        settings: { ...DEFAULT_SETTINGS, mediaFilter: "filesOnly" },
+        creatorFilters: {
+          "fanbox:7": {
+            audioOnly: false,
+            mediaFilter: "all",
+            hideUnavailable: false,
+            overrideGlobalKeywords: false,
+            keywords: ["sketch"],
+          },
+        },
+      }),
+    );
+    wrapper(<SettingsPage />);
+
+    fireEvent.change(await screen.findByLabelText("Settings backup file"), {
+      target: {
+        files: [new File(["{}"], "backup.json", { type: "application/json" })],
+      },
+    });
+    fireEvent.click(
+      await screen.findByRole("switch", {
+        name: "Restore creator filters (1)",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ mediaFilter: "filesOnly" }),
+      ),
+    );
+    expect(loadCreatorFilter("patreon", "9")).toMatchObject({
+      mediaFilter: "all",
+      keywords: ["keep"],
+    });
+    expect(loadCreatorFilter("fanbox", "7").keywords).toEqual([]);
   });
 });

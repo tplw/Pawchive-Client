@@ -8,11 +8,13 @@ import type {
   DownloadRecord,
   CreatorDownloadRequest,
   CreatorDownloadResult,
+  CreatorFilter,
   CreatorIndexStatus,
   CreatorPage,
   CreatorPostSort,
   CreatorProfile,
   CreatorSummary,
+  FavoriteCreatorSnapshot,
   PawchiveConfig,
   PlaybackProgress,
   Playlist,
@@ -24,6 +26,7 @@ import type {
   ResolvedMedia,
   Revision,
   SearchPage,
+  SettingsBundle,
   UpdateInfo,
 } from "./types";
 
@@ -71,6 +74,23 @@ export const api = {
   getSettings: () => call<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) =>
     call<AppSettings>("save_settings", { settings }),
+  exportSettingsBundle: (params: {
+    settings: AppSettings;
+    creatorFilters: Record<string, CreatorFilter>;
+    includeFavorites: boolean;
+    /** Desktop save-dialog path. Mobile passes null and gets the downloads folder. */
+    path?: string | null;
+  }) =>
+    call<string>("export_settings_bundle", {
+      settings: params.settings,
+      creatorFilters: params.creatorFilters,
+      includeFavorites: params.includeFavorites,
+      path: params.path ?? null,
+    }),
+  parseSettingsBundle: (contents: string) =>
+    call<SettingsBundle>("parse_settings_bundle", { contents }),
+  restoreFavoriteCreators: (favorites: FavoriteCreatorSnapshot[]) =>
+    call<number>("restore_favorite_creators", { favorites }),
   getConfig: () => call<PawchiveConfig>("get_config"),
   checkForUpdate: () => call<UpdateInfo>("check_for_update"),
   openExternal: (url: string) => call<void>("open_external", { url }),

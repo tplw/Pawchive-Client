@@ -182,6 +182,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
+            commands::export_settings_bundle,
+            commands::parse_settings_bundle,
+            commands::restore_favorite_creators,
             commands::get_config,
             commands::check_for_update,
             commands::open_external,

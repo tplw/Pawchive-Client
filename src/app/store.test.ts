@@ -133,9 +133,10 @@ describe("app store", () => {
 
   it("optimistically applies and persists a settings patch", async () => {
     vi.mocked(api.saveSettings).mockImplementation(async (settings) => settings);
-    await useAppStore
+    const saved = await useAppStore
       .getState()
       .saveSettings({ sidebarVisible: false, volume: 0.4 });
+    expect(saved).toBe(true);
     expect(api.saveSettings).toHaveBeenCalledWith(
       expect.objectContaining({ sidebarVisible: false, volume: 0.4 }),
     );
@@ -155,6 +156,29 @@ describe("app store", () => {
     await useAppStore.getState().saveSettings({ mediaFilter: "filesAndPictures" });
     expect(loadCreatorFilter("patreon", "1")).toMatchObject({
       mediaFilter: "filesAndPictures",
+      keywords: ["sketch"],
+    });
+  });
+
+  it("can save settings without rewriting creator filters", async () => {
+    saveCreatorFilter("patreon", "1", {
+      audioOnly: false,
+      mediaFilter: "all",
+      hideUnavailable: false,
+      overrideGlobalKeywords: false,
+      keywords: ["sketch"],
+    });
+    vi.mocked(api.saveSettings).mockImplementation(async (settings) => settings);
+
+    await useAppStore
+      .getState()
+      .saveSettings(
+        { mediaFilter: "filesOnly" },
+        { preserveCreatorFilters: true },
+      );
+
+    expect(loadCreatorFilter("patreon", "1")).toMatchObject({
+      mediaFilter: "all",
       keywords: ["sketch"],
     });
   });
@@ -189,7 +213,10 @@ describe("app store", () => {
       message: "disk full",
       retryable: false,
     });
-    await useAppStore.getState().saveSettings({ sidebarVisible: false });
+    const saved = await useAppStore
+      .getState()
+      .saveSettings({ sidebarVisible: false });
+    expect(saved).toBe(false);
     expect(useAppStore.getState().settings.sidebarVisible).toBe(true);
     const toast =
       useAppStore.getState().toasts[useAppStore.getState().toasts.length - 1];

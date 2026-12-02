@@ -202,6 +202,20 @@ export interface BlockedCreator {
 
 export type MediaFilter = "all" | "filesAndPictures" | "filesOnly";
 
+export interface CreatorFilter {
+  audioOnly: boolean;
+  mediaFilter: MediaFilter;
+  hideUnavailable: boolean;
+  overrideGlobalKeywords: boolean;
+  /** undefined = use the main comic setting. */
+  firstImageOnly?: boolean;
+  /** undefined = use the main comic setting. */
+  autoComicMode?: boolean;
+  keywords: string[];
+  /** undefined = auto-detect, true = manually tagged, false = manually rejected. */
+  asmr?: boolean;
+}
+
 export interface AppSettings {
   sidebarVisible: boolean;
   volume: number;
@@ -241,6 +255,25 @@ export interface AppSettings {
   /** Release version the user dismissed; newer versions show the prompt again. */
   dismissedUpdateVersion: string;
   blockedCreators: BlockedCreator[];
+}
+
+export interface FavoriteCreatorSnapshot {
+  service: string;
+  creatorId: string;
+  name: string;
+  publicId?: string | null;
+  addedAt: number;
+}
+
+/** Portable backup written by Settings → Backup. */
+export interface SettingsBundle {
+  format: "pawchive-settings";
+  version: number;
+  exportedAt: string;
+  appVersion: string;
+  settings: AppSettings;
+  creatorFilters: Record<string, CreatorFilter>;
+  favorites: FavoriteCreatorSnapshot[];
 }
 
 export interface PawchiveConfig {

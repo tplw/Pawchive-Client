@@ -5,6 +5,7 @@ mod download;
 mod library;
 mod post;
 mod settings;
+mod settings_bundle;
 
 pub use account::*;
 pub use common::{now_ts, strip_html, truncate};
@@ -13,6 +14,7 @@ pub use download::*;
 pub use library::*;
 pub use post::*;
 pub use settings::*;
+pub use settings_bundle::*;
 
 pub use crate::shared::media_kind::MediaKind;
 

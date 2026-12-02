@@ -5,5 +5,6 @@ pub(crate) mod media_cache;
 pub(crate) mod pawchive_api;
 pub(crate) mod provider_passwords;
 pub(crate) mod providers;
+pub(crate) mod settings_bundle;
 pub(crate) mod sqlite;
 pub(crate) mod transcode;

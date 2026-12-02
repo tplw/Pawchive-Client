@@ -11,6 +11,7 @@
     "core:app:allow-exit",
     "opener:allow-open-url",
     "opener:allow-open-path",
-    "dialog:allow-open"
+    "dialog:allow-open",
+    "dialog:allow-save"
   ]
 }

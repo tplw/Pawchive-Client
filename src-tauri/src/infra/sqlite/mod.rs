@@ -433,6 +433,31 @@ mod tests {
     }
 
     #[test]
+    fn favorite_snapshots_round_trip_in_order() {
+        let db = Db::open_in_memory().unwrap();
+        db.set_favorite_creator("fanbox", "1", "Ada", Some("ada"), true)
+            .unwrap();
+        db.set_favorite_creator("patreon", "2", "Bea", None, true)
+            .unwrap();
+
+        let snapshots = db.favorite_creator_snapshots().unwrap();
+        assert_eq!(snapshots.len(), 2);
+        assert_eq!(snapshots[0].creator_id, "2");
+
+        // A local favorite added later must disappear after a full restore.
+        db.set_favorite_creator("fanbox", "9", "Other", None, true)
+            .unwrap();
+        db.replace_favorite_creators(&snapshots).unwrap();
+
+        let restored = db.favorite_creator_snapshots().unwrap();
+        assert_eq!(restored.len(), 2);
+        assert_eq!(restored[0].creator_id, "2");
+        assert_eq!(restored[1].creator_id, "1");
+        assert_eq!(restored[1].public_id.as_deref(), Some("ada"));
+        assert_eq!(db.list_favorite_creators().unwrap().len(), 2);
+    }
+
+    #[test]
     fn playlists_keep_items_and_metadata() {
         let db = Db::open_in_memory().unwrap();
         let playlist = db.create_playlist("Watch later", "A few clips").unwrap();

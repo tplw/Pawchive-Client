@@ -13,18 +13,22 @@ export function createSettingsActions({
   set,
 }: AppStoreApi): Pick<AppStore, "saveSettings"> {
   return {
-    saveSettings: (patch) => {
+    saveSettings: (patch, options) => {
       const previous = get().settings;
       const next = { ...previous, ...patch };
       const previousFilter = effectiveMediaFilter(previous);
       const nextFilter = effectiveMediaFilter(next);
-      if (nextFilter !== previousFilter) {
+      if (options?.preserveCreatorFilters) {
+        // A settings restore must not rewrite stored filters when the user
+        // chose not to restore them.
+        setGlobalMediaFilterDefault(nextFilter);
+      } else if (nextFilter !== previousFilter) {
         applyMediaFilterToCreators(nextFilter);
       } else {
         setGlobalMediaFilterDefault(nextFilter);
       }
       set({ settings: next });
-      const run = settingsSaveChain.then(async () => {
+      const run = settingsSaveChain.then(async (): Promise<boolean> => {
         try {
           const saved = await api.saveSettings(next);
           // Ignore stale responses when another setting changed while this
@@ -33,8 +37,9 @@ export function createSettingsActions({
             set({ settings: saved });
             setGlobalMediaFilterDefault(effectiveMediaFilter(saved));
           }
+          return true;
         } catch (error) {
-          if (get().settings !== next) return;
+          if (get().settings !== next) return false;
           const persisted = await api.getSettings().catch(() => previous);
           const restored = persisted ?? previous;
           set({ settings: restored });
@@ -44,9 +49,13 @@ export function createSettingsActions({
             applyMediaFilterToCreators(restoredFilter);
           }
           get().reportError(error, "Could not save settings");
+          return false;
         }
       });
-      settingsSaveChain = run.catch(() => undefined);
+      settingsSaveChain = run.then(
+        () => undefined,
+        () => undefined,
+      );
       return run;
     },
   };

@@ -1,6 +1,6 @@
 use super::{escape_like, map_creator, Db, SqlValue};
 use crate::shared::error::AppResult;
-use crate::shared::models::{now_ts, CreatorSummary};
+use crate::shared::models::{now_ts, CreatorSummary, FavoriteCreatorSnapshot};
 use rusqlite::{params, params_from_iter, OptionalExtension};
 
 impl Db {
@@ -196,6 +196,79 @@ impl Db {
                 .query_map([], map_creator)?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
+        })
+    }
+
+    /// Raw favorite rows for a settings backup, newest first. The archive's
+    /// `creators.favorited` popularity count is deliberately not included.
+    pub fn favorite_creator_snapshots(&self) -> AppResult<Vec<FavoriteCreatorSnapshot>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT service, creator_id, name, public_id, added_at
+                 FROM favorite_creators
+                 ORDER BY added_at DESC, rowid DESC",
+            )?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(FavoriteCreatorSnapshot {
+                        service: row.get(0)?,
+                        creator_id: row.get(1)?,
+                        name: row.get(2)?,
+                        public_id: row.get(3)?,
+                        added_at: row.get(4)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Replace every local favorite with the backup's rows. `added_at` is
+    /// decayed by position so newest-first order survives timestamp collisions.
+    pub fn replace_favorite_creators(
+        &self,
+        favorites: &[FavoriteCreatorSnapshot],
+    ) -> AppResult<()> {
+        self.with_conn(|conn| {
+            let transaction = conn.unchecked_transaction()?;
+            transaction.execute("DELETE FROM favorite_creators", [])?;
+            let now = now_ts();
+            for (index, favorite) in favorites.iter().enumerate() {
+                let base = if favorite.added_at > 0 {
+                    favorite.added_at
+                } else {
+                    now
+                };
+                let added_at = base.saturating_sub(index as i64);
+                transaction.execute(
+                    "INSERT INTO creators(service, id, name, public_id)
+                     VALUES(?1, ?2, ?3, ?4)
+                     ON CONFLICT(service, id) DO NOTHING",
+                    params![
+                        favorite.service.as_str(),
+                        favorite.creator_id.as_str(),
+                        favorite.name.as_str(),
+                        favorite.public_id.as_deref()
+                    ],
+                )?;
+                transaction.execute(
+                    "INSERT INTO favorite_creators(service, creator_id, name, public_id, added_at)
+                     VALUES(?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(service, creator_id) DO UPDATE SET
+                        name = excluded.name,
+                        public_id = excluded.public_id,
+                        added_at = excluded.added_at",
+                    params![
+                        favorite.service.as_str(),
+                        favorite.creator_id.as_str(),
+                        favorite.name.as_str(),
+                        favorite.public_id.as_deref(),
+                        added_at
+                    ],
+                )?;
+            }
+            transaction.commit()?;
+            Ok(())
         })
     }
 

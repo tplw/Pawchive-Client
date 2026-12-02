@@ -1,11 +1,13 @@
-import { describe, expect, it } from "vitest";
-import type { PostSummary } from "../types";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CreatorFilter, PostSummary } from "../types";
 import {
   applyMediaFilterToCreators,
   creatorFilterActive,
   autoComicModeForCreator,
   detectAsmrCreator,
+  exportCreatorFilters,
   firstImageOnlyForCreator,
+  importCreatorFilters,
   loadCreatorFilter,
   parseFilterKeywords,
   postMatchesCreatorFilter,
@@ -272,5 +274,114 @@ describe("global media filter setting", () => {
     expect(
       postMatchesCreatorFilter(post({ attachmentCount: 1, mediaKinds: ["video"] }), filesOnly),
     ).toBe(true);
+  });
+});
+
+function creatorFilter(overrides: Partial<CreatorFilter> = {}): CreatorFilter {
+  return {
+    audioOnly: false,
+    mediaFilter: "all",
+    hideUnavailable: false,
+    overrideGlobalKeywords: false,
+    keywords: [],
+    ...overrides,
+  };
+}
+
+describe("creator filter backups", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    setGlobalMediaFilterDefault("all");
+  });
+
+  it("exports every saved filter and skips malformed entries", () => {
+    saveCreatorFilter(
+      "patreon",
+      "1",
+      creatorFilter({ keywords: ["sketch"] }),
+    );
+    saveCreatorFilter("fanbox", "2", creatorFilter({ audioOnly: true }));
+    window.localStorage.setItem("pawchive-creator-filter:broken", "{");
+    window.localStorage.setItem("unrelated", "{}");
+
+    const filters = exportCreatorFilters();
+
+    expect(Object.keys(filters).sort()).toEqual(["fanbox:2", "patreon:1"]);
+    expect(filters["patreon:1"].keywords).toEqual(["sketch"]);
+    expect(filters["fanbox:2"].audioOnly).toBe(true);
+  });
+
+  it("replaces stored filters and keeps false overrides", () => {
+    saveCreatorFilter("patreon", "old", creatorFilter({ audioOnly: true }));
+
+    const count = importCreatorFilters({
+      "patreon:1": creatorFilter({
+        audioOnly: true,
+        firstImageOnly: false,
+        autoComicMode: false,
+      }),
+      "bad-key": creatorFilter(),
+    });
+
+    expect(count).toBe(1);
+    expect(loadCreatorFilter("patreon", "1")).toMatchObject({
+      audioOnly: true,
+      firstImageOnly: false,
+      autoComicMode: false,
+    });
+    expect(
+      window.localStorage.getItem("pawchive-creator-filter:patreon:old"),
+    ).toBeNull();
+  });
+
+  it("round-trips an export into an empty profile", () => {
+    saveCreatorFilter(
+      "patreon",
+      "1",
+      creatorFilter({ audioOnly: true, keywords: ["sketch"] }),
+    );
+    saveCreatorFilter(
+      "fanbox",
+      "2",
+      creatorFilter({ hideUnavailable: true, asmr: true }),
+    );
+    const exported = exportCreatorFilters();
+
+    window.localStorage.clear();
+    setGlobalMediaFilterDefault("all");
+    expect(importCreatorFilters(exported)).toBe(2);
+
+    expect(loadCreatorFilter("patreon", "1")).toMatchObject({
+      audioOnly: true,
+      keywords: ["sketch"],
+    });
+    expect(loadCreatorFilter("fanbox", "2")).toMatchObject({
+      hideUnavailable: true,
+      asmr: true,
+    });
+  });
+
+  it("rolls back stored filters when a write fails", () => {
+    saveCreatorFilter("patreon", "1", creatorFilter({ audioOnly: true }));
+    const storage = window.localStorage;
+    const original = storage.setItem.bind(storage);
+    let calls = 0;
+    const spy = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+      calls += 1;
+      if (calls === 2) throw new Error("quota exceeded");
+      original(key, value);
+    });
+
+    expect(() =>
+      importCreatorFilters({
+        "fanbox:2": creatorFilter({ audioOnly: true }),
+        "fanbox:3": creatorFilter({ audioOnly: true }),
+      }),
+    ).toThrow("quota exceeded");
+    spy.mockRestore();
+
+    expect(loadCreatorFilter("patreon", "1").audioOnly).toBe(true);
+    expect(loadCreatorFilter("fanbox", "2").audioOnly).toBe(false);
+    expect(loadCreatorFilter("fanbox", "3").audioOnly).toBe(false);
   });
 });

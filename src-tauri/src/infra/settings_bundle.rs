@@ -1,0 +1,182 @@
+use crate::shared::error::{AppError, AppResult};
+use crate::shared::models::{AppSettings, SettingsBundle, MAX_SETTINGS_BUNDLE_BYTES};
+use std::path::{Path, PathBuf};
+
+/// Write a backup atomically so a crash or a full disk cannot leave a
+/// half-written settings file behind.
+pub(crate) fn write(path: &Path, bundle: &SettingsBundle) -> AppResult<()> {
+    bundle.validate()?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("pawchive-settings.json");
+    let temp = parent.join(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
+    let bytes = serde_json::to_vec_pretty(bundle)?;
+    std::fs::write(&temp, bytes)?;
+    if let Err(first) = std::fs::rename(&temp, path) {
+        // Windows does not replace an existing destination with rename.
+        let _ = std::fs::remove_file(path);
+        if let Err(second) = std::fs::rename(&temp, path) {
+            let _ = std::fs::remove_file(&temp);
+            tracing::warn!(%first, %second, "could not replace the settings backup");
+            return Err(second.into());
+        }
+    }
+    Ok(())
+}
+
+/// Mobile exports have no save dialog, so they land in the app's documents
+/// folder (visible through the Files app on iOS) with a timestamped name.
+pub(crate) fn default_export_path(directory: &Path) -> PathBuf {
+    let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
+    directory.join(format!("pawchive-settings-{stamp}.json"))
+}
+
+pub(crate) fn parse(contents: &str) -> AppResult<SettingsBundle> {
+    if contents.len() > MAX_SETTINGS_BUNDLE_BYTES {
+        return Err(AppError::Validation(format!(
+            "the settings backup is too large (max {} MB)",
+            MAX_SETTINGS_BUNDLE_BYTES / (1024 * 1024)
+        )));
+    }
+    let contents = contents.trim_start_matches('\u{feff}');
+    let value = serde_json::from_str::<serde_json::Value>(contents).map_err(|error| {
+        AppError::Validation(format!("could not read the settings backup: {error}"))
+    })?;
+    validate_settings_shape(&value)?;
+    let bundle = serde_json::from_value::<SettingsBundle>(value).map_err(|error| {
+        AppError::Validation(format!("could not read the settings backup: {error}"))
+    })?;
+    bundle.validate()?;
+    Ok(bundle)
+}
+
+/// `AppSettings` has `#[serde(default)]` so old SQLite rows keep loading after
+/// a field is added. That is the wrong behavior for a backup: a hand-edited or
+/// truncated file with `settings: {}` would silently reset every setting. A v1
+/// backup must contain the complete settings object.
+fn validate_settings_shape(value: &serde_json::Value) -> AppResult<()> {
+    let Some(settings) = value.get("settings").and_then(serde_json::Value::as_object) else {
+        return Err(AppError::Validation(
+            "the settings backup is missing the settings object".into(),
+        ));
+    };
+    let expected = serde_json::to_value(AppSettings::default()).map_err(|error| {
+        AppError::Internal(format!("could not read the default settings: {error}"))
+    })?;
+    let Some(expected) = expected.as_object() else {
+        return Err(AppError::Internal(
+            "default settings did not serialize to an object".into(),
+        ));
+    };
+    let missing: Vec<&str> = expected
+        .keys()
+        .filter(|key| !settings.contains_key(*key))
+        .map(String::as_str)
+        .collect();
+    if !missing.is_empty() {
+        return Err(AppError::Validation(format!(
+            "the settings backup is incomplete (missing {})",
+            missing.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::models::{AppSettings, CreatorFilterSnapshot};
+    use std::collections::BTreeMap;
+
+    fn sample() -> SettingsBundle {
+        SettingsBundle::new(
+            AppSettings {
+                volume: 0.35,
+                hidden_keywords: vec!["spoiler".into()],
+                ..Default::default()
+            },
+            BTreeMap::from([(
+                "fanbox:7".to_string(),
+                CreatorFilterSnapshot {
+                    keywords: vec!["sketch".into()],
+                    ..Default::default()
+                },
+            )]),
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn writes_and_reads_a_bundle() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("backup.json");
+        write(&path, &sample()).unwrap();
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let parsed = parse(&raw).unwrap();
+        assert_eq!(parsed.settings.volume, 0.35);
+        assert_eq!(parsed.settings.hidden_keywords, ["spoiler"]);
+        assert_eq!(parsed.creator_filters["fanbox:7"].keywords, ["sketch"]);
+        let leftovers: Vec<_> = std::fs::read_dir(directory.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn replaces_an_existing_backup() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("backup.json");
+        write(&path, &sample()).unwrap();
+        let mut changed = sample();
+        changed.settings.volume = 0.8;
+        write(&path, &changed).unwrap();
+
+        let parsed = parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(parsed.settings.volume, 0.8);
+    }
+
+    #[test]
+    fn accepts_a_utf8_bom() {
+        let raw = format!("\u{feff}{}", serde_json::to_string(&sample()).unwrap());
+        assert!(parse(&raw).is_ok());
+    }
+
+    #[test]
+    fn rejects_other_json_documents() {
+        assert!(parse(r#"{"hello":"world"}"#).is_err());
+        assert!(parse("not json").is_err());
+    }
+
+    #[test]
+    fn rejects_incomplete_settings_instead_of_resetting_them() {
+        let raw = r#"{"format":"pawchive-settings","version":1,"settings":{}}"#;
+        let error = parse(raw).unwrap_err().to_string();
+        assert!(error.contains("incomplete"), "{error}");
+        assert!(parse(r#"{"format":"pawchive-settings","version":1}"#).is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_documents_before_parsing() {
+        let contents = " ".repeat(MAX_SETTINGS_BUNDLE_BYTES + 1);
+        assert!(parse(&contents).is_err());
+    }
+
+    #[test]
+    fn default_path_uses_a_timestamped_name() {
+        let path = default_export_path(Path::new("/tmp"));
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("pawchive-settings-"));
+        assert!(name.ends_with(".json"));
+    }
+}
