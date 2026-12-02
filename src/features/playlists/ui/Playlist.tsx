@@ -38,7 +38,11 @@ import {
   SectionHeader,
   Spinner,
 } from "../../../shared/ui";
-import type { Attachment, PlaylistItem } from "../../../shared/types";
+import type {
+  Attachment,
+  Playlist,
+  PlaylistItem,
+} from "../../../shared/types";
 
 function playlistFileName(item: PlaylistItem): string {
   return item.mediaPath.split("/").filter(Boolean).pop() || item.title;
@@ -47,6 +51,7 @@ function playlistFileName(item: PlaylistItem): string {
 export function PlaylistPage({ playlistId }: { playlistId: number }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [draftName, setDraftName] = useState("");
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [localImageUrls, setLocalImageUrls] = useState<Record<number, string>>(
     {},
@@ -188,6 +193,24 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
     },
   });
 
+  const rename = useMutation({
+    mutationFn: (name: string) =>
+      api.renamePlaylist(playlistId, name, playlist.data?.description ?? ""),
+    onSuccess: (_result, name) => {
+      toast("success", "Playlist renamed", name);
+      setEditing(false);
+      queryClient.setQueryData<Playlist>(
+        queryKeys.playlist(playlistId),
+        (current) => (current ? { ...current, name } : current),
+      );
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.playlist(playlistId),
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playlists() });
+    },
+    onError: (error) => reportError(error, "Could not rename playlist"),
+  });
+
   const deletePlaylist = useMutation({
     mutationFn: () => api.deletePlaylist(playlistId),
     onSuccess: () => {
@@ -235,6 +258,22 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
     const index = playableItems.findIndex((entry) => entry.id === item.id);
     const queued = queue[index];
     if (queued) enqueue([queued]);
+  };
+
+  const startEditing = () => {
+    setDraftName(playlist.data?.name ?? "");
+    setEditing(true);
+  };
+
+  const finishEditing = () => {
+    if (rename.isPending) return;
+    const name = draftName.trim();
+    if (!name || name === (playlist.data?.name ?? "")) {
+      setDraftName(playlist.data?.name ?? "");
+      setEditing(false);
+      return;
+    }
+    rename.mutate(name);
   };
 
   const moveItem = (item: PlaylistItem, direction: -1 | 1) => {
@@ -338,13 +377,34 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
         </div>
         <div className="relative -mt-12 px-5 pb-5 sm:px-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-accent">
                 Playlist
               </p>
-              <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">
-                {detail.name}
-              </h1>
+              {editing ? (
+                <input
+                  value={draftName}
+                  onChange={(event) => setDraftName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      finishEditing();
+                    } else if (event.key === "Escape") {
+                      setDraftName(detail.name);
+                      setEditing(false);
+                    }
+                  }}
+                  maxLength={80}
+                  disabled={rename.isPending}
+                  aria-label="Playlist name"
+                  spellCheck={false}
+                  className="mt-1 block w-full max-w-xl rounded-lg border border-line bg-base px-2.5 py-1 text-2xl font-bold tracking-tight text-ink outline-none transition focus:border-accent/70 focus:ring-2 focus:ring-accent/15 disabled:opacity-60"
+                />
+              ) : (
+                <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">
+                  {detail.name}
+                </h1>
+              )}
               <p className="mt-1 text-xs text-muted">
                 {detail.itemCount} item{detail.itemCount === 1 ? "" : "s"}
                 {detail.description ? ` · ${detail.description}` : ""}
@@ -368,7 +428,8 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
               </Button>
               <Button
                 variant={editing ? "primary" : "secondary"}
-                onClick={() => setEditing((value) => !value)}
+                loading={rename.isPending}
+                onClick={() => (editing ? finishEditing() : startEditing())}
               >
                 {editing ? (
                   <Check className="h-4 w-4" />
@@ -393,7 +454,7 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
           title="Playlist items"
           description={
             editing
-              ? "Use the arrows to reorder items and the remove button to take media out of the playlist."
+              ? "Change the name above, use the arrows to reorder items and the remove button to take media out of the playlist."
               : "Tap an item to play audio or video, or open an image full-screen."
           }
         />

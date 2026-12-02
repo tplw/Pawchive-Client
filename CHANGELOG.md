@@ -14,6 +14,7 @@ project follows [Semantic Versioning](https://semver.org/).
   never contain provider passwords, account sessions or the download folder.
   Importing keeps the current device's download folder, and turning off an
   import option leaves that part of the device untouched.
+- Playlists can be renamed directly from the playlist page's edit mode.
 
 ### Fixed
 

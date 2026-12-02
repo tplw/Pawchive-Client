@@ -14,6 +14,7 @@ vi.mock("../../../shared/api", () => ({
     listPlaylists: vi.fn(),
     reorderPlaylistItems: vi.fn(),
     removePlaylistItem: vi.fn(),
+    renamePlaylist: vi.fn(),
     deletePlaylist: vi.fn(),
     localMediaUrl: vi.fn(),
     startDownload: vi.fn(),
@@ -72,6 +73,7 @@ describe("playlist page", () => {
     ]);
     vi.mocked(api.reorderPlaylistItems).mockResolvedValue(undefined);
     vi.mocked(api.removePlaylistItem).mockResolvedValue(undefined);
+    vi.mocked(api.renamePlaylist).mockResolvedValue(undefined);
     vi.mocked(api.localMediaUrl).mockResolvedValue("http://127.0.0.1/media");
     vi.mocked(api.startDownload).mockResolvedValue({
       id: "download",
@@ -131,5 +133,24 @@ describe("playlist page", () => {
     );
 
     await waitFor(() => expect(api.removePlaylistItem).toHaveBeenCalledWith(1));
+  });
+
+  it("renames the playlist from edit mode", async () => {
+    wrapper(<PlaylistPage playlistId={5} />);
+    expect(await screen.findByText("Test playlist")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Playlist name"), {
+      target: { value: "Renamed playlist" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    await waitFor(() =>
+      expect(api.renamePlaylist).toHaveBeenCalledWith(
+        5,
+        "Renamed playlist",
+        "",
+      ),
+    );
   });
 });
