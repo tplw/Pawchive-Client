@@ -14,12 +14,12 @@ with a Pawchive account.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/desktop-home.png" alt="" width="68%">
-  <img src="docs/screenshots/ios-downloads.png" alt="" width="22.1%">
+  <img src="docs/screenshots/desktop-home.png" alt="" width="75%">
+  <img src="docs/screenshots/ios-downloads.png" alt="" width="24.4%">
 </p>
 <p align="center">
-  <img src="docs/screenshots/desktop-creator.png" alt="" width="68%">
-  <img src="docs/screenshots/ios-settings.png" alt="" width="22.1%">
+  <img src="docs/screenshots/desktop-creator.png" alt="" width="75%">
+  <img src="docs/screenshots/ios-settings.png" alt="" width="24.4%">
 </p>
 
 ## Features
