@@ -254,11 +254,11 @@ pub fn run() {
         .expect("error while building Pawchive")
         .run(|app, event| {
             if let tauri::RunEvent::Resumed = event {
-                // A long mobile suspension can invalidate the app's sockets
-                // while the process itself survives. If the loopback media
-                // server is dead, rebind it so downloaded and provider media
-                // keep playing without an app restart.
-                let state = app.state::<AppState>();
+                // The runtime can emit Resumed before the setup callback has
+                // managed AppState. There is nothing to rebind yet in that case.
+                let Some(state) = app.try_state::<AppState>() else {
+                    return;
+                };
                 let media_server = state.media_server.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     if media_server.healthy() {

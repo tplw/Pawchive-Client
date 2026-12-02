@@ -85,6 +85,9 @@ project follows [Semantic Versioning](https://semver.org/).
 - MEGA folder links whose node keys are stored under more than one share
   handle now expand into their files. Previously folders such as the Belle x
   Remielle post returned an empty "MEGA folder" attachment.
+- The app now starts on Linux after the Tauri 2.13 upgrade. A startup resume
+  event can no longer run before the application state is registered, which
+  previously closed Pawchive immediately on launch.
 
 ## 1.0.8 - 2026-11-29
 
