@@ -11,6 +11,33 @@ Browse and search creators and posts, play audio and video, organize local
 playlists, download media for offline use and optionally sync favorite creators
 with a Pawchive account.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/desktop-home.png" alt="" width="68%">
+  <img src="docs/screenshots/ios-downloads.png" alt="" width="20%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/desktop-creator.png" alt="" width="68%">
+  <img src="docs/screenshots/ios-settings.png" alt="" width="20%">
+</p>
+
+## Features
+
+- **Filters and sorting** hidden keywords, media type, AI and unavailable
+  posts and blocked creators
+- **Built-in player** persistent mini-player, queue, speed control and optional desktop
+  ffmpeg transcoding.
+- **Comic mode** read a post's images, then continue into the next post with
+  configurable prefetch
+- **Playlists, favorites and sync** editable local playlists, favorite creators
+  on Home, and optional Pawchive account sync.
+- **Downloads** save posts, playlists, attachments or download everything from a
+  creator with weekly schedules
+- **Native and private** tab stacks, mobile back and edge-swipe, desktop
+  back/forward, HTTPS-only media, sanitized HTML, a strict CSP and a minimal
+  Tauri capability set.
+
 ## Download
 
 Prebuilt desktop and mobile builds are available on the
@@ -47,30 +74,6 @@ https://raw.githubusercontent.com/tplw/Pawchive-Client/main/docs/ksign-source.js
 
 The source points at the official unsigned IPA. Sign it with your own Apple ID
 or certificate before installing. See [docs/IOS.md](docs/IOS.md) for details.
-
-## Features
-
-- **Discover & search** Popular, Recent and Creators feeds, unified
-  post/creator search, filters, sorting and a locally indexed creator
-  directory for instant search.
-- **Built-in player** persistent mini-player, queue, speed control, subtitles,
-  fullscreen, resume position, lock-screen/headset controls and optional desktop
-  ffmpeg transcoding.
-- **Native navigation** tab stacks, mobile edge swipe and back buttons, plus
-  desktop browser-style mouse, trackpad and keyboard back/forward actions.
-- **Image viewer** full-screen gallery with swipe navigation and pinch-to-zoom.
-- **Playlists & favorites** local playlists for audio, video and images, plus
-  starred creators on Home.
-- **Offline downloads** download posts, playlists or single attachments with
-  progress, retry and cancel controls.
-- **Optional account** sign in to sync favorite creators; the session stays in
-  the Rust backend.
-- **Native mobile shell** bottom tab navigation, safe areas, Android hardware
-  back handling and app-private downloads.
-- **Secure defaults** HTTPS-only remote requests, host allowlisting,
-  sanitized HTML, a strict CSP and a minimal Tauri capability set.
-- **Update checks** automatically check the latest GitHub release when enabled
-  in Settings.
 
 ## Technology
 
@@ -153,28 +156,6 @@ export.
 
 Build output and caches can be removed with `npm run clean`; `node_modules` is
 kept.
-
-## Project structure
-
-```text
-src/                  React interface
-  app/                shell, routing, bootstrap, navigation and app store
-  features/           posts, creators, search, media, player, downloads,
-                      playlists, settings, account and updates
-  shared/             query keys, pagination, accessibility and shared types
-  components/         reusable UI primitives, viewer and grids
-  player/             persistent media player orchestration
-  services/           typed Tauri command wrappers
-src-tauri/            Rust/Tauri backend
-  src/app/            application state
-  src/features/       feature services and IPC command wrappers
-  src/infra/          SQLite, Pawchive API, media providers and local HTTP
-  src/shared/         config, errors, models, security and shared helpers
-  migrations/         SQLite schema
-src-tauri/gen/        tracked Xcode and Gradle projects
-scripts/              iOS and Android build helpers
-docs/                 platform, packaging, player and performance notes
-```
 
 ## Documentation
 
