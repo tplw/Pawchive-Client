@@ -1,3 +1,4 @@
+use crate::shared::html::attribute_regex as attr_re;
 use crate::shared::models::{strip_html, CreatorSummary};
 use regex::Regex;
 use std::collections::HashSet;
@@ -6,10 +7,6 @@ use std::sync::OnceLock;
 fn anchor_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?s)<a\b([^>]*)>(.*?)</a>").expect("valid anchor regex"))
-}
-
-fn attr_re(name: &str) -> Regex {
-    Regex::new(&format!(r#"{name}="([^"]*)""#)).expect("valid attribute regex")
 }
 
 fn name_re() -> &'static Regex {

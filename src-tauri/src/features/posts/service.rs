@@ -37,14 +37,7 @@ fn marks_attachment_unavailable(error: &AppError) -> bool {
 }
 
 fn media_kind_from_download(value: &str) -> Option<MediaKind> {
-    match value {
-        "image" => Some(MediaKind::Image),
-        "video" => Some(MediaKind::Video),
-        "audio" => Some(MediaKind::Audio),
-        "document" => Some(MediaKind::Document),
-        "other" => Some(MediaKind::Other),
-        _ => None,
-    }
+    MediaKind::from_str_value(value)
 }
 
 fn sort_post_summaries_oldest(posts: &mut [PostSummary]) {

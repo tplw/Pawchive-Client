@@ -20,39 +20,23 @@ pub(super) async fn reserve_unique_path(dir: &Path, name: &str) -> AppResult<(St
         name.to_string()
     };
     let (stem, ext) = split_name(&candidate);
-    for index in 0..10_000 {
-        let next = if index == 0 {
+    let numbered = (0..10_000).map(|index| {
+        if index == 0 {
             candidate.clone()
         } else if ext.is_empty() {
             format!("{stem}-{index}")
         } else {
             format!("{stem}-{index}.{ext}")
-        };
-        let path = dir.join(&next);
-        match tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .await
-        {
-            Ok(file) => {
-                drop(file);
-                return Ok((next, path));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(AppError::Io(format!(
-                    "could not reserve download file: {error}"
-                )))
-            }
         }
-    }
-    for _ in 0..10 {
-        let next = if ext.is_empty() {
+    });
+    let random = (0..10).map(|_| {
+        if ext.is_empty() {
             format!("{stem}-{}", uuid::Uuid::new_v4())
         } else {
             format!("{stem}-{}.{ext}", uuid::Uuid::new_v4())
-        };
+        }
+    });
+    for next in numbered.chain(random) {
         let path = dir.join(&next);
         match tokio::fs::OpenOptions::new()
             .write(true)

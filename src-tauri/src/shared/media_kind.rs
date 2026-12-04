@@ -22,6 +22,17 @@ impl MediaKind {
             Self::Other => "other",
         }
     }
+
+    pub fn from_str_value(value: &str) -> Option<Self> {
+        match value {
+            "image" => Some(Self::Image),
+            "video" => Some(Self::Video),
+            "audio" => Some(Self::Audio),
+            "document" => Some(Self::Document),
+            "other" => Some(Self::Other),
+            _ => None,
+        }
+    }
 }
 
 pub fn file_extension(name: &str) -> String {

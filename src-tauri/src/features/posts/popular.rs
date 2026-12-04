@@ -1,3 +1,4 @@
+use crate::shared::html::attribute_regex as attr_re;
 use crate::shared::models::{strip_html, truncate, PostSummary};
 use regex::Regex;
 use std::sync::OnceLock;
@@ -7,10 +8,6 @@ fn article_re() -> &'static Regex {
     RE.get_or_init(|| {
         Regex::new(r"(?s)<article\b([^>]*)>(.*?)</article>").expect("valid article regex")
     })
-}
-
-fn attr_re(name: &str) -> Regex {
-    Regex::new(&format!(r#"{name}="([^"]*)""#)).expect("valid attribute regex")
 }
 
 fn one_re(pattern: &str) -> Regex {

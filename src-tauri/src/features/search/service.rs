@@ -36,14 +36,7 @@ impl SearchService {
         let media_filter: Vec<MediaKind> = media
             .unwrap_or_default()
             .iter()
-            .filter_map(|value| match value.as_str() {
-                "image" => Some(MediaKind::Image),
-                "video" => Some(MediaKind::Video),
-                "audio" => Some(MediaKind::Audio),
-                "document" => Some(MediaKind::Document),
-                "other" => Some(MediaKind::Other),
-                _ => None,
-            })
+            .filter_map(|value| MediaKind::from_str_value(value))
             .collect();
 
         let token = request_id.map(|id| self.state.register_cancel(id));
