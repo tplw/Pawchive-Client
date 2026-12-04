@@ -4,6 +4,18 @@ use crate::shared::models::{now_ts, DownloadRecord};
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashSet;
 
+const DOWNLOAD_COLUMNS: &str = "d.id, d.url, d.file_path, d.file_name, d.media_kind, d.title,
+    d.creator_name, d.service, d.creator_id, d.post_id, d.playlist_id,
+    COALESCE(d.thumbnail_url,
+      (SELECT i.thumbnail_url FROM playlist_items i
+       WHERE i.media_url = d.url AND i.thumbnail_url IS NOT NULL LIMIT 1)
+    ) AS thumbnail_url,
+    d.total_bytes, d.downloaded_bytes, d.status, d.error, d.created_at, d.updated_at";
+
+fn download_query(tail: &str) -> String {
+    format!("SELECT {DOWNLOAD_COLUMNS} FROM downloads d {tail}")
+}
+
 impl Db {
     pub fn insert_download(&self, record: &DownloadRecord) -> AppResult<()> {
         self.with_conn(|conn| {
@@ -78,16 +90,8 @@ impl Db {
 
     pub fn list_downloads(&self) -> AppResult<Vec<DownloadRecord>> {
         self.with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT d.id, d.url, d.file_path, d.file_name, d.media_kind, d.title,
-                        d.creator_name, d.service, d.creator_id, d.post_id, d.playlist_id,
-                        COALESCE(d.thumbnail_url,
-                          (SELECT i.thumbnail_url FROM playlist_items i
-                           WHERE i.media_url = d.url AND i.thumbnail_url IS NOT NULL LIMIT 1)
-                        ) AS thumbnail_url,
-                        d.total_bytes, d.downloaded_bytes, d.status, d.error, d.created_at, d.updated_at
-                 FROM downloads d ORDER BY d.created_at DESC",
-            )?;
+            let sql = download_query("ORDER BY d.created_at DESC");
+            let mut stmt = conn.prepare(&sql)?;
             let rows = stmt
                 .query_map([], map_download)?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -102,19 +106,12 @@ impl Db {
         post_id: &str,
     ) -> AppResult<Vec<DownloadRecord>> {
         self.with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT d.id, d.url, d.file_path, d.file_name, d.media_kind, d.title,
-                        d.creator_name, d.service, d.creator_id, d.post_id, d.playlist_id,
-                        COALESCE(d.thumbnail_url,
-                          (SELECT i.thumbnail_url FROM playlist_items i
-                           WHERE i.media_url = d.url AND i.thumbnail_url IS NOT NULL LIMIT 1)
-                        ) AS thumbnail_url,
-                        d.total_bytes, d.downloaded_bytes, d.status, d.error, d.created_at, d.updated_at
-                 FROM downloads d
-                 WHERE d.service = ?1 AND d.creator_id = ?2 AND d.post_id = ?3
+            let sql = download_query(
+                "WHERE d.service = ?1 AND d.creator_id = ?2 AND d.post_id = ?3
                    AND d.status = 'completed'
                  ORDER BY d.created_at DESC",
-            )?;
+            );
+            let mut stmt = conn.prepare(&sql)?;
             let rows = stmt
                 .query_map(params![service, creator_id, post_id], map_download)?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -134,14 +131,7 @@ impl Db {
         self.with_conn(|conn| {
             Ok(conn
                 .query_row(
-                    "SELECT d.id, d.url, d.file_path, d.file_name, d.media_kind, d.title,
-                            d.creator_name, d.service, d.creator_id, d.post_id, d.playlist_id,
-                            COALESCE(d.thumbnail_url,
-                              (SELECT i.thumbnail_url FROM playlist_items i
-                               WHERE i.media_url = d.url AND i.thumbnail_url IS NOT NULL LIMIT 1)
-                            ) AS thumbnail_url,
-                            d.total_bytes, d.downloaded_bytes, d.status, d.error, d.created_at, d.updated_at
-                     FROM downloads d WHERE d.id = ?1",
+                    &download_query("WHERE d.id = ?1"),
                     params![id],
                     map_download,
                 )
@@ -168,16 +158,8 @@ impl Db {
 
     pub fn clear_completed_downloads(&self) -> AppResult<Vec<DownloadRecord>> {
         self.with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT d.id, d.url, d.file_path, d.file_name, d.media_kind, d.title,
-                        d.creator_name, d.service, d.creator_id, d.post_id, d.playlist_id,
-                        COALESCE(d.thumbnail_url,
-                          (SELECT i.thumbnail_url FROM playlist_items i
-                           WHERE i.media_url = d.url AND i.thumbnail_url IS NOT NULL LIMIT 1)
-                        ) AS thumbnail_url,
-                        d.total_bytes, d.downloaded_bytes, d.status, d.error, d.created_at, d.updated_at
-                 FROM downloads d WHERE d.status = 'completed'",
-            )?;
+            let sql = download_query("WHERE d.status = 'completed'");
+            let mut stmt = conn.prepare(&sql)?;
             let rows = stmt
                 .query_map([], map_download)?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -189,16 +171,8 @@ impl Db {
     pub fn clear_all_downloads(&self) -> AppResult<Vec<DownloadRecord>> {
         self.with_conn(|conn| {
             let records = {
-                let mut stmt = conn.prepare(
-                    "SELECT d.id, d.url, d.file_path, d.file_name, d.media_kind, d.title,
-                            d.creator_name, d.service, d.creator_id, d.post_id, d.playlist_id,
-                            COALESCE(d.thumbnail_url,
-                              (SELECT i.thumbnail_url FROM playlist_items i
-                               WHERE i.media_url = d.url AND i.thumbnail_url IS NOT NULL LIMIT 1)
-                            ) AS thumbnail_url,
-                            d.total_bytes, d.downloaded_bytes, d.status, d.error, d.created_at, d.updated_at
-                     FROM downloads d",
-                )?;
+                let sql = download_query("");
+                let mut stmt = conn.prepare(&sql)?;
                 let mut records = Vec::new();
                 let rows = stmt.query_map([], map_download)?;
                 for row in rows {

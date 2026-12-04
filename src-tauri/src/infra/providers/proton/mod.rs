@@ -475,15 +475,12 @@ impl ProtonResolver {
                     break 'walk;
                 }
                 let uid = node.uid.clone();
-                match self.file_from_node(link, client, uid, node).await {
-                    Ok(file) => {
-                        self.cache_file(self.cache_key(link, &file.url()), file.clone());
-                        files.push(file);
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "could not read a Proton Drive folder child");
-                    }
-                }
+                // A folder listing that drops a child silently looks complete
+                // to the caller. Fail the expansion instead; expand_folders
+                // keeps the original link visible so the user sees the error.
+                let file = self.file_from_node(link, client, uid, node).await?;
+                self.cache_file(self.cache_key(link, &file.url()), file.clone());
+                files.push(file);
             }
         }
         Ok(files)

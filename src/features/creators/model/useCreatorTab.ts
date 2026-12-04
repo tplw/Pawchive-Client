@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { loadSessionValue, useSessionValue } from "./useSessionValue";
 
 export type CreatorTab = "posts" | "about" | "announcements" | "similar";
 
@@ -13,14 +13,7 @@ export function loadCreatorTab(
   service: string,
   creatorId: string,
 ): CreatorTab {
-  try {
-    const value = window.sessionStorage.getItem(
-      storageKey(service, creatorId),
-    ) as CreatorTab | null;
-    return value && TABS.includes(value) ? value : "posts";
-  } catch {
-    return "posts";
-  }
+  return loadSessionValue(storageKey(service, creatorId), TABS, "posts");
 }
 
 export function saveCreatorTab(
@@ -37,18 +30,11 @@ export function saveCreatorTab(
 
 /** Keep each creator's selected tab across route changes and back navigation. */
 export function useCreatorTab(service: string, creatorId: string) {
-  const [tab, setTabState] = useState<CreatorTab>(() =>
-    loadCreatorTab(service, creatorId),
-  );
-
-  useEffect(() => {
-    setTabState(loadCreatorTab(service, creatorId));
-  }, [service, creatorId]);
-
-  const setTab = (next: CreatorTab) => {
-    setTabState(next);
-    saveCreatorTab(service, creatorId, next);
-  };
-
-  return [tab, setTab] as const;
+  return useSessionValue({
+    prefix: STORAGE_PREFIX,
+    service,
+    creatorId,
+    allowed: TABS,
+    fallback: "posts",
+  });
 }

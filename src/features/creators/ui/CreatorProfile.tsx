@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   ArrowLeft,
@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../shared/api";
+import { useFavoriteCreator } from "../model/useFavoriteCreator";
 import { errorMessage } from "../../../shared/lib/constants";
 import {
   addBlockedCreator,
@@ -272,28 +273,11 @@ function CreatorProfileContent({
     [similar.data, service, creatorId, hideUnavailablePosts],
   );
 
-  const favorite = useMutation({
-    mutationFn: (favorited: boolean) =>
-      api.setFavoriteCreator({
-        service,
-        creatorId,
-        name,
-        publicId: details?.public_id ?? summary?.public_id ?? null,
-        favorited,
-      }),
-    onSuccess: (favorited) => {
-      toast(
-        "success",
-        favorited ? "Creator added to favorites" : "Creator removed from favorites",
-        name,
-      );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.favoritesCreators() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.creator(service, creatorId) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.creators() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.searchAll() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.creatorSimilarAll() });
-    },
-    onError: (error) => reportError(error, "Could not update favorite"),
+  const favorite = useFavoriteCreator({
+    service,
+    id: creatorId,
+    name,
+    public_id: details?.public_id ?? summary?.public_id ?? null,
   });
   const updated = details?.updated ?? summary?.updated;
   const favorited = summary?.favorited;

@@ -1,12 +1,10 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Users } from "lucide-react";
 import { creatorNameLooksAsmr, loadCreatorFilter } from "../../../shared/lib/creatorFilters";
-import { queryKeys } from "../../../shared/query/keys";
 import { cn, formatRelative, shortNumber } from "../../../shared/lib/format";
 import { activate } from "../../../shared/lib/a11y";
 import { navigate } from "../../../shared/lib/router";
-import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
+import { useFavoriteCreator } from "../model/useFavoriteCreator";
 import type { CreatorSummary } from "../../../shared/types";
 import { Badge, Skeleton } from "../../../shared/ui";
 import { SiteIcon } from "../../../shared/SiteIcon";
@@ -18,38 +16,12 @@ import {
 } from "./CreatorVisuals";
 
 export function CreatorCard({ creator }: { creator: CreatorSummary }) {
-  const queryClient = useQueryClient();
   const cardSize = useAppStore((state) => state.settings.postCardSize);
   const hideSourceTags = useAppStore((state) => state.settings.hideSourceTags);
   const showCreatorUpdated = useAppStore(
     (state) => state.settings.showCreatorUpdated,
   );
-  const toast = useAppStore((state) => state.toast);
-  const reportError = useAppStore((state) => state.reportError);
-
-  const favorite = useMutation({
-    mutationFn: (favorited: boolean) =>
-      api.setFavoriteCreator({
-        service: creator.service,
-        creatorId: creator.id,
-        name: creator.name,
-        publicId: creator.public_id ?? null,
-        favorited,
-      }),
-    onSuccess: (favorited) => {
-      toast(
-        "success",
-        favorited ? "Creator added to favorites" : "Creator removed from favorites",
-        creator.name,
-      );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.favoritesCreators() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.creators() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.creator(creator.service, creator.id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.searchAll() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.creatorSimilarAll() });
-    },
-    onError: (error) => reportError(error, "Could not update favorite"),
-  });
+  const favorite = useFavoriteCreator(creator);
 
   const open = () =>
     navigate({

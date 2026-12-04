@@ -353,16 +353,9 @@ impl GofileResolver {
             let result = self
                 .collect_folder(&folder_id, depth, initial, &mut pending, &mut files)
                 .await;
-            if let Err(error) = result {
-                if folder_id == content_id {
-                    return Err(error);
-                }
-                tracing::warn!(
-                    %error,
-                    folder_id,
-                    "could not read a GoFile subfolder; keeping the rest of the listing"
-                );
-            }
+            // Never return a folder listing that silently omits a subtree;
+            // expand_folders keeps the original link visible on failure.
+            result?;
         }
         Ok(GofileListing {
             is_folder: true,

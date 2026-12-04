@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
 import type { CreatorPostSort } from "../../../shared/types";
+import { loadSessionValue, useSessionValue } from "./useSessionValue";
 
 const SORTS: CreatorPostSort[] = ["newest", "oldest"];
 const STORAGE_PREFIX = "pawchive-creator-sort:";
@@ -12,14 +12,7 @@ export function loadCreatorSort(
   service: string,
   creatorId: string,
 ): CreatorPostSort {
-  try {
-    const value = window.sessionStorage.getItem(
-      storageKey(service, creatorId),
-    ) as CreatorPostSort | null;
-    return value && SORTS.includes(value) ? value : "newest";
-  } catch {
-    return "newest";
-  }
+  return loadSessionValue(storageKey(service, creatorId), SORTS, "newest");
 }
 
 export function saveCreatorSort(
@@ -36,18 +29,11 @@ export function saveCreatorSort(
 
 /** Keep each creator's post sort across route changes and back navigation. */
 export function useCreatorSort(service: string, creatorId: string) {
-  const [sort, setSortState] = useState<CreatorPostSort>(() =>
-    loadCreatorSort(service, creatorId),
-  );
-
-  useEffect(() => {
-    setSortState(loadCreatorSort(service, creatorId));
-  }, [service, creatorId]);
-
-  const setSort = (next: CreatorPostSort) => {
-    setSortState(next);
-    saveCreatorSort(service, creatorId, next);
-  };
-
-  return [sort, setSort] as const;
+  return useSessionValue({
+    prefix: STORAGE_PREFIX,
+    service,
+    creatorId,
+    allowed: SORTS,
+    fallback: "newest",
+  });
 }
