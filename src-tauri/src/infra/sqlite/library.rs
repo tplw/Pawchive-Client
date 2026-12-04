@@ -141,6 +141,7 @@ impl Db {
                      FROM playlist_items WHERE playlist_id = ?1)
                  )
                  ON CONFLICT(playlist_id, media_path) DO UPDATE SET
+                    media_url = excluded.media_url,
                     title = excluded.title,
                     creator_name = excluded.creator_name,
                     thumbnail_url = COALESCE(

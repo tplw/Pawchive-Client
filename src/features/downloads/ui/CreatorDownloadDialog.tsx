@@ -33,6 +33,7 @@ import {
 } from "../../../shared/ui";
 import { CreatorAvatar, ServiceBadge } from "../../creators/ui/CreatorVisuals";
 import type { MediaKind, PostSummary, Service } from "../../../shared/types";
+import { MEDIA_KIND_OPTIONS as MEDIA_OPTIONS } from "../../../shared/lib/mediaOptions";
 import {
   createCreatorDownloadSchedule,
   describeSchedule,
@@ -50,18 +51,6 @@ import { useDownloadActions } from "../model/useDownloadActions";
 
 const PAGE_SIZE = 50;
 const MAX_POSTS = 500;
-
-const MEDIA_OPTIONS: Array<{
-  kind: MediaKind;
-  label: string;
-  icon: typeof ImageIcon;
-}> = [
-  { kind: "image", label: "Images", icon: ImageIcon },
-  { kind: "video", label: "Video", icon: Film },
-  { kind: "audio", label: "Audio", icon: Music2 },
-  { kind: "document", label: "Documents", icon: FileText },
-  { kind: "other", label: "Other files", icon: FileText },
-];
 
 const KIND_ICON: Record<MediaKind, typeof ImageIcon> = {
   image: ImageIcon,
@@ -223,7 +212,7 @@ export function CreatorDownloadDialog({
     !starting;
 
   const creators = useQuery({
-    queryKey: queryKeys.creatorsDirectory(debouncedCreatorSearch, "", "popular"),
+    queryKey: queryKeys.creatorPicker(debouncedCreatorSearch),
     queryFn: () =>
       api.listCreators({
         query: debouncedCreatorSearch || undefined,

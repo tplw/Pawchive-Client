@@ -32,6 +32,8 @@ export interface AppStore {
   activeTab: TabName;
   tabs: TabStacks;
   ready: boolean;
+  /** True only after the persisted settings have been read successfully. */
+  settingsLoaded: boolean;
   indexState: IndexState;
   indexCount: number;
   indexError: string | null;

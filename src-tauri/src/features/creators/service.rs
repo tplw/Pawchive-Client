@@ -31,31 +31,33 @@ impl CreatorService {
             ));
         }
         let db = Arc::clone(&self.state.db);
-        let count = blocking(move || db.sync_creators(&creators)).await?;
-        self.state
-            .db
-            .set_raw_setting("creators_synced_at", &now_ts().to_string())?;
-        self.state
-            .db
-            .set_raw_setting("creators_import_state_synced", "1")?;
+        let synced_at = now_ts().to_string();
+        let count = blocking(move || {
+            let count = db.sync_creators(&creators)?;
+            db.set_raw_setting("creators_synced_at", &synced_at)?;
+            db.set_raw_setting("creators_import_state_synced", "1")?;
+            Ok::<_, AppError>(count)
+        })
+        .await?;
         let _ = app.emit("creators://synced", count);
         Ok(count as i64)
     }
 
     pub(crate) async fn count(&self) -> AppResult<i64> {
-        // Creator rows that predate import-state tracking were migrated with
-        // `ever_imported = 1`. Force one refresh so cards stop treating
-        // archived and unimported creators the same.
-        if self
-            .state
-            .db
-            .get_raw_setting("creators_import_state_synced")?
-            .is_none()
-        {
-            return Ok(0);
-        }
         let db = Arc::clone(&self.state.db);
-        let count = blocking(move || db.creator_count()).await?;
+        let count = blocking(move || {
+            // Creator rows that predate import-state tracking were migrated
+            // with `ever_imported = 1`. Force one refresh so cards stop
+            // treating archived and unimported creators the same.
+            if db
+                .get_raw_setting("creators_import_state_synced")?
+                .is_none()
+            {
+                return Ok::<_, AppError>(0);
+            }
+            db.creator_count()
+        })
+        .await?;
         tracing::debug!(count, "creator index count requested");
         Ok(count)
     }
@@ -95,10 +97,10 @@ impl CreatorService {
         let sort = sort.unwrap_or_else(|| "updated".into());
         let offset = offset.unwrap_or(0).max(0);
         let limit = limit.unwrap_or(60).clamp(1, 200);
-        let service = service.filter(|s| !s.trim().is_empty());
-        if let Some(service) = service.as_deref() {
-            validate_service(service)?;
-        }
+        let service = service
+            .filter(|s| !s.trim().is_empty())
+            .map(|service| validate_service(&service))
+            .transpose()?;
         let db = Arc::clone(&self.state.db);
         let settings = self.state.settings();
         let blocked: Vec<(String, String)> = settings

@@ -425,6 +425,9 @@ pub async fn transcode_media(
     // The intermediate source is usually larger than the transcoded result.
     let source_max_bytes = max_bytes.saturating_mul(4).max(1024 * 1024 * 1024);
     let source_path = cache_dir.join(format!(".transcode-source-{}.bin", uuid::Uuid::new_v4()));
+    // A killed ffmpeg must never leave a file that the next request mistakes
+    // for a finished transcode. Encode to a temp path and rename on success.
+    let temp_output = cache_dir.join(format!(".part-transcode-{}.mp4", uuid::Uuid::new_v4()));
     let is_mega = crate::infra::providers::mega::is_media_url(raw_url);
     let is_proton = crate::infra::providers::proton::is_proton_url(raw_url);
     let is_remote = !is_proton && crate::infra::providers::remote::needs_resolution(raw_url);
@@ -635,7 +638,7 @@ pub async fn transcode_media(
                     &request_id,
                     &ffmpeg,
                     &source_path,
-                    &output,
+                    &temp_output,
                     &args,
                     duration,
                     token,
@@ -659,24 +662,42 @@ pub async fn transcode_media(
                 AppError::Unavailable("ffmpeg could not remux or transcode this media file".into())
             }));
         }
-        let output_size = tokio::fs::metadata(&output)
+        let output_size = tokio::fs::metadata(&temp_output)
             .await
             .map(|metadata| metadata.len())
             .unwrap_or(0);
-        if output_size > max_bytes {
-            let _ = tokio::fs::remove_file(&output).await;
-            return Err(AppError::Validation(
-                "transcoded file exceeds the media cache limit".into(),
-            ));
+        if output_size == 0 || output_size > max_bytes {
+            let _ = tokio::fs::remove_file(&temp_output).await;
+            return Err(AppError::Validation(if output_size == 0 {
+                "the transcoded file is empty".into()
+            } else {
+                "transcoded file exceeds the media cache limit".into()
+            }));
         }
-        crate::infra::media_cache::prune_cache(&cache_dir, max_bytes).await;
+        if let Err(error) = tokio::fs::rename(&temp_output, &output).await {
+            // A concurrent request may have completed the same output first.
+            if output.is_file() {
+                let _ = tokio::fs::remove_file(&temp_output).await;
+            } else {
+                let _ = tokio::fs::remove_file(&temp_output).await;
+                return Err(AppError::Io(format!(
+                    "could not publish the transcoded file: {error}"
+                )));
+            }
+        }
+        crate::infra::media_cache::prune_cache(
+            &cache_dir,
+            max_bytes,
+            Some(&state.media_server),
+        )
+        .await;
         Ok(state.media_server.url_for(&output))
     }
     .await;
 
     let _ = tokio::fs::remove_file(&source_path).await;
     if result.is_err() {
-        let _ = tokio::fs::remove_file(&output).await;
+        let _ = tokio::fs::remove_file(&temp_output).await;
     }
     result
 }

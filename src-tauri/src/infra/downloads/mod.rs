@@ -8,11 +8,9 @@ use worker::{cancel_active, run};
 
 use crate::app::state::AppState;
 use crate::shared::error::{AppError, AppResult};
-#[cfg(test)]
-use crate::shared::models::Post;
 use crate::shared::models::{
     now_ts, Attachment, CreatorDownloadRequest, CreatorDownloadResult, DownloadRecord,
-    DownloadRequest, MediaKind,
+    DownloadRequest, MediaKind, Post,
 };
 use crate::shared::security::safe_filename;
 use crate::shared::task::blocking;
@@ -29,6 +27,20 @@ pub(crate) fn request_notification_permission(app: &AppHandle) {
 
 pub(crate) fn refresh_background(state: &AppState, app: &AppHandle) {
     background::downloads_changed(state, app);
+}
+
+fn spawn_download(state: &AppState, app: &AppHandle, record: &DownloadRecord) {
+    let token = Arc::new(CancellationToken::new());
+    if let Ok(mut map) = state.downloads.lock() {
+        map.insert(record.id.clone(), Arc::clone(&token));
+    }
+    background::downloads_changed(state, app);
+    let task_state = state.clone();
+    let task_app = app.clone();
+    let task_record = record.clone();
+    tauri::async_runtime::spawn(async move {
+        run(task_state, task_app, task_record, token).await;
+    });
 }
 
 /// Start a single media download and return the queued record immediately.
@@ -126,17 +138,7 @@ pub async fn enqueue(
         return Err(error);
     }
 
-    let token = CancellationToken::new();
-    if let Ok(mut map) = state.downloads.lock() {
-        map.insert(id.clone(), token.clone());
-    }
-    background::downloads_changed(state, app);
-    let task_state = state.clone();
-    let task_app = app.clone();
-    let task_record = record.clone();
-    tauri::async_runtime::spawn(async move {
-        run(task_state, task_app, task_record, token).await;
-    });
+    spawn_download(state, app, &record);
     Ok(record)
 }
 
@@ -186,17 +188,7 @@ pub async fn retry(state: &AppState, app: &AppHandle, id: &str) -> AppResult<Dow
         }
     }
 
-    let token = CancellationToken::new();
-    if let Ok(mut map) = state.downloads.lock() {
-        map.insert(record.id.clone(), token.clone());
-    }
-    background::downloads_changed(state, app);
-    let task_state = state.clone();
-    let task_app = app.clone();
-    let task_record = record.clone();
-    tauri::async_runtime::spawn(async move {
-        run(task_state, task_app, task_record, token).await;
-    });
+    spawn_download(state, app, &record);
     Ok(record)
 }
 
@@ -362,6 +354,33 @@ async fn resolve_download_kinds(state: &AppState, attachments: Vec<Attachment>) 
     attachments
 }
 
+fn request_for_attachment(
+    attachment: &Attachment,
+    kind: MediaKind,
+    post: &Post,
+    title: &str,
+    creator_name: &str,
+    folder: Option<String>,
+    post_thumbnail: Option<String>,
+) -> DownloadRequest {
+    DownloadRequest {
+        url: attachment.download_url.clone(),
+        file_name: attachment.name.clone(),
+        title: title.to_string(),
+        creator_name: creator_name.to_string(),
+        service: post.service.clone(),
+        creator_id: post.user.clone(),
+        post_id: post.id.clone(),
+        playlist_id: None,
+        thumbnail_url: attachment
+            .thumbnail_url
+            .clone()
+            .or_else(|| post_thumbnail.clone()),
+        media_kind: kind.as_str().to_string(),
+        folder,
+    }
+}
+
 struct SelectedDownloadAttachments {
     files: Vec<(Attachment, MediaKind)>,
     skipped: u64,
@@ -505,22 +524,15 @@ pub async fn download_creator_posts(
         result.skipped += selection.skipped;
         result.locked += selection.locked;
         for (attachment, kind) in selection.files {
-            let request = DownloadRequest {
-                url: attachment.download_url.clone(),
-                file_name: attachment.name.clone(),
-                title: title.clone(),
-                creator_name: creator_name.clone(),
-                service: post.service.clone(),
-                creator_id: post.user.clone(),
-                post_id: post.id.clone(),
-                playlist_id: None,
-                thumbnail_url: attachment
-                    .thumbnail_url
-                    .clone()
-                    .or_else(|| post_thumbnail.clone()),
-                media_kind: kind.as_str().to_string(),
-                folder: Some(folder.clone()),
-            };
+            let request = request_for_attachment(
+                &attachment,
+                kind,
+                &post,
+                &title,
+                &creator_name,
+                Some(folder.clone()),
+                post_thumbnail.clone(),
+            );
             match enqueue(state, app, request).await {
                 Ok(_) => result.queued += 1,
                 Err(AppError::PasswordRequired { .. }) => result.locked += 1,
@@ -601,22 +613,15 @@ pub async fn download_post(
         if existing.contains(&attachment.download_url) {
             continue;
         }
-        let request = DownloadRequest {
-            url: attachment.download_url.clone(),
-            file_name: attachment.name.clone(),
-            title: title.clone(),
-            creator_name: creator_name.clone(),
-            service: post.service.clone(),
-            creator_id: post.user.clone(),
-            post_id: post.id.clone(),
-            playlist_id: None,
-            thumbnail_url: attachment
-                .thumbnail_url
-                .clone()
-                .or_else(|| post_thumbnail.clone()),
-            media_kind: kind.as_str().to_string(),
-            folder: None,
-        };
+        let request = request_for_attachment(
+            &attachment,
+            kind,
+            &post,
+            &title,
+            &creator_name,
+            None,
+            post_thumbnail.clone(),
+        );
         if let Err(error) = enqueue(state, app, request).await {
             if matches!(error, AppError::PasswordRequired { .. }) {
                 return Err(error);
@@ -649,8 +654,16 @@ pub async fn download_playlist(
             state.remote.unlock_nextcloud(&item.media_url).await?;
         }
     }
+    let db = Arc::clone(&state.db);
+    let existing = blocking(move || db.download_urls()).await?;
     let mut count = 0u64;
     for item in items {
+        // A playlist can contain the same deferred media as an earlier
+        // download. Never create a second record merely because the button
+        // was pressed again.
+        if item.local_path.is_some() || existing.contains(&item.media_url) {
+            continue;
+        }
         let request = DownloadRequest {
             url: item.media_url,
             file_name: item

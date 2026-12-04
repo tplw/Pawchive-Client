@@ -67,29 +67,7 @@ fn is_mega_host(host: &str) -> bool {
 }
 
 fn normalize(raw: &str) -> Option<String> {
-    let trimmed = raw
-        .trim()
-        .trim_end_matches(['.', ',', ';', ':', ')', ']', '}'])
-        .replace("&amp;", "&");
-    if trimmed.is_empty() {
-        return None;
-    }
-    let candidate = if trimmed.starts_with("https://") {
-        trimmed
-    } else if trimmed.starts_with("http://") {
-        trimmed.replacen("http://", "https://", 1)
-    } else {
-        format!("https://{trimmed}")
-    };
-    let url = url::Url::parse(&candidate).ok()?;
-    if url.scheme() != "https"
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.host_str().is_none()
-    {
-        return None;
-    }
-    Some(url.to_string())
+    super::super::normalize_provider_url(raw, true, false)
 }
 
 /// Parse either the current `mega.nz/file/<handle>#<key>` link or the legacy

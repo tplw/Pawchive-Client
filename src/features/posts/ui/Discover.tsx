@@ -18,6 +18,7 @@ import {
 import { PostCard, PostCardSkeleton } from "./PostCard";
 import { CardGrid } from "../../../shared/CardGrid";
 import { Button, EmptyState } from "../../../shared/ui";
+import { ServiceFilter } from "../../../shared/ServiceFilter";
 
 type Tab = "posts" | "creators";
 type Feed = "recent" | "popular";
@@ -192,16 +193,11 @@ export function DiscoverPage() {
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <ServiceFilter
             value={service}
-            onChange={(event) => setService(event.target.value)}
-            aria-label="Service filter"
+            onChange={setService}
             className="h-8 rounded-lg border border-line/70 bg-base/55 px-2 text-[11px] text-ink outline-none"
-          >
-            <option value="">All services</option>
-            <option value="patreon">Patreon</option>
-            <option value="fanbox">Pixiv Fanbox</option>
-          </select>
+          />
           {tab === "posts" ? (
             <Button
               variant="ghost"
@@ -251,7 +247,7 @@ export function DiscoverPage() {
                 <PostCardSkeleton key={index} />
               ))}
             </div>
-          ) : activePosts.isError ? (
+          ) : activePosts.isError && !activePosts.data ? (
             <EmptyState
               icon={Compass}
               title={`Could not load ${feed} posts`}

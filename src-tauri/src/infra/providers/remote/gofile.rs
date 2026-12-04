@@ -335,10 +335,11 @@ impl GofileResolver {
         let mut seen = HashSet::new();
         let mut root = Some(root);
         while let Some((folder_id, depth)) = pending.pop() {
-            if depth > GOFILE_MAX_FOLDER_DEPTH
-                || seen.len() >= GOFILE_MAX_FOLDERS
-                || files.len() >= GOFILE_MAX_FILES
-            {
+            if depth > GOFILE_MAX_FOLDER_DEPTH {
+                // Skip this branch, not the shallower siblings still pending.
+                continue;
+            }
+            if seen.len() >= GOFILE_MAX_FOLDERS || files.len() >= GOFILE_MAX_FILES {
                 break;
             }
             if !seen.insert(folder_id.clone()) {
@@ -356,6 +357,11 @@ impl GofileResolver {
                 if folder_id == content_id {
                     return Err(error);
                 }
+                tracing::warn!(
+                    %error,
+                    folder_id,
+                    "could not read a GoFile subfolder; keeping the rest of the listing"
+                );
             }
         }
         Ok(GofileListing {

@@ -13,6 +13,7 @@ import { useAppStore } from "../../../app/store";
 import { CreatorCard, CreatorCardSkeleton } from "./CreatorCard";
 import { CardGrid } from "../../../shared/CardGrid";
 import { Button, EmptyState, SectionHeader } from "../../../shared/ui";
+import { ServiceFilter } from "../../../shared/ServiceFilter";
 
 /** Preserve directory filters when navigating to a creator and back. */
 const savedCreatorsView = {
@@ -125,16 +126,11 @@ export function CreatorsPage({ query = "" }: { query?: string }) {
             </button>
           ) : null}
         </div>
-        <select
+        <ServiceFilter
           value={service}
-          onChange={(event) => setService(event.target.value)}
-          aria-label="Service filter"
+          onChange={setService}
           className="h-10 rounded-xl border border-line/70 bg-surface/55 px-2.5 text-[11px] text-ink outline-none"
-        >
-          <option value="">All services</option>
-          <option value="patreon">Patreon</option>
-          <option value="fanbox">Pixiv Fanbox</option>
-        </select>
+        />
         <select
           value={sort}
           onChange={(event) => setSort(event.target.value)}
@@ -154,7 +150,7 @@ export function CreatorsPage({ query = "" }: { query?: string }) {
             <CreatorCardSkeleton key={index} />
           ))}
         </div>
-      ) : creators.isError ? (
+      ) : creators.isError && !creators.data ? (
         <EmptyState
           icon={Users}
           title="Could not read the creator index"

@@ -247,6 +247,16 @@ impl LocalMediaServer {
         self.register(MediaSource::File(path.to_path_buf()))
     }
 
+    /// Whether a file is still referenced by a loopback token. Cache pruning
+    /// must not unlink media that the player or an image viewer is using.
+    pub(crate) fn is_registered_path(&self, path: &Path) -> bool {
+        self.tokens.lock().is_ok_and(|tokens| {
+            tokens.values().any(
+                |registered| matches!(&registered.source, MediaSource::File(file) if file == path),
+            )
+        })
+    }
+
     /// Register a decrypted MEGA range stream and return the loopback URL the
     /// webview can play just like any other media file.
     pub fn register_mega(&self, stream: crate::infra::providers::mega::MegaStream) -> String {
@@ -342,6 +352,47 @@ async fn handle_connection(mut socket: TcpStream, server: LocalMediaServer) -> s
     }
 }
 
+struct PreparedRange {
+    status: &'static str,
+    start: u64,
+    end: u64,
+    body_length: u64,
+    range: Option<(u64, u64, u64)>,
+}
+
+enum RangeDecision {
+    NotModified,
+    Unsatisfiable,
+    Ready(PreparedRange),
+}
+
+fn prepare_range(request: &str, length: u64, etag: &str) -> RangeDecision {
+    if is_not_modified(request, etag) {
+        return RangeDecision::NotModified;
+    }
+    let range = match parse_range(request, length) {
+        ByteRange::Absent => None,
+        ByteRange::Satisfiable(start, end) => Some((start, end)),
+        ByteRange::Unsatisfiable => return RangeDecision::Unsatisfiable,
+    };
+    let (status, start, end) = match range {
+        Some((start, end)) => ("206 Partial Content", start, end),
+        None => ("200 OK", 0, length.saturating_sub(1)),
+    };
+    let body_length = if length == 0 {
+        0
+    } else {
+        end.saturating_sub(start).saturating_add(1)
+    };
+    RangeDecision::Ready(PreparedRange {
+        status,
+        start,
+        end,
+        body_length,
+        range: (length > 0).then_some((start, end, length)),
+    })
+}
+
 async fn serve_file(
     mut socket: TcpStream,
     request: String,
@@ -361,41 +412,28 @@ async fn serve_file(
         .map(|duration| duration.as_secs())
         .unwrap_or(0);
     let etag = format!("\"{length:x}-{modified:x}\"");
-    if is_not_modified(&request, &etag) {
-        return respond_not_modified(&mut socket, &etag).await;
-    }
-
-    let range = match parse_range(&request, length) {
-        ByteRange::Absent => None,
-        ByteRange::Satisfiable(start, end) => Some((start, end)),
-        ByteRange::Unsatisfiable => {
+    let prepared = match prepare_range(&request, length, &etag) {
+        RangeDecision::NotModified => {
+            return respond_not_modified(&mut socket, &etag).await;
+        }
+        RangeDecision::Unsatisfiable => {
             return respond_range_not_satisfiable(&mut socket, length).await;
         }
-    };
-    let content_type = content_type(&path);
-
-    let (status, start, end) = match range {
-        Some((start, end)) => ("206 Partial Content", start, end),
-        None => ("200 OK", 0, length.saturating_sub(1)),
-    };
-    let body_length = if length == 0 {
-        0
-    } else {
-        end.saturating_sub(start).saturating_add(1)
+        RangeDecision::Ready(prepared) => prepared,
     };
     write_media_headers(
         &mut socket,
-        status,
-        content_type,
-        body_length,
+        prepared.status,
+        content_type(&path),
+        prepared.body_length,
         &etag,
-        Some((start, end, length)),
+        prepared.range,
     )
     .await?;
 
-    if method == "GET" && body_length > 0 {
-        file.seek(SeekFrom::Start(start)).await?;
-        let mut limited = file.take(body_length);
+    if method == "GET" && prepared.body_length > 0 {
+        file.seek(SeekFrom::Start(prepared.start)).await?;
+        let mut limited = file.take(prepared.body_length);
         tokio::io::copy(&mut limited, &mut socket).await?;
     }
     Ok(())
@@ -409,33 +447,20 @@ async fn serve_mega(
 ) -> std::io::Result<()> {
     let length = stream.file.size;
     let etag = format!("\"mega-{}-{length:x}\"", stream.link.handle);
-    if is_not_modified(&request, &etag) {
-        return respond_not_modified(&mut socket, &etag).await;
-    }
-
-    let range = match parse_range(&request, length) {
-        ByteRange::Absent => None,
-        ByteRange::Satisfiable(start, end) => Some((start, end)),
-        ByteRange::Unsatisfiable => {
+    let prepared = match prepare_range(&request, length, &etag) {
+        RangeDecision::NotModified => {
+            return respond_not_modified(&mut socket, &etag).await;
+        }
+        RangeDecision::Unsatisfiable => {
             return respond_range_not_satisfiable(&mut socket, length).await;
         }
-    };
-    let content_type = content_type_for_name(&stream.file.name);
-
-    let (status, start, end) = match range {
-        Some((start, end)) => ("206 Partial Content", start, end),
-        None => ("200 OK", 0, length.saturating_sub(1)),
-    };
-    let body_length = if length == 0 {
-        0
-    } else {
-        end.saturating_sub(start).saturating_add(1)
+        RangeDecision::Ready(prepared) => prepared,
     };
 
     // Open the upstream range before writing headers so an expired link or
     // MEGA error still produces a real HTTP error instead of a truncated 200.
-    let mut reader = if method == "GET" && body_length > 0 {
-        match stream.open(start, end).await {
+    let mut reader = if method == "GET" && prepared.body_length > 0 {
+        match stream.open(prepared.start, prepared.end).await {
             Ok(reader) => Some(reader),
             Err(error) => {
                 tracing::warn!(%error, "could not open MEGA media range");
@@ -449,15 +474,11 @@ async fn serve_mega(
 
     write_media_headers(
         &mut socket,
-        status,
-        content_type,
-        body_length,
+        prepared.status,
+        content_type_for_name(&stream.file.name),
+        prepared.body_length,
         &etag,
-        if length == 0 {
-            None
-        } else {
-            Some((start, end, length))
-        },
+        prepared.range,
     )
     .await?;
 
@@ -484,16 +505,14 @@ async fn serve_proton(
 ) -> std::io::Result<()> {
     let length = stream.file.size;
     let etag = format!("\"proton-{}-{length:x}\"", stream.file.uid);
-    if is_not_modified(&request, &etag) {
-        return respond_not_modified(&mut socket, &etag).await;
-    }
-
-    let range = match parse_range(&request, length) {
-        ByteRange::Absent => None,
-        ByteRange::Satisfiable(start, end) => Some((start, end)),
-        ByteRange::Unsatisfiable => {
+    let prepared = match prepare_range(&request, length, &etag) {
+        RangeDecision::NotModified => {
+            return respond_not_modified(&mut socket, &etag).await;
+        }
+        RangeDecision::Unsatisfiable => {
             return respond_range_not_satisfiable(&mut socket, length).await;
         }
+        RangeDecision::Ready(prepared) => prepared,
     };
     let content_type = stream
         .file
@@ -507,15 +526,9 @@ async fn serve_proton(
         content_type
     };
 
-    let (status, start, end) = match range {
-        Some((start, end)) => ("206 Partial Content", start, end),
-        None => ("200 OK", 0, length.saturating_sub(1)),
-    };
-    let body_length = if length == 0 {
-        0
-    } else {
-        end.saturating_sub(start).saturating_add(1)
-    };
+    let start = prepared.start;
+    let end = prepared.end;
+    let body_length = prepared.body_length;
 
     // Open the pinned revision before writing headers so an expired share is
     // reported as a real HTTP error instead of a truncated 200.
@@ -539,15 +552,11 @@ async fn serve_proton(
 
     write_media_headers(
         &mut socket,
-        status,
+        prepared.status,
         content_type,
         body_length,
         &etag,
-        if length == 0 {
-            None
-        } else {
-            Some((start, end, length))
-        },
+        prepared.range,
     )
     .await?;
 
@@ -606,42 +615,29 @@ async fn serve_remote(
 ) -> std::io::Result<()> {
     let length = source.size;
     let etag = source.etag.as_str();
-    if is_not_modified(&request, etag) {
-        return respond_not_modified(&mut socket, etag).await;
-    }
-
-    let range = match parse_range(&request, length) {
-        ByteRange::Absent => None,
-        ByteRange::Satisfiable(start, end) => Some((start, end)),
-        ByteRange::Unsatisfiable => {
+    let prepared = match prepare_range(&request, length, etag) {
+        RangeDecision::NotModified => {
+            return respond_not_modified(&mut socket, etag).await;
+        }
+        RangeDecision::Unsatisfiable => {
             return respond_range_not_satisfiable(&mut socket, length).await;
         }
+        RangeDecision::Ready(prepared) => prepared,
     };
-    let (status, start, end) = match range {
-        Some((start, end)) => ("206 Partial Content", start, end),
-        None => ("200 OK", 0, length.saturating_sub(1)),
-    };
-    let body_length = if length == 0 {
-        0
-    } else {
-        end.saturating_sub(start).saturating_add(1)
-    };
-    let range_header = if length == 0 {
-        None
-    } else {
-        Some((start, end, length))
-    };
+    let start = prepared.start;
+    let end = prepared.end;
+    let body_length = prepared.body_length;
 
     // HEAD is answered from the metadata probe, so opening the player never
     // waits on the provider twice.
     if method == "HEAD" {
         return write_media_headers(
             &mut socket,
-            status,
+            prepared.status,
             &source.content_type,
             body_length,
             etag,
-            range_header,
+            prepared.range,
         )
         .await;
     }
@@ -774,11 +770,11 @@ async fn serve_remote(
 
     write_media_headers(
         &mut socket,
-        status,
+        prepared.status,
         &source.content_type,
         body_length,
         etag,
-        range_header,
+        prepared.range,
     )
     .await?;
 
@@ -834,7 +830,19 @@ async fn stream_remote_body(
     Ok(())
 }
 
+fn safe_header_value<'a>(value: &'a str, fallback: &'a str) -> &'a str {
+    if value.is_empty()
+        || value.len() > 512
+        || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    {
+        fallback
+    } else {
+        value
+    }
+}
+
 async fn respond_not_modified(socket: &mut TcpStream, etag: &str) -> std::io::Result<()> {
+    let etag = safe_header_value(etag, "\"media\"");
     let response = format!(
         "HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nCache-Control: public, max-age=31536000, immutable\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
     );
@@ -843,7 +851,7 @@ async fn respond_not_modified(socket: &mut TcpStream, etag: &str) -> std::io::Re
 
 async fn respond_range_not_satisfiable(socket: &mut TcpStream, length: u64) -> std::io::Result<()> {
     let response = format!(
-        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{length}\r\nContent-Length: 0\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{length}\r\nContent-Length: 0\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
     );
     socket.write_all(response.as_bytes()).await
 }
@@ -856,6 +864,8 @@ async fn write_media_headers(
     etag: &str,
     range: Option<(u64, u64, u64)>,
 ) -> std::io::Result<()> {
+    let content_type = safe_header_value(content_type, "application/octet-stream");
+    let etag = safe_header_value(etag, "\"media\"");
     let mut headers = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {body_length}\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=31536000, immutable\r\nETag: {etag}\r\nContent-Disposition: inline\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Range, If-None-Match\r\nAccess-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, ETag\r\nConnection: close\r\n"
     );
@@ -885,6 +895,19 @@ async fn respond_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_control_characters_in_response_headers() {
+        assert_eq!(
+            safe_header_value("video/mp4\r\nX-Injected: 1", "application/octet-stream"),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            safe_header_value("video/mp4", "application/octet-stream"),
+            "video/mp4"
+        );
+        assert_eq!(safe_header_value("\"etag\"", "fallback"), "\"etag\"");
+    }
 
     #[test]
     fn parses_byte_ranges() {

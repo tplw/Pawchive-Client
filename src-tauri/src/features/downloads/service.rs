@@ -8,6 +8,7 @@ use crate::shared::models::{
     CreatorDownloadRequest, CreatorDownloadResult, DownloadRecord, DownloadRequest,
 };
 use crate::shared::task::blocking;
+use std::collections::HashSet;
 use std::sync::Arc;
 use tauri::AppHandle;
 
@@ -80,13 +81,29 @@ impl DownloadService {
         let db = Arc::clone(&self.state.db);
         let mut records = blocking(move || {
             let mut records = db.list_downloads()?;
+            // Only completed files may be relocated. A failed/partial record
+            // can point at a missing file that was intentionally deleted; it
+            // must never be repointed at another creator's same-named file.
+            let mut referenced: HashSet<String> = records
+                .iter()
+                .map(|record| record.file_path.clone())
+                .collect();
             for record in &mut records {
+                if record.status != "completed" {
+                    continue;
+                }
                 let original = std::path::Path::new(&record.file_path);
                 if original.exists() {
                     continue;
                 }
                 if let Some(path) = relocated_download_path(&download_dir, original) {
                     let path = path.to_string_lossy().to_string();
+                    // The candidate already belongs to another record. Keep
+                    // the original path so a later delete/retry cannot unlink
+                    // a different download.
+                    if !referenced.insert(path.clone()) {
+                        continue;
+                    }
                     let _ = db.set_download_path(&record.id, &path);
                     record.file_path = path;
                 }
@@ -106,21 +123,24 @@ impl DownloadService {
             .cloned()
             .collect();
         for record in pending {
-            mark_thumbnail_attempted(&record.id);
-            if let Ok(post) = self
+            let Ok(post) = self
                 .state
                 .api
                 .post(&record.service, &record.creator_id, &record.post_id, None)
                 .await
-            {
-                if let Some(thumbnail) = post_thumbnail(&self.state, &post) {
-                    let db = Arc::clone(&self.state.db);
-                    let id = record.id.clone();
-                    let stored = thumbnail.clone();
-                    let _ = blocking(move || db.set_download_thumbnail(&id, &stored)).await;
-                    if let Some(target) = records.iter_mut().find(|entry| entry.id == record.id) {
-                        target.thumbnail_url = Some(thumbnail);
-                    }
+            else {
+                // Leave the key unmarked so a transient outage can retry.
+                continue;
+            };
+            let thumbnail = post_thumbnail(&self.state, &post);
+            mark_thumbnail_attempted(&record.id);
+            if let Some(thumbnail) = thumbnail {
+                let db = Arc::clone(&self.state.db);
+                let id = record.id.clone();
+                let stored = thumbnail.clone();
+                let _ = blocking(move || db.set_download_thumbnail(&id, &stored)).await;
+                if let Some(target) = records.iter_mut().find(|entry| entry.id == record.id) {
+                    target.thumbnail_url = Some(thumbnail);
                 }
             }
         }

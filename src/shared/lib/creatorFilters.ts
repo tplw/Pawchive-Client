@@ -276,7 +276,7 @@ export function saveCreatorFilter(
 export function creatorFilterActive(filter: CreatorFilter): boolean {
   return (
     filter.audioOnly ||
-    filter.mediaFilter !== "all" ||
+    filter.mediaFilter !== getGlobalMediaFilterDefault() ||
     filter.hideUnavailable ||
     filter.overrideGlobalKeywords ||
     typeof filter.firstImageOnly === "boolean" ||
@@ -331,14 +331,17 @@ export function postMatchesCreatorFilter(
   filter: CreatorFilter,
   globalKeywords: string[] = [],
 ): boolean {
-  if (filter.audioOnly && !post.mediaKinds.includes("audio")) {
+  if (
+    filter.audioOnly &&
+    post.mediaPending !== true &&
+    !post.mediaKinds.includes("audio")
+  ) {
     return false;
   }
   if (
     filter.mediaFilter === "filesAndPictures" &&
     post.attachmentCount === 0 &&
-    post.mediaKinds.length === 0 &&
-    !post.thumbnailUrl
+    post.mediaKinds.length === 0
   ) {
     return false;
   }

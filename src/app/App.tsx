@@ -15,6 +15,7 @@ import { useHashSync } from "./navigation/useHashSync";
 import { useBootstrap } from "./bootstrap/useBootstrap";
 import { useScrollRestoration } from "./navigation/useScrollRestoration";
 import { useDownloadEvents } from "./events/useDownloadEvents";
+import { useMediaServerEvents } from "./events/useMediaServerEvents";
 import { useMobileEdgeSwipe } from "./navigation/useMobileEdgeSwipe";
 import { useAndroidBack } from "./navigation/useAndroidBack";
 import { useGlobalShortcuts } from "./navigation/useGlobalShortcuts";
@@ -30,6 +31,7 @@ export default function App() {
   useBootstrap();
   const { pageKey } = useScrollRestoration({ ready, mainRef, route });
   useDownloadEvents();
+  useMediaServerEvents();
   useMobileEdgeSwipe();
   useAndroidBack();
   useGlobalShortcuts();

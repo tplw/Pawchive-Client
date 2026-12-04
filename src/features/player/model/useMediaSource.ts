@@ -82,6 +82,7 @@ export function useMediaSource({
       return;
     }
     let cancelled = false;
+    const requestController = new AbortController();
     // Read at load time so changing these settings does not restart the
     // current source and lose the playback position.
     const { cacheMedia } = useAppStore.getState().settings;
@@ -101,7 +102,11 @@ export function useMediaSource({
       // them and returns a loopback URL with the same HTTP Range support as
       // locally cached Pawchive media.
       if (needsMediaResolution(item.url)) {
-        void withProviderPassword(item.url, () => api.resolveMedia(item.url))
+        void withProviderPassword(
+          item.url,
+          () => api.resolveMedia(item.url),
+          requestController.signal,
+        )
           .then((media) => {
             if (!cancelled) setSource(media.url);
           })
@@ -169,6 +174,7 @@ export function useMediaSource({
 
     return () => {
       cancelled = true;
+      requestController.abort();
     };
   }, [
     item,

@@ -1,4 +1,4 @@
-use super::{ApiClient, MAX_HTML_BYTES};
+use super::{read_body, ApiClient, MAX_HTML_BYTES, MAX_JSON_BYTES};
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{
     Announcement, Comment, CreatorProfile, CreatorSummary, Post, Revision,
@@ -26,10 +26,8 @@ impl ApiClient {
             )
             .await?
             .ok_or(AppError::NotFound)?;
-        let value: serde_json::Value = response.json().await.map_err(|e| {
-            AppError::InvalidResponse(format!("could not parse creator index: {e}"))
-        })?;
-        serde_json::from_value(value)
+        let body = read_body(response, cancel, MAX_JSON_BYTES).await?;
+        serde_json::from_slice(&body)
             .map_err(|e| AppError::InvalidResponse(format!("unexpected creator index shape: {e}")))
     }
 
@@ -262,10 +260,8 @@ impl ApiClient {
             )
             .await?
             .ok_or(AppError::NotFound)?;
-        response
-            .text()
-            .await
-            .map_err(|e| AppError::Network(format!("could not read popular posts: {e}")))
+        let body = read_body(response, cancel, MAX_HTML_BYTES).await?;
+        Ok(String::from_utf8_lossy(&body).into_owned())
     }
 
     /* ------------------------------- account ------------------------------- */

@@ -154,7 +154,7 @@ export function PlayerStage({
       ) : null}
       {error ? (
         <div
-          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/85 px-5 text-center"
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/85 px-5 text-center"
           onClick={(event) => event.stopPropagation()}
         >
           <p

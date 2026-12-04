@@ -36,6 +36,7 @@ const CLIENT_TTL: Duration = Duration::from_secs(30 * 60);
 const FILE_TTL: Duration = Duration::from_secs(10 * 60);
 const FOLDER_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_FOLDER_DEPTH: usize = 8;
+const MAX_FOLDERS: usize = 200;
 const MAX_FOLDER_FILES: usize = 1_000;
 
 /// A parsed Proton Drive public link.
@@ -170,6 +171,28 @@ impl ProtonResolver {
             return Ok(file);
         }
 
+        let client = self.client_for(&link).await?;
+        let (uid, node) = self.open_node(&link, &client).await?;
+        if node.is_folder() {
+            return Err(AppError::Validation(
+                "this Proton Drive link is a folder; open the post to list its files".into(),
+            ));
+        }
+        let file = self.file_from_node(&link, &client, uid, node).await?;
+        let child_key = self.cache_key(&link, &file.url());
+        self.cache_file(key.clone(), file.clone());
+        if child_key != key {
+            self.cache_file(child_key, file.clone());
+        }
+        Ok(file)
+    }
+
+    /// Resolve fresh metadata after a failed stream. The file cache is
+    /// bypassed so a new revision/reader is opened.
+    pub async fn resolve_fresh(&self, raw: &str) -> AppResult<ProtonFile> {
+        let link = parse_link(raw)
+            .ok_or_else(|| AppError::Validation("not a Proton Drive public link".into()))?;
+        let key = self.cache_key(&link, &link.url_for(link.node_uid.as_ref()));
         let client = self.client_for(&link).await?;
         let (uid, node) = self.open_node(&link, &client).await?;
         if node.is_folder() {
@@ -427,7 +450,12 @@ impl ProtonResolver {
     ) -> AppResult<Vec<ProtonFile>> {
         let mut pending = vec![(root_uid.clone(), 0usize)];
         let mut files = Vec::new();
+        let mut folders = 0usize;
         'walk: while let Some((folder_uid, depth)) = pending.pop() {
+            folders += 1;
+            if folders > MAX_FOLDERS {
+                break;
+            }
             let child_uids = client
                 .enumerate_folder_children_node_uids(&folder_uid)
                 .await
@@ -447,9 +475,14 @@ impl ProtonResolver {
                     break 'walk;
                 }
                 let uid = node.uid.clone();
-                if let Ok(file) = self.file_from_node(link, client, uid, node).await {
-                    self.cache_file(self.cache_key(link, &file.url()), file.clone());
-                    files.push(file);
+                match self.file_from_node(link, client, uid, node).await {
+                    Ok(file) => {
+                        self.cache_file(self.cache_key(link, &file.url()), file.clone());
+                        files.push(file);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "could not read a Proton Drive folder child");
+                    }
                 }
             }
         }
@@ -582,28 +615,7 @@ pub fn is_proton_url(raw: &str) -> bool {
 }
 
 fn normalize(raw: &str) -> Option<String> {
-    let trimmed = raw
-        .trim()
-        .trim_end_matches(['.', ',', ';', ':', ')', ']', '}']);
-    if trimmed.is_empty() {
-        return None;
-    }
-    let candidate = if trimmed.starts_with("https://") {
-        trimmed.to_string()
-    } else if trimmed.starts_with("http://") {
-        trimmed.replacen("http://", "https://", 1)
-    } else {
-        format!("https://{trimmed}")
-    };
-    let url = url::Url::parse(&candidate).ok()?;
-    if url.scheme() != "https"
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.host_str().is_none()
-    {
-        return None;
-    }
-    Some(url.to_string())
+    super::normalize_provider_url(raw, false, false)
 }
 
 fn parse_node_uid(raw: &str) -> Option<NodeUid> {

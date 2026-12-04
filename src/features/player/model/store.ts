@@ -8,6 +8,7 @@ interface PlayerStore {
   currentId: string | null;
   playing: boolean;
   volume: number;
+  lastAudibleVolume: number;
   muted: boolean;
   speed: number;
   expanded: boolean;
@@ -142,6 +143,7 @@ export const usePlayerStore = create<PlayerStore>()(
   currentId: null,
   playing: false,
   volume: 1,
+  lastAudibleVolume: 1,
   muted: false,
   speed: 1,
   expanded: false,
@@ -302,10 +304,25 @@ export const usePlayerStore = create<PlayerStore>()(
 
   setVolume: (volume) => {
     const next = Math.min(Math.max(volume, 0), 1);
-    set({ volume: next, muted: next === 0 });
+    set((state) => ({
+      volume: next,
+      lastAudibleVolume: next > 0 ? next : state.lastAudibleVolume,
+      muted: next === 0,
+    }));
   },
 
-  toggleMute: () => set((state) => ({ muted: !state.muted })),
+  toggleMute: () =>
+    set((state) => {
+      // Unmuting from a zero-volume slider must restore an audible level;
+      // otherwise the "Unmute" control appears to do nothing.
+      if (state.muted && state.volume === 0) {
+        return {
+          muted: false,
+          volume: state.lastAudibleVolume || 0.5,
+        };
+      }
+      return { muted: !state.muted };
+    }),
 
   setSpeed: (speed) => set({ speed }),
 

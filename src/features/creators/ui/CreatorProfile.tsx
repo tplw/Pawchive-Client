@@ -290,6 +290,8 @@ function CreatorProfileContent({
       void queryClient.invalidateQueries({ queryKey: queryKeys.favoritesCreators() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.creator(service, creatorId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.creators() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.searchAll() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.creatorSimilarAll() });
     },
     onError: (error) => reportError(error, "Could not update favorite"),
   });
@@ -379,7 +381,7 @@ function CreatorProfileContent({
               <IconButton
                 label="Filter posts"
                 icon={Filter}
-                active={creatorFilterActive(effectiveFilter)}
+                active={creatorFilterActive(filter)}
                 onClick={() => setFilterOpen(true)}
               />
               <IconButton
@@ -501,7 +503,7 @@ function CreatorProfileContent({
                 <PostCardSkeleton key={index} />
               ))}
             </div>
-          ) : posts.isError ? (
+          ) : posts.isError && !posts.data ? (
             <EmptyState
               icon={AlertCircle}
               title="Could not load this creator's posts"
@@ -543,13 +545,13 @@ function CreatorProfileContent({
                     >
                       Load next page
                     </Button>
-                    {creatorFilterActive(effectiveFilter) ? (
+                    {creatorFilterActive(filter) ? (
                       <Button variant="ghost" onClick={clearFilter}>
                         Clear filters
                       </Button>
                     ) : null}
                   </div>
-                ) : creatorFilterActive(effectiveFilter) ? (
+                ) : creatorFilterActive(filter) ? (
                   <Button
                     variant="secondary"
                     onClick={clearFilter}

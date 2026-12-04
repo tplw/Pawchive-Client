@@ -305,16 +305,32 @@ async fn propfind(
             AppError::Network(crate::shared::security::network_error_message(&error))
         })?;
     let status = response.status();
-    let bytes = tokio::time::timeout(REQUEST_TIMEOUT, response.bytes())
-        .await
-        .map_err(|_| AppError::Timeout)?
-        .map_err(|error| {
-            AppError::Network(crate::shared::security::network_error_message(&error))
-        })?;
-    if bytes.len() > MAX_DAV_BODY {
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_DAV_BODY as u64)
+    {
         return Err(AppError::InvalidResponse(
             "the Nextcloud folder listing is too large".into(),
         ));
+    }
+    let mut response = response;
+    let mut bytes = Vec::new();
+    loop {
+        let next = tokio::time::timeout(REQUEST_TIMEOUT, response.chunk())
+            .await
+            .map_err(|_| AppError::Timeout)?
+            .map_err(|error| {
+                AppError::Network(crate::shared::security::network_error_message(&error))
+            })?;
+        let Some(chunk) = next else {
+            break;
+        };
+        if bytes.len().saturating_add(chunk.len()) > MAX_DAV_BODY {
+            return Err(AppError::InvalidResponse(
+                "the Nextcloud folder listing is too large".into(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
     }
     Ok(DavPage {
         status,
@@ -644,11 +660,11 @@ async fn inspect(
     let mut entries = entries;
     let root = if let Some(path) = share.path.as_deref() {
         let wanted = path.trim_matches('/');
-        entries
+        let index = entries
             .iter()
             .position(|entry| entry.relative == wanted)
-            .map(|index| entries.remove(index))
-            .unwrap_or_else(|| entries.remove(0))
+            .ok_or(AppError::NotFound)?;
+        entries.remove(index)
     } else {
         entries.remove(0)
     };
@@ -750,11 +766,17 @@ pub(super) async fn expand(
         .path
         .as_deref()
         .map(|path| path.trim_matches('/').to_string());
-    let root_index = wanted
-        .as_deref()
-        .and_then(|wanted| entries.iter().position(|entry| entry.relative == wanted))
-        .or_else(|| entries.iter().position(|entry| entry.relative.is_empty()))
-        .unwrap_or(0);
+    let root_index = if let Some(wanted) = wanted.as_deref() {
+        entries
+            .iter()
+            .position(|entry| entry.relative == wanted)
+            .ok_or(AppError::NotFound)?
+    } else {
+        entries
+            .iter()
+            .position(|entry| entry.relative.is_empty())
+            .unwrap_or(0)
+    };
     let root = entries.remove(root_index);
     if !root.is_folder {
         let mut file = nextcloud_file(share, &root, &session.auth);
@@ -885,7 +907,11 @@ pub(super) async fn resolve(
             .as_deref()
             .unwrap_or(&probed.content_type),
     );
-    let size = probed.size.or(inspection.root.size).unwrap_or(0);
+    let size = probed
+        .size
+        .or(inspection.root.size)
+        .filter(|size| *size > 0 && *size <= super::MAX_DECLARED_MEDIA_SIZE)
+        .unwrap_or(0);
     if size == 0 {
         return Err(AppError::Unavailable(
             "Nextcloud did not report a file size".into(),

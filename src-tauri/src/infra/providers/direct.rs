@@ -1,7 +1,6 @@
 use regex::Regex;
 use std::collections::HashSet;
 use std::sync::OnceLock;
-use url::Url;
 
 fn media_url_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -91,30 +90,7 @@ fn nextcloud_public_regex() -> &'static Regex {
 }
 
 fn normalize(raw: &str) -> Option<String> {
-    let trimmed = raw
-        .trim()
-        .trim_end_matches(['.', ',', ';', ':', ')', ']', '}'])
-        .replace("&amp;", "&");
-    if trimmed.is_empty() {
-        return None;
-    }
-    let candidate = if trimmed.starts_with("https://") {
-        trimmed
-    } else if trimmed.starts_with("http://") {
-        trimmed.replacen("http://", "https://", 1)
-    } else {
-        format!("https://{trimmed}")
-    };
-    let url = Url::parse(&candidate).ok()?;
-    if url.scheme() != "https"
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.host_str().is_none()
-        || url.path().is_empty()
-    {
-        return None;
-    }
-    Some(url.to_string())
+    super::normalize_provider_url(raw, true, true)
 }
 
 /// Extract direct media links from post text, sanitized HTML or embed JSON.

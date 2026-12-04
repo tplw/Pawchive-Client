@@ -38,8 +38,7 @@ export function PostDiscussion({
 
   return (
     <section className="mt-8">
-            <section className="mt-8">
-              <div className="mb-3 flex gap-1 border-b border-line/60">
+      <div className="mb-3 flex gap-1 border-b border-line/60">
                 <button
                   type="button"
                   onClick={() => setTab("comments")}
@@ -194,7 +193,6 @@ export function PostDiscussion({
                   message="This post has not been edited in the archive."
                 />
               )}
-            </section>
     </section>
   );
 }

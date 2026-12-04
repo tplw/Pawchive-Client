@@ -89,6 +89,10 @@ export function DownloadsPage() {
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.playlistItems() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.postAll() });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.postAttachmentsAll(),
+      });
     },
     onError: (error) => reportError(error, "Could not clear all downloads"),
   });

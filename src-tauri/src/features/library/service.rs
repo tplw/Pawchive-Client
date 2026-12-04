@@ -6,6 +6,7 @@ use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{now_ts, CreatorSummary, Playlist, PlaylistItem};
 use crate::shared::security::{validate_id, validate_service};
 use crate::shared::task::blocking;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,11 +23,13 @@ fn existing_local_path(local: &str, download_dir: &Path) -> Option<PathBuf> {
     let original = Path::new(local);
     let mut candidates = Vec::new();
     if let Some(name) = original.file_name() {
-        // Flat downloads and creator batch downloads use different levels.
-        candidates.push(download_dir.join(name));
+        // Prefer the creator-folder candidate: if both a flat file and a
+        // creator-folder file share a name, the recorded parent identifies
+        // which one the playlist item belongs to.
         if let Some(parent) = original.parent().and_then(Path::file_name) {
             candidates.push(download_dir.join(parent).join(name));
         }
+        candidates.push(download_dir.join(name));
     }
     candidates.push(original.to_path_buf());
     candidates.into_iter().find(|path| valid(path))
@@ -102,39 +105,61 @@ impl LibraryService {
         })
         .await?;
 
+        // A playlist can contain several items from the same post. Fetch each
+        // post once, cap the work per page, and persist thumbnails on the
+        // blocking pool instead of the async worker.
+        let mut post_thumbnails: HashMap<(String, String, String), Option<String>> = HashMap::new();
+        let mut lookups = 0usize;
         for item in &mut items {
             if item.thumbnail_url.is_some() {
                 continue;
             }
             if item.media_kind == "image" {
-                item.thumbnail_url = Some(item.media_url.clone());
-                let _ = self
-                    .state
-                    .db
-                    .set_playlist_item_thumbnail(item.id, &item.media_url);
+                let thumbnail = item.media_url.clone();
+                item.thumbnail_url = Some(thumbnail.clone());
+                let db = Arc::clone(&self.state.db);
+                let id = item.id;
+                let _ = blocking(move || db.set_playlist_item_thumbnail(id, &thumbnail)).await;
                 continue;
             }
-            if item.media_kind == "video" || item.media_kind == "audio" {
+            if item.media_kind != "video" && item.media_kind != "audio" {
+                continue;
+            }
+            let key = (
+                item.service.clone(),
+                item.creator_id.clone(),
+                item.post_id.clone(),
+            );
+            if !post_thumbnails.contains_key(&key) {
+                if lookups >= 8 {
+                    continue;
+                }
                 let attempt_key = format!("playlist-item:{}", item.id);
                 if thumbnail_attempted(&attempt_key) {
                     continue;
                 }
-                mark_thumbnail_attempted(&attempt_key);
-                if let Ok(post) = self
+                lookups += 1;
+                let Ok(post) = self
                     .state
                     .api
                     .post(&item.service, &item.creator_id, &item.post_id, None)
                     .await
-                {
-                    if let Some(thumbnail) = post_thumbnail(&self.state, &post) {
-                        item.thumbnail_url = Some(thumbnail.clone());
-                        let _ = self
-                            .state
-                            .db
-                            .set_playlist_item_thumbnail(item.id, &thumbnail);
-                    }
-                }
+                else {
+                    // A transient failure must not suppress the thumbnail for
+                    // the rest of the process.
+                    continue;
+                };
+                let thumbnail = post_thumbnail(&self.state, &post);
+                mark_thumbnail_attempted(&attempt_key);
+                post_thumbnails.insert(key.clone(), thumbnail);
             }
+            let Some(thumbnail) = post_thumbnails.get(&key).cloned().flatten() else {
+                continue;
+            };
+            item.thumbnail_url = Some(thumbnail.clone());
+            let db = Arc::clone(&self.state.db);
+            let id = item.id;
+            let _ = blocking(move || db.set_playlist_item_thumbnail(id, &thumbnail)).await;
         }
         Ok(items)
     }

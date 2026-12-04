@@ -21,11 +21,32 @@ fn save_account(state: &AppState, session: &AccountSession) -> AppResult<()> {
     let path = account_file(state);
     let raw = serde_json::to_string_pretty(session)
         .map_err(|e| AppError::Internal(format!("could not serialize account: {e}")))?;
-    std::fs::write(&path, raw)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
+    // Create the temp file owner-only from the start. Writing first and
+    // chmodding after leaves the session cookie briefly world-readable.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)?;
+        file.write_all(raw.as_bytes())?;
+    }
+    #[cfg(not(unix))]
+    std::fs::write(&temp, raw)?;
+    if std::fs::rename(&temp, &path).is_err() {
+        // Windows does not replace an existing destination with rename.
+        let _ = std::fs::remove_file(&path);
+        if let Err(error) = std::fs::rename(&temp, &path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error.into());
+        }
     }
     Ok(())
 }

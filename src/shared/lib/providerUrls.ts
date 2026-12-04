@@ -1,23 +1,11 @@
+import { providerForHost } from "./providerHosts";
+
 const NEXTCLOUD_SHARE_PATH =
   /^(?:\/[^/]+)*\/(?:index\.php\/)?s\/[a-z0-9][a-z0-9_-]{5,127}(?:\/download)?\/?$/i;
 const NEXTCLOUD_TOKEN = /^[a-z0-9][a-z0-9_-]{5,127}$/i;
 
 function isKnownProviderHost(host: string): boolean {
-  return (
-    host === "pawchive.pw" ||
-    host.endsWith(".pawchive.pw") ||
-    /^(?:www\.)?mega\.(?:nz|co\.nz|io)$/.test(host) ||
-    host === "drive.proton.me" ||
-    host === "www.drive.proton.me" ||
-    host === "drive.google.com" ||
-    host === "drive.usercontent.google.com" ||
-    host === "docs.google.com" ||
-    host === "dropbox.com" ||
-    host.endsWith(".dropbox.com") ||
-    host.endsWith(".dropboxusercontent.com") ||
-    host === "gofile.io" ||
-    host.endsWith(".gofile.io")
-  );
+  return providerForHost(host) !== null;
 }
 
 /** Nextcloud is self-hosted, so the public share-link shape identifies it. */

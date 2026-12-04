@@ -1,13 +1,9 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
-  FileText,
   ArrowRight,
   FileSearch,
-  Film,
-  Image as ImageIcon,
   LoaderCircle,
-  Music2,
   Search as SearchIcon,
   SlidersHorizontal,
   Sparkles,
@@ -26,12 +22,14 @@ import { creatorGridMetrics, postGridMetrics } from "../../../shared/lib/layout"
 import { useAppStore } from "../../../app/store";
 import { recordTiming } from "../../../shared/lib/perf";
 import { useDebouncedValue } from "../../../shared/lib/useDebouncedValue";
+import { ServiceFilter } from "../../../shared/ServiceFilter";
 import { navigate } from "../../../shared/lib/router";
 import { CreatorCard } from "../../creators/ui/CreatorCard";
 import { PostCard, PostCardSkeleton } from "../../posts/ui/PostCard";
 import { CardGrid } from "../../../shared/CardGrid";
 import { Button, EmptyState, SectionHeader, TextInput } from "../../../shared/ui";
 import type { MediaKind } from "../../../shared/types";
+import { MEDIA_KIND_OPTIONS as MEDIA_OPTIONS } from "../../../shared/lib/mediaOptions";
 
 type ContentFilter = "all" | "posts" | "creators";
 
@@ -54,17 +52,6 @@ const savedSearchView: {
   sort: "relevance",
   creatorSort: "popular",
 };
-
-const MEDIA_OPTIONS: Array<{
-  kind: MediaKind;
-  label: string;
-  icon: typeof ImageIcon;
-}> = [
-  { kind: "image", label: "Images", icon: ImageIcon },
-  { kind: "video", label: "Video", icon: Film },
-  { kind: "audio", label: "Audio", icon: Music2 },
-  { kind: "document", label: "Files", icon: FileText },
-];
 
 export function SearchPage({ query }: { query: string }) {
   const [draft, setDraft] = useState(query || savedSearchView.draft);
@@ -197,6 +184,7 @@ export function SearchPage({ query }: { query: string }) {
 
   const activeError = content === "creators" ? creatorSearch.error : results.error;
   const isError = content === "creators" ? creatorSearch.isError : results.isError;
+  const hasData = content === "creators" ? creatorSearch.data : results.data;
   const isLoading = content === "creators" ? creatorSearch.isLoading : results.isLoading;
 
   return (
@@ -259,16 +247,11 @@ export function SearchPage({ query }: { query: string }) {
           <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-muted">
             <SlidersHorizontal className="h-3 w-3" /> Refine
           </span>
-          <select
+          <ServiceFilter
             value={service}
-            onChange={(event) => setService(event.target.value)}
-            aria-label="Service filter"
+            onChange={setService}
             className="h-8 rounded-lg border border-line/70 bg-base/55 px-2 text-[11px] text-ink outline-none"
-          >
-            <option value="">All services</option>
-            <option value="patreon">Patreon</option>
-            <option value="fanbox">Pixiv Fanbox</option>
-          </select>
+          />
 
           {content !== "creators" ? (
             <>
@@ -332,7 +315,7 @@ export function SearchPage({ query }: { query: string }) {
             <PostCardSkeleton key={index} />
           ))}
         </div>
-      ) : isError ? (
+      ) : isError && !hasData ? (
         <EmptyState
           icon={AlertCircle}
           title="Search failed"

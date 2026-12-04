@@ -38,6 +38,11 @@ const call = <T>(command: string, args?: Record<string, unknown>) =>
 // round-trip and create a new token for the same file.
 const localMediaUrls = new Map<string, Promise<string>>();
 
+/** Drop cached loopback URLs after the media server rebinds on a new port. */
+export function clearLocalMediaUrlCache(): void {
+  localMediaUrls.clear();
+}
+
 function newRequestId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return crypto.randomUUID();

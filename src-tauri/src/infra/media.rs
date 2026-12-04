@@ -1,7 +1,39 @@
 use crate::shared::config::PawchiveConfig;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::security::validate_media_remote_url;
+use reqwest::header::HeaderMap;
 use std::path::Path;
+
+/// Parse `Content-Range: bytes start-end/total`.
+pub(crate) fn content_range(headers: &HeaderMap) -> Option<(u64, u64, u64)> {
+    let value = headers.get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?;
+    let value = value.trim().strip_prefix("bytes ")?;
+    let (range, total) = value.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let start = start.trim().parse().ok()?;
+    let end = end.trim().parse().ok()?;
+    let total = total.trim().parse().ok()?;
+    if start > end || end >= total {
+        return None;
+    }
+    Some((start, end, total))
+}
+
+pub(crate) fn content_range_total(headers: &HeaderMap) -> Option<u64> {
+    content_range(headers).map(|(_, _, total)| total)
+}
+
+/// A provider login/error page must never be saved or proxied as media.
+pub(crate) fn is_html_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or_default().trim())
+        .is_some_and(|value| {
+            value.eq_ignore_ascii_case("text/html")
+                || value.eq_ignore_ascii_case("application/xhtml+xml")
+        })
+}
 
 /// The player calls this before handing a media URL to the webview. Pawchive
 /// paths and public HTTPS media providers are both supported.
@@ -68,6 +100,51 @@ pub fn srt_to_vtt(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_and_bounds_content_range_headers() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            reqwest::header::CONTENT_RANGE,
+            "bytes 0-9/10".parse().unwrap(),
+        );
+        assert_eq!(content_range(&headers), Some((0, 9, 10)));
+        assert_eq!(content_range_total(&headers), Some(10));
+
+        headers.insert(
+            reqwest::header::CONTENT_RANGE,
+            "bytes 0-4/10".parse().unwrap(),
+        );
+        assert_eq!(content_range(&headers), Some((0, 4, 10)));
+        assert_eq!(content_range_total(&headers), Some(10));
+    }
+
+    #[test]
+    fn rejects_invalid_content_ranges() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            reqwest::header::CONTENT_RANGE,
+            "bytes 5-4/10".parse().unwrap(),
+        );
+        assert_eq!(content_range(&headers), None);
+        headers.insert(
+            reqwest::header::CONTENT_RANGE,
+            "bytes 0-10/10".parse().unwrap(),
+        );
+        assert_eq!(content_range(&headers), None);
+    }
+
+    #[test]
+    fn detects_html_error_pages() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            reqwest::header::CONTENT_TYPE,
+            "text/html; charset=utf-8".parse().unwrap(),
+        );
+        assert!(is_html_content_type(&headers));
+        headers.insert(reqwest::header::CONTENT_TYPE, "video/mp4".parse().unwrap());
+        assert!(!is_html_content_type(&headers));
+    }
 
     #[test]
     fn converts_srt_to_vtt() {

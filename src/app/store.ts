@@ -27,6 +27,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
   activeTab: initial.activeTab,
   tabs: initial.tabs,
   ready: false,
+  // Tests and pre-initialize code may seed a loaded store; a failed startup
+  // read flips this to false before the app becomes interactive.
+  settingsLoaded: true,
   indexState: "idle",
   indexCount: 0,
   indexError: null,

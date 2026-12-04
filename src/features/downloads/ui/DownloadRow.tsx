@@ -103,6 +103,10 @@ export const DownloadRow = memo(function DownloadRow({
       void queryClient.invalidateQueries({
         queryKey: queryKeys.playlistItems(),
       });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.postAll() });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.postAttachmentsAll(),
+      });
     },
     onError: (error) => reportError(error, "Could not delete download"),
   });

@@ -4,6 +4,7 @@ import { useAppStore } from "../../../app/store";
 import { queryClient } from "../../../shared/lib/queryClient";
 import { queryKeys } from "../../../shared/query/keys";
 import type { CreatorDownloadResult, MediaKind } from "../../../shared/types";
+import { isCreatorBlocked } from "../../../shared/lib/blockedCreators";
 import {
   scanCreatorDownloadPosts,
   type CreatorDownloadFilters,
@@ -304,6 +305,17 @@ export async function runCreatorDownloadSchedule(
   schedule: CreatorDownloadSchedule,
 ): Promise<CreatorDownloadResult | null> {
   if (runningSchedules.has(schedule.id)) return null;
+  const blocked = useAppStore.getState().settings.blockedCreators;
+  if (isCreatorBlocked(blocked, schedule.creator.service, schedule.creator.id)) {
+    updateSchedule(schedule.id, { enabled: false });
+    markScheduleRun(schedule.id);
+    useAppStore.getState().toast(
+      "info",
+      "Scheduled download paused",
+      `${schedule.creator.name} is blocked. Unblock the creator and re-enable the schedule.`,
+    );
+    return null;
+  }
   runningSchedules.add(schedule.id);
   try {
     const filters = {

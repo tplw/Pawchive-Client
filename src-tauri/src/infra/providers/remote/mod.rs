@@ -26,6 +26,7 @@ const DRIVE_MAX_FOLDER_DEPTH: usize = 8;
 const DRIVE_MAX_FOLDERS: usize = 200;
 const DRIVE_MAX_FILES: usize = 2_000;
 const RESOLVE_TTL: Duration = Duration::from_secs(10 * 60);
+const RESOLVE_CACHE_MAX: usize = 512;
 const GOFILE_ACCOUNT_TTL: Duration = Duration::from_secs(45 * 60);
 const GOFILE_SECRET_TTL: Duration = Duration::from_secs(45 * 60);
 const GOFILE_LANGUAGE: &str = "en-US";
@@ -129,14 +130,26 @@ impl RemoteResolver {
             MediaProvider::Pawchive | MediaProvider::External
         );
         if cacheable && !refresh {
-            let cache = self.cache.lock().await;
-            if let Some(hit) = cache.get(&key).filter(|hit| hit.fresh(RESOLVE_TTL)) {
+            let mut cache = self.cache.lock().await;
+            cache.retain(|_, hit| hit.fresh(RESOLVE_TTL));
+            if let Some(hit) = cache.get(&key) {
                 return Ok(hit.value.clone());
             }
         }
         let media = self.resolve_uncached(&key).await?;
         if cacheable {
             let mut cache = self.cache.lock().await;
+            cache.retain(|_, hit| hit.fresh(RESOLVE_TTL));
+            while cache.len() >= RESOLVE_CACHE_MAX {
+                let Some(oldest) = cache
+                    .iter()
+                    .min_by_key(|(_, hit)| hit.at)
+                    .map(|(key, _)| key.clone())
+                else {
+                    break;
+                };
+                cache.remove(&oldest);
+            }
             cache.insert(
                 key,
                 Timed {
@@ -300,7 +313,11 @@ impl RemoteResolver {
         let probed = probe(&self.client, &direct_url, &headers, provider).await?;
         let name = ensure_extension(probed.name.unwrap_or(fallback_name), &probed.content_type);
         let content_type = normalize_content_type(&name, &probed.content_type);
-        let size = probed.size.or(fallback_size).unwrap_or_default();
+        let size = probed
+            .size
+            .or(fallback_size)
+            .filter(|size| *size > 0 && *size <= MAX_DECLARED_MEDIA_SIZE)
+            .unwrap_or_default();
         if size == 0 {
             return Err(AppError::Unavailable(
                 "the media provider did not report a file size".into(),
@@ -635,9 +652,20 @@ async fn probe(
         // count, so the total must come from Content-Range.
         content_range_total(response.headers())
     } else {
-        content_range_total(response.headers()).or_else(|| response.content_length())
+        content_range_total(response.headers())
+            .or_else(|| response.content_length())
+            .filter(|size| *size <= MAX_DECLARED_MEDIA_SIZE)
     }
     .filter(|size| *size > 0);
+    if size.is_none()
+        && response
+            .content_length()
+            .is_some_and(|length| length > MAX_DECLARED_MEDIA_SIZE)
+    {
+        return Err(AppError::Unavailable(
+            "the provider declared an unsupported file size".into(),
+        ));
+    }
     let name = response
         .headers()
         .get(reqwest::header::CONTENT_DISPOSITION)
@@ -1197,11 +1225,7 @@ fn normalize_content_type(name: &str, content_type: &str) -> String {
 const MAX_DECLARED_MEDIA_SIZE: u64 = 1 << 40;
 
 fn content_range_total(headers: &reqwest::header::HeaderMap) -> Option<u64> {
-    headers
-        .get(reqwest::header::CONTENT_RANGE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.rsplit('/').next())
-        .and_then(|total| total.trim().parse::<u64>().ok())
+    crate::infra::media::content_range_total(headers)
         .filter(|total| *total <= MAX_DECLARED_MEDIA_SIZE)
 }
 

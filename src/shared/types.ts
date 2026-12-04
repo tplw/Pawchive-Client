@@ -55,7 +55,14 @@ export interface CreatorSummary {
   ever_imported?: boolean | null;
 }
 
-export interface CreatorProfile extends CreatorSummary {
+export interface CreatorProfile {
+  id: string;
+  name: string;
+  service: Service;
+  public_id?: string | null;
+  indexed?: number | null;
+  updated?: number | null;
+  ever_imported?: boolean | null;
   relation_id?: string | null;
   description?: string | null;
   banner?: string | null;

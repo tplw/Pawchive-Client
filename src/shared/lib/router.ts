@@ -56,10 +56,8 @@ export function parseRoute(hash: string): Route {
       return { name, query: params.get("q") ?? "" };
     case "playlist": {
       const id = parts[1] ? Number(parts[1]) : NaN;
-      return {
-        name,
-        playlistId: Number.isFinite(id) ? id : undefined,
-      };
+      if (!Number.isFinite(id)) return { name: "home" };
+      return { name, playlistId: id };
     }
     default:
       return { name };

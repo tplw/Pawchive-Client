@@ -83,6 +83,42 @@ pub fn password_key(raw: &str) -> Option<String> {
         .or_else(|| remote::nextcloud::password_key(raw))
 }
 
+/// Shared parser for provider links: trim archive punctuation, upgrade HTTP,
+/// reject credentials/non-HTTPS hosts, and optionally require a path.
+pub(crate) fn normalize_provider_url(
+    raw: &str,
+    strip_html_entities: bool,
+    require_path: bool,
+) -> Option<String> {
+    let mut trimmed = raw
+        .trim()
+        .trim_end_matches(['.', ',', ';', ':', ')', ']', '}'])
+        .to_string();
+    if strip_html_entities {
+        trimmed = trimmed.replace("&amp;", "&");
+    }
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = if trimmed.starts_with("https://") {
+        trimmed
+    } else if trimmed.starts_with("http://") {
+        trimmed.replacen("http://", "https://", 1)
+    } else {
+        format!("https://{trimmed}")
+    };
+    let url = url::Url::parse(&candidate).ok()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.host_str().is_none()
+        || (require_path && url.path().is_empty())
+    {
+        return None;
+    }
+    Some(url.to_string())
+}
+
 pub fn provider_for_host(host: &str) -> MediaProvider {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     match host.as_str() {

@@ -52,7 +52,10 @@ export function useMediaSession(item: QueueItem | null | undefined) {
     add("pause", () => usePlayerStore.getState().setPlaying(false));
     add("previoustrack", () => usePlayerStore.getState().previous());
     add("nexttrack", () => usePlayerStore.getState().next());
-    add("stop", () => usePlayerStore.getState().clear());
+    add("stop", () => {
+      window.dispatchEvent(new Event("pawchive:save-progress"));
+      usePlayerStore.getState().clear();
+    });
     add("seekbackward", (details) => {
       const state = usePlayerStore.getState();
       state.seek(Math.max(0, state.currentTime - (details.seekOffset ?? 10)));

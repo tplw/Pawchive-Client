@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
   CalendarClock,
   LoaderCircle,
@@ -8,7 +8,7 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
-import { Button, IconButton, Modal, Toggle } from "../../../shared/ui";
+import { Button, Field, IconButton, Modal, Toggle } from "../../../shared/ui";
 import { cn, formatDate } from "../../../shared/lib/format";
 import { MEDIA_LABELS } from "../../../shared/lib/constants";
 import { useAppStore } from "../../../app/store";
@@ -414,31 +414,5 @@ function ScheduleEditor({
         </Button>
       </div>
     </div>
-  );
-}
-
-function Field({
-  label,
-  hint,
-  className,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <label className={cn("block", className)}>
-      <span className="mb-1 block text-[10px] font-medium text-muted">
-        {label}
-      </span>
-      {children}
-      {hint ? (
-        <span className="mt-1 block text-[9px] leading-relaxed text-dim">
-          {hint}
-        </span>
-      ) : null}
-    </label>
   );
 }

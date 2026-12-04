@@ -1,5 +1,6 @@
 import type { AppErrorShape, AppSettings, MediaKind, PawchiveConfig } from "../types";
 import { isMobile } from "./platform";
+import { APP_VERSION } from "./version";
 
 export const FALLBACK_CONFIG: PawchiveConfig = {
   apiBase: "https://pawchive.pw/api/v1",
@@ -7,7 +8,7 @@ export const FALLBACK_CONFIG: PawchiveConfig = {
   imageBase: "https://img.pawchive.pw",
   fileBase: "https://file.pawchive.pw/data",
   appName: "Pawchive",
-  appVersion: "1.0.3",
+  appVersion: APP_VERSION,
   userAgent: "PawchiveClient",
   defaultTimeoutSecs: 30,
   defaultConcurrency: 8,

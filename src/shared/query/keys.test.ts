@@ -34,6 +34,10 @@ describe("query keys", () => {
       ["image"],
       "relevance",
     ]);
+    expect(queryKeys.creatorPicker("cat")).toEqual(["creators", "picker", "cat"]);
+    expect(queryKeys.creatorPicker("cat")).not.toEqual(
+      queryKeys.creatorsDirectory("cat", "", "popular"),
+    );
   });
 });
 

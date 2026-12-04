@@ -1,4 +1,5 @@
 use crate::app::state::AppState;
+use crate::infra::media::{content_range_total, is_html_content_type};
 use crate::shared::error::{AppError, AppResult};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -42,14 +43,6 @@ fn valid_extension(value: &str) -> bool {
     !value.is_empty() && value.len() <= 8 && value.chars().all(|ch| ch.is_ascii_alphanumeric())
 }
 
-fn content_range_total(headers: &reqwest::header::HeaderMap) -> Option<u64> {
-    headers
-        .get(reqwest::header::CONTENT_RANGE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.rsplit('/').next())
-        .and_then(|value| value.trim().parse::<u64>().ok())
-}
-
 fn is_complete_download(
     status: reqwest::StatusCode,
     content_length: Option<u64>,
@@ -62,17 +55,6 @@ fn is_complete_download(
         (Some(length), Some(total)) => length >= total,
         _ => false,
     }
-}
-
-fn is_html_content_type(headers: &reqwest::header::HeaderMap) -> bool {
-    headers
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.split(';').next().unwrap_or_default().trim())
-        .is_some_and(|value| {
-            value.eq_ignore_ascii_case("text/html")
-                || value.eq_ignore_ascii_case("application/xhtml+xml")
-        })
 }
 
 fn url_hash(raw: &str) -> AppResult<String> {
@@ -365,7 +347,7 @@ pub async fn cache_media(
             "could not finish media cache: {error}"
         )));
     }
-    prune_cache(&dir, max_bytes).await;
+    prune_cache(&dir, max_bytes, Some(&state.media_server)).await;
     let _ = app.emit(
         "media-cache://progress",
         MediaCacheProgress {
@@ -392,14 +374,30 @@ pub async fn clear(state: &AppState) -> AppResult<u64> {
         .map_err(|error| AppError::Io(format!("could not read media cache entry: {error}")))?
     {
         let path = entry.path();
-        if path.is_file() && tokio::fs::remove_file(&path).await.is_ok() {
+        if !path.is_file() {
+            continue;
+        }
+        let temporary = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.starts_with(".part-") || name.starts_with(".transcode-source-")
+            });
+        if temporary || state.media_server.is_registered_path(&path) {
+            continue;
+        }
+        if tokio::fs::remove_file(&path).await.is_ok() {
             removed += 1;
         }
     }
     Ok(removed)
 }
 
-pub(crate) async fn prune_cache(dir: &Path, max_bytes: u64) {
+pub(crate) async fn prune_cache(
+    dir: &Path,
+    max_bytes: u64,
+    media_server: Option<&crate::infra::local_http::LocalMediaServer>,
+) {
     let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
         return;
     };
@@ -428,6 +426,9 @@ pub(crate) async fn prune_cache(dir: &Path, max_bytes: u64) {
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with(".transcode-source-"))
         {
+            continue;
+        }
+        if media_server.is_some_and(|server| server.is_registered_path(&path)) {
             continue;
         }
         let length = metadata.len();

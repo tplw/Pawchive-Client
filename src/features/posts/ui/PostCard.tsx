@@ -9,7 +9,7 @@ import {
   Music2,
   Play,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { queryKeys } from "../../../shared/query/keys";
 import { cn, formatDate } from "../../../shared/lib/format";
 import { activate } from "../../../shared/lib/a11y";
@@ -44,6 +44,7 @@ export function PostCard({
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const imageRef = useRef<HTMLImageElement>(null);
   const cardSize = useAppStore((state) => state.settings.postCardSize);
   const hideFileTags = useAppStore((state) => state.settings.hideFileTags);
   const hideSourceTags = useAppStore((state) => state.settings.hideSourceTags);
@@ -90,6 +91,11 @@ export function PostCard({
     setImageLoaded(false);
     setImageFailed(false);
   }, [post.thumbnailUrl]);
+
+  useEffect(() => {
+    // A cached image can finish before React attaches onLoad.
+    if (imageRef.current?.complete) setImageLoaded(true);
+  }, [post.thumbnailUrl]);
   const open = () =>
     navigate({
       name: "post",
@@ -102,6 +108,7 @@ export function PostCard({
     <>
       {post.thumbnailUrl && !imageFailed ? (
         <img
+          ref={imageRef}
           src={post.thumbnailUrl}
           alt=""
           loading="lazy"

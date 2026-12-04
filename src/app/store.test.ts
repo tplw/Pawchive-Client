@@ -44,6 +44,7 @@ describe("app store", () => {
       },
       toasts: [],
       ready: true,
+      settingsLoaded: true,
       indexState: "idle",
       indexCount: 0,
       indexError: null,
@@ -131,6 +132,25 @@ describe("app store", () => {
     await waitFor(() => expect(api.syncAccountFavorites).toHaveBeenCalledOnce());
   });
 
+  it("does not save defaults after the startup settings read fails", async () => {
+    vi.mocked(api.getSettings).mockRejectedValueOnce({
+      code: "io",
+      message: "database locked",
+      retryable: true,
+    });
+    vi.mocked(api.getConfig).mockResolvedValue(FALLBACK_CONFIG);
+
+    await useAppStore.getState().initialize();
+
+    expect(useAppStore.getState().ready).toBe(true);
+    expect(useAppStore.getState().settingsLoaded).toBe(false);
+    const saved = await useAppStore
+      .getState()
+      .saveSettings({ sidebarVisible: false });
+    expect(saved).toBe(false);
+    expect(api.saveSettings).not.toHaveBeenCalled();
+  });
+
   it("optimistically applies and persists a settings patch", async () => {
     vi.mocked(api.saveSettings).mockImplementation(async (settings) => settings);
     const saved = await useAppStore
@@ -156,6 +176,31 @@ describe("app store", () => {
     await useAppStore.getState().saveSettings({ mediaFilter: "filesAndPictures" });
     expect(loadCreatorFilter("patreon", "1")).toMatchObject({
       mediaFilter: "filesAndPictures",
+      keywords: ["sketch"],
+    });
+  });
+
+  it("restores creator filters when a global filter save fails", async () => {
+    saveCreatorFilter("patreon", "1", {
+      audioOnly: false,
+      mediaFilter: "all",
+      hideUnavailable: false,
+      overrideGlobalKeywords: false,
+      keywords: ["sketch"],
+    });
+    vi.mocked(api.saveSettings).mockRejectedValueOnce({
+      code: "io",
+      message: "disk full",
+      retryable: false,
+    });
+
+    const saved = await useAppStore
+      .getState()
+      .saveSettings({ mediaFilter: "filesAndPictures" });
+
+    expect(saved).toBe(false);
+    expect(loadCreatorFilter("patreon", "1")).toMatchObject({
+      mediaFilter: "all",
       keywords: ["sketch"],
     });
   });

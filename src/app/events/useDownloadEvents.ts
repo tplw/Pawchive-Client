@@ -33,6 +33,10 @@ export function useDownloadEvents() {
       // when a post or playlist queues dozens of downloads.
       void queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.playlistItems() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.postAll() });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.postAttachmentsAll(),
+      });
     }).then((fn) => {
       if (disposed) fn();
       else unlistenComplete = fn;

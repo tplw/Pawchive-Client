@@ -13,7 +13,6 @@ export const queryKeys = {
     playlistId == null
       ? (["playlist-items"] as const)
       : (["playlist-items", playlistId] as const),
-  posts: () => ["posts"] as const,
   postsAll: () => ["posts"] as const,
   postsDiscover: () => ["posts", "discover"] as const,
   postsPopular: () => ["posts", "popular"] as const,
@@ -26,6 +25,7 @@ export const queryKeys = {
     postId: string,
     signature: string,
   ) => ["post-attachments", service, creatorId, postId, signature] as const,
+  postAttachmentsAll: () => ["post-attachments"] as const,
   postSummary: (service: string, creatorId: string, postId: string) =>
     ["post-summary", service, creatorId, postId] as const,
   comments: (service: string, creatorId: string, postId: string) =>
@@ -56,6 +56,8 @@ export const queryKeys = {
     ["creators", "directory", query, service, sort] as const,
   creatorsSearch: (query: string, service: string, sort: string) =>
     ["creators", "search", query, service, sort] as const,
+  creatorPicker: (query: string) =>
+    ["creators", "picker", query] as const,
   favoritesCreators: () => ["favorites", "creators"] as const,
   search: (query: string, service: string, media: readonly string[], sort: string) =>
     ["search", query, service, media, sort] as const,

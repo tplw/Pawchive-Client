@@ -18,7 +18,7 @@ pub struct AppState {
     pub cfg: PawchiveConfig,
     pub settings: Arc<RwLock<AppSettings>>,
     pub cancellations: Arc<Mutex<HashMap<String, CancellationToken>>>,
-    pub downloads: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    pub downloads: Arc<Mutex<HashMap<String, Arc<CancellationToken>>>>,
     pub download_gate: Arc<Semaphore>,
     pub http: reqwest::Client,
     pub mega: crate::infra::providers::mega::MegaResolver,

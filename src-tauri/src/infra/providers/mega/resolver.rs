@@ -20,6 +20,8 @@ const API_URL: &str = "https://g.api.mega.co.nz/cs";
 const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const DECRYPTED_TTL: Duration = Duration::from_secs(10 * 60);
 const API_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_FOLDER_NODES: usize = 10_000;
+const MAX_FOLDER_FILES: usize = 2_000;
 static NEXT_SEQUENCE: AtomicI64 = AtomicI64::new(1);
 
 fn mega_api_error(code: i64) -> AppError {
@@ -434,6 +436,28 @@ impl MegaResolver {
         Ok(file)
     }
 
+    /// Resolve fresh metadata after a failed stream. This bypasses the
+    /// 30-minute file/folder caches used by the normal resolve path.
+    pub async fn resolve_fresh(&self, raw: &str) -> AppResult<MegaFile> {
+        let decrypted = self.decrypt_link(raw).await?;
+        let raw = decrypted.as_deref().unwrap_or(raw);
+        if let Some(link) = parse_file_link(raw) {
+            let key = Self::cache_key(&link);
+            let file = fetch_file(&self.client, &link).await?;
+            self.store(key, file.clone());
+            return Ok(file);
+        }
+        let link = parse_folder_file_link(raw)
+            .ok_or_else(|| AppError::Validation("not a MEGA file link".into()))?;
+        let key = format!(
+            "{}!{}!{}",
+            link.folder_handle, link.file_handle, link.folder_key
+        );
+        let file = self.fetch_folder_file_uncached(&link).await?;
+        self.store(key, file.clone());
+        Ok(file)
+    }
+
     /// Fetch a folder child without reading the 30-minute file cache. Range
     /// streams use this when a cached CDN URL expires.
     pub async fn refresh_folder_file(&self, raw: &str) -> AppResult<MegaFile> {
@@ -449,7 +473,7 @@ impl MegaResolver {
             handle: link.folder_handle.clone(),
             key: link.folder_key.clone(),
         };
-        let files = self.list_folder(&folder).await?;
+        let files = self.list_folder_with_cache(&folder, false).await?;
         let child = files
             .into_iter()
             .find(|file| file.handle == link.file_handle)
@@ -465,12 +489,75 @@ impl MegaResolver {
         .await
     }
 
+    async fn fetch_folder_nodes(&self, link: &MegaFolderLink) -> AppResult<Vec<Value>> {
+        let mut last_error = AppError::Unavailable("MEGA did not return the folder".into());
+        for attempt in 0..3 {
+            let sequence = NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let request = self
+                .client
+                .post(self.folder_api_url.as_str())
+                .query(&[("id", sequence.to_string()), ("n", link.handle.clone())])
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .timeout(API_TIMEOUT)
+                .body(json!([{ "a": "f", "c": 1, "r": 1, "ca": 1 }]).to_string());
+            let response = request.send().await.map_err(|error| {
+                AppError::Network(crate::shared::security::network_error_message(&error))
+            })?;
+            if !response.status().is_success() {
+                return Err(AppError::Unavailable(format!(
+                    "MEGA folder request answered HTTP {}",
+                    response.status().as_u16()
+                )));
+            }
+            let value: Value = response.json().await.map_err(|error| {
+                AppError::InvalidResponse(format!("invalid MEGA folder response: {error}"))
+            })?;
+            let item = match value {
+                Value::Array(mut items) => items.drain(..).next().unwrap_or(Value::Null),
+                other => other,
+            };
+            if let Some(code) = item.as_i64() {
+                let error = mega_api_error(code);
+                if code == -3 && attempt < 2 {
+                    last_error = error;
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+                return Err(error);
+            }
+            let nodes = item
+                .get("f")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    AppError::InvalidResponse("MEGA folder response has no nodes".into())
+                })?
+                .clone();
+            if nodes.len() > MAX_FOLDER_NODES {
+                return Err(AppError::Unavailable(
+                    "this MEGA folder is too large to list".into(),
+                ));
+            }
+            return Ok(nodes);
+        }
+        Err(last_error)
+    }
+
     /// List the files inside a public MEGA folder, recursively walking any
     /// subfolders. Node keys are encrypted with their parent folder's key.
     pub async fn list_folder(&self, link: &MegaFolderLink) -> AppResult<Vec<MegaFolderFile>> {
+        self.list_folder_with_cache(link, true).await
+    }
+
+    async fn list_folder_with_cache(
+        &self,
+        link: &MegaFolderLink,
+        use_cache: bool,
+    ) -> AppResult<Vec<MegaFolderFile>> {
         let cache_key = Self::folder_cache_key(link);
-        if let Some(files) = self.cached_folder(&cache_key) {
-            return Ok(files);
+        if use_cache {
+            if let Some(files) = self.cached_folder(&cache_key) {
+                return Ok(files);
+            }
         }
         let root_key = folder_key_from_bytes(
             &decode_base64_url(&link.key)
@@ -478,38 +565,7 @@ impl MegaResolver {
         )
         .ok_or_else(|| AppError::Validation("MEGA folder key is invalid".into()))?;
 
-        let sequence = NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let request = self
-            .client
-            .post(self.folder_api_url.as_str())
-            .query(&[("id", sequence.to_string()), ("n", link.handle.clone())])
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .timeout(API_TIMEOUT)
-            .body(json!([{ "a": "f", "c": 1, "r": 1, "ca": 1 }]).to_string());
-        let response = request.send().await.map_err(|error| {
-            AppError::Network(crate::shared::security::network_error_message(&error))
-        })?;
-        if !response.status().is_success() {
-            return Err(AppError::Unavailable(format!(
-                "MEGA folder request answered HTTP {}",
-                response.status().as_u16()
-            )));
-        }
-        let value: Value = response.json().await.map_err(|error| {
-            AppError::InvalidResponse(format!("invalid MEGA folder response: {error}"))
-        })?;
-        let item = match value {
-            Value::Array(mut items) => items.drain(..).next().unwrap_or(Value::Null),
-            other => other,
-        };
-        if let Some(code) = item.as_i64() {
-            return Err(mega_api_error(code));
-        }
-        let nodes = item
-            .get("f")
-            .and_then(Value::as_array)
-            .ok_or_else(|| AppError::InvalidResponse("MEGA folder response has no nodes".into()))?
-            .clone();
+        let nodes = self.fetch_folder_nodes(link).await?;
 
         let mut folder_keys: HashMap<String, [u8; 16]> = HashMap::new();
         folder_keys.insert(link.handle.clone(), root_key);
@@ -558,6 +614,11 @@ impl MegaResolver {
                         folder_keys.entry(handle.to_string()).or_insert(child_key);
                     }
                 } else if key_bytes.len() == 32 {
+                    if files.len() >= MAX_FOLDER_FILES {
+                        return Err(AppError::Unavailable(
+                            "this MEGA folder has too many files to list".into(),
+                        ));
+                    }
                     files.push(MegaFolderFile {
                         handle: handle.to_string(),
                         key: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&key_bytes),
@@ -571,7 +632,9 @@ impl MegaResolver {
             }
             pending = next;
         }
-        self.store_folder(cache_key, files.clone());
+        if use_cache {
+            self.store_folder(cache_key, files.clone());
+        }
         Ok(files)
     }
 }

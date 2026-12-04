@@ -7,6 +7,7 @@ use crate::shared::task::blocking;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[cfg(test)]
 pub(crate) fn creator_lookup(st: &AppState, posts: &[Post]) -> HashMap<(String, String), String> {
     lookup_creator_names(&st.db, distinct_creator_keys(posts))
 }

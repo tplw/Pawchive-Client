@@ -564,6 +564,11 @@ impl PostSummary {
                 media_pending = true;
                 continue;
             }
+            // Attachment::new already validated the URL. Reuse its thumbnail
+            // instead of rebuilding one from the raw archive fields.
+            let validated_thumbnail = attachment
+                .as_ref()
+                .and_then(|attachment| attachment.thumbnail_url.clone());
             let kind = attachment
                 .map(|attachment| attachment.kind)
                 .unwrap_or_else(|| media_kind_for_file(file));
@@ -571,13 +576,7 @@ impl PostSummary {
                 kinds.push(kind);
             }
             if thumbnail_url.is_none() && kind == MediaKind::Image {
-                thumbnail_url = Some(if let Some(temp) = file.temp_url() {
-                    temp.to_string()
-                } else if file.path.starts_with("https://") {
-                    file.path.clone()
-                } else {
-                    cfg.thumbnail_url(&file.path)
-                });
+                thumbnail_url = validated_thumbnail;
             }
         }
         let excerpt_source = post

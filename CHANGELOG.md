@@ -18,6 +18,34 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A startup settings read failure can no longer be followed by a save that
+  overwrites the real settings with defaults, and a failed settings save now
+  restores the per-creator filters it briefly rewrote.
+- Downloads now reject truncated `206` ranges, empty bodies and provider HTML
+  error pages instead of marking them completed. Cancelling a queued download
+  no longer removes the retry's cancellation token, and re-adding a downloaded
+  playlist no longer creates duplicate files.
+- Download path repair only relocates completed records and never repoints a
+  record at a file already owned by another download.
+- Transcodes write to a unique temporary file and are only published after
+  ffmpeg succeeds; cache pruning and clearing skip active media and temp files.
+- The loopback media server now tells the frontend when it rebinds, so cached
+  local thumbnail URLs are refreshed after a mobile resume.
+- Provider folder walks respect size, depth, file and request limits; GoFile no
+  longer drops pending sibling folders at the depth limit, and MEGA retries a
+  busy folder request.
+- Loopback response headers reject control characters from provider metadata,
+  and API body reads are cancellable and size-capped.
+- The service filter now lists every known service instead of only Patreon and
+  Fanbox, and creator media filters handle pending cloud media consistently.
+- The player retry button is no longer covered by the controls overlay, late
+  media events cannot advance the new item, and unmuting from zero restores an
+  audible volume.
+- Blocked creators no longer leave scheduled downloads retrying forever, and
+  downloading an already-downloaded playlist skips existing files.
+- The account session file is created with owner-only permissions from the
+  start.
+
 - Downloaded and provider media no longer fail after the app sits in the
   background for a while on mobile. iOS can invalidate the app's sockets
   during a long suspension while keeping the process alive, which left the

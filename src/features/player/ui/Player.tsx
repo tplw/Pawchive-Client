@@ -416,9 +416,14 @@ export function Player() {
       }}
       onTimeUpdate={onTimeUpdate}
       onProgress={onProgress}
-      onWaiting={() => setLoading(true)}
-      onStalled={() => setLoading(true)}
+      onWaiting={() => {
+        if (loadedItemRef.current === item.id) setLoading(true);
+      }}
+      onStalled={() => {
+        if (loadedItemRef.current === item.id) setLoading(true);
+      }}
       onCanPlay={() => {
+        if (loadedItemRef.current !== item.id) return;
         setLoading(false);
         const video = videoRef.current;
         if (video && usePlayerStore.getState().playing && video.paused) {
@@ -439,6 +444,7 @@ export function Player() {
         saveProgress();
       }}
       onEnded={() => {
+        if (loadedItemRef.current !== item.id) return;
         saveProgress();
         const cacheUrl = item.downloadUrl ?? item.url;
         if (

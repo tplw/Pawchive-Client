@@ -3,7 +3,7 @@
 Phase 0 of the rebuild freezes these contracts. They must not change while code
 moves between modules.
 
-## Tauri commands (64)
+## Tauri commands (72)
 
 Settings/system: `get_settings`, `save_settings`, `get_config`,
 `check_for_update`, `open_external`, `set_status_bar_hidden`,
@@ -16,8 +16,8 @@ Creators: `sync_creators`, `get_creator_count`, `get_creator_index_status`,
 `get_creator_download_posts`, `get_similar_creators`.
 
 Posts/search: `get_recent_posts`, `get_popular_posts`, `get_post_summary`,
-`get_post`, `get_post_comments`, `get_post_revisions`, `search_all`,
-`cancel_request`.
+`get_post`, `resolve_post_attachments`, `get_post_comments`,
+`get_post_revisions`, `search_all`, `cancel_request`.
 
 Favorites: `list_favorite_creators`, `set_favorite_creator`.
 
@@ -37,7 +37,8 @@ Playback/progress: `save_progress`, `get_progress`.
 Media: `validate_media`, `resolve_media`, `get_media_size`,
 `get_image_dimensions`, `get_cached_media_url`, `cache_media`,
 `clear_media_cache`, `can_transcode`, `transcode_media`, `local_media_url`,
-`read_subtitle`.
+`read_subtitle`, `set_provider_password`, `forget_provider_password`,
+`unlock_provider_link`.
 
 `resolve_media` accepts an optional `refresh` boolean. When true it bypasses
 the short-lived provider metadata cache for that request. The player uses it
@@ -79,6 +80,7 @@ instead of resetting the missing settings to defaults. Adding a field to
 - `download://error`
 - `transcode://progress`
 - `media-cache://progress`
+- `media-server://rebound`
 - `creators://synced`
 
 Event names and payload field names stay unchanged.

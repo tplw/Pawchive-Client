@@ -1,5 +1,5 @@
 use crate::app::state::AppState;
-use crate::features::posts::summary::creator_lookup;
+use crate::features::posts::summary::creator_lookup_blocking;
 use crate::shared::config::PAGE_SIZE;
 use crate::shared::error::AppResult;
 use crate::shared::models::{MediaKind, PostSummary, SearchPage};
@@ -29,10 +29,10 @@ impl SearchService {
     ) -> AppResult<SearchPage> {
         let query = validate_search_query(&query)?;
         let sort = sort.unwrap_or_else(|| "relevance".into());
-        let service = service.filter(|s| !s.trim().is_empty());
-        if let Some(service) = service.as_deref() {
-            validate_service(service)?;
-        }
+        let service = service
+            .filter(|s| !s.trim().is_empty())
+            .map(|service| validate_service(&service))
+            .transpose()?;
         let media_filter: Vec<MediaKind> = media
             .unwrap_or_default()
             .iter()
@@ -61,7 +61,7 @@ impl SearchService {
         let mut limitations = Vec::new();
         let content_settings = self.state.settings();
         let mut filtered: Vec<PostSummary> = {
-            let names = creator_lookup(&self.state, &raw_posts);
+            let names = creator_lookup_blocking(Arc::clone(&self.state.db), &raw_posts).await;
             raw_posts
                 .iter()
                 .filter(|post| {
@@ -84,7 +84,9 @@ impl SearchService {
                         return true;
                     }
                     post.all_files_including_direct().iter().any(|file| {
-                        media_filter.contains(&crate::shared::models::media_kind_for_file(file))
+                        file.has_real_source()
+                            && media_filter
+                                .contains(&crate::shared::models::media_kind_for_file(file))
                     })
                 })
                 .map(|post| {

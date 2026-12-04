@@ -253,6 +253,23 @@ function PostDetailContent({
       "This cloud file was removed or is no longer available.",
     );
 
+  /** Shared precondition for every attachment action. */
+  const guardAttachment = (attachment: Attachment): boolean => {
+    if (attachment.unavailable) {
+      unavailableToast();
+      return false;
+    }
+    if (attachment.resolving) {
+      toast("info", "Still loading", "Waiting for the provider attachment info.");
+      return false;
+    }
+    if (attachment.locked) {
+      void unlockAttachment(attachment);
+      return false;
+    }
+    return true;
+  };
+
   const queueItemFor = (attachment: Attachment) =>
     queueItemFromAttachment(attachment, {
       title: detail?.post.title || attachment.name,
@@ -264,19 +281,7 @@ function PostDetailContent({
     });
 
   const playPost = (attachment: Attachment) => {
-    if (!detail) return;
-    if (attachment.unavailable) {
-      unavailableToast();
-      return;
-    }
-    if (attachment.resolving) {
-      toast("info", "Still loading", "Waiting for the provider attachment info.");
-      return;
-    }
-    if (attachment.locked) {
-      void unlockAttachment(attachment);
-      return;
-    }
+    if (!detail || !guardAttachment(attachment)) return;
     const entries = playable.filter(
       (entry) => !entry.locked && !entry.unavailable,
     );
@@ -292,55 +297,19 @@ function PostDetailContent({
   };
 
   const playAttachment = (attachment: Attachment) => {
-    if (!detail) return;
-    if (attachment.unavailable) {
-      unavailableToast();
-      return;
-    }
-    if (attachment.resolving) {
-      toast("info", "Still loading", "Waiting for the provider attachment info.");
-      return;
-    }
-    if (attachment.locked) {
-      void unlockAttachment(attachment);
-      return;
-    }
+    if (!detail || !guardAttachment(attachment)) return;
     // Playing one attachment must not replace the queue the user built from
     // other posts or playlists.
     enqueue([queueItemFor(attachment)], true);
   };
 
   const queueAttachment = (attachment: Attachment) => {
-    if (!detail) return;
-    if (attachment.unavailable) {
-      unavailableToast();
-      return;
-    }
-    if (attachment.resolving) {
-      toast("info", "Still loading", "Waiting for the provider attachment info.");
-      return;
-    }
-    if (attachment.locked) {
-      void unlockAttachment(attachment);
-      return;
-    }
+    if (!detail || !guardAttachment(attachment)) return;
     enqueue([queueItemFor(attachment)]);
   };
 
   const addToPlaylist = (attachment: Attachment) => {
-    if (!detail) return;
-    if (attachment.unavailable) {
-      unavailableToast();
-      return;
-    }
-    if (attachment.resolving) {
-      toast("info", "Still loading", "Waiting for the provider attachment info.");
-      return;
-    }
-    if (attachment.locked) {
-      void unlockAttachment(attachment);
-      return;
-    }
+    if (!detail || !guardAttachment(attachment)) return;
     setPlaylistItem({
       service,
       creatorId,
@@ -361,18 +330,7 @@ function PostDetailContent({
       toast("info", "Already downloaded", attachment.name);
       return;
     }
-    if (attachment.unavailable) {
-      unavailableToast();
-      return;
-    }
-    if (attachment.resolving) {
-      toast("info", "Still loading", "Waiting for the provider attachment info.");
-      return;
-    }
-    if (attachment.locked) {
-      await unlockAttachment(attachment);
-      return;
-    }
+    if (!guardAttachment(attachment)) return;
     if (attachment.previewOnly) {
       toast(
         "info",
@@ -413,18 +371,7 @@ function PostDetailContent({
   };
 
   const openFile = async (attachment: Attachment) => {
-    if (attachment.unavailable) {
-      unavailableToast();
-      return;
-    }
-    if (attachment.resolving) {
-      toast("info", "Still loading", "Waiting for the provider attachment info.");
-      return;
-    }
-    if (attachment.locked) {
-      await unlockAttachment(attachment);
-      return;
-    }
+    if (!guardAttachment(attachment)) return;
     try {
       await api.openExternal(attachment.downloadUrl ?? attachment.url);
     } catch (error) {
@@ -797,7 +744,7 @@ function PostDetailContent({
     );
   }
 
-  if (post.isError || !detail) {
+  if ((post.isError && !post.data) || !detail) {
     if (postNotFound) {
       return (
         <div className="pb-10">
@@ -927,7 +874,19 @@ function PostDetailContent({
           </div>
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
             {playable.length > 0 ? (
-              <Button variant="primary" onClick={() => playPost(playable[0])}>
+              <Button
+                variant="primary"
+                onClick={() =>
+                  playPost(
+                    playable.find(
+                      (attachment) =>
+                        !attachment.locked &&
+                        !attachment.unavailable &&
+                        !attachment.resolving,
+                    ) ?? playable[0],
+                  )
+                }
+              >
                 <Play className="h-4 w-4" fill="currentColor" /> Play media
               </Button>
             ) : null}

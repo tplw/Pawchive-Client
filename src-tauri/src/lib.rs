@@ -10,7 +10,7 @@ use infra::sqlite::Db;
 use shared::config::{NetworkSettings, PawchiveConfig};
 use shared::models::AccountSession;
 use std::sync::{Arc, Mutex, RwLock};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -167,7 +167,7 @@ pub fn run() {
             let cleanup_state = app.state::<AppState>().inner().clone();
             tauri::async_runtime::spawn(async move {
                 crate::infra::media_cache::cleanup_stale(&cache_dir).await;
-                crate::infra::media_cache::prune_cache(&cache_dir, cache_max_bytes).await;
+                crate::infra::media_cache::prune_cache(&cache_dir, cache_max_bytes, None).await;
                 // A crash mid-download leaves a truncated file under the real
                 // name. Remove it so skip-existing does not treat it as an
                 // already downloaded file.
@@ -263,12 +263,16 @@ pub fn run() {
                     return;
                 };
                 let media_server = state.media_server.clone();
+                let app = app.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     if media_server.healthy() {
                         return;
                     }
                     match media_server.restart_listener() {
-                        Ok(_) => tracing::info!("rebound the media server after resume"),
+                        Ok(base_url) => {
+                            let _ = app.emit("media-server://rebound", base_url);
+                            tracing::info!("rebound the media server after resume");
+                        }
                         Err(error) => {
                             tracing::warn!(
                                 %error,

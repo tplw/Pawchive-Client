@@ -19,6 +19,7 @@ export interface ProviderPasswordResult {
 interface PendingRequest {
   request: ProviderPasswordRequest;
   resolve: (result: ProviderPasswordResult | null) => void;
+  signal?: AbortSignal;
 }
 
 let current: PendingRequest | null = null;
@@ -66,10 +67,24 @@ export function resolveProviderPassword(
 
 function requestProviderPassword(
   request: ProviderPasswordRequest,
+  signal?: AbortSignal,
 ): Promise<ProviderPasswordResult | null> {
-  if (!listener) return Promise.resolve(null);
+  if (!listener || signal?.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
-    queue.push({ request, resolve });
+    const pending: PendingRequest = { request, resolve, signal };
+    const abort = () => {
+      const queued = queue.indexOf(pending);
+      if (queued >= 0) queue.splice(queued, 1);
+      if (current === pending) {
+        current = null;
+        resolve(null);
+        showNext();
+      } else {
+        resolve(null);
+      }
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    queue.push(pending);
     showNext();
   });
 }
@@ -125,10 +140,14 @@ export function passwordRequiredInfo(
 export async function withProviderPassword<T>(
   fallbackUrl: string,
   run: () => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
   let lastError: unknown;
   let lastUrl: string | null = null;
   for (let attempt = 0; attempt < 8; attempt += 1) {
+    if (signal?.aborted) {
+      throw new DOMException("The request was cancelled.", "AbortError");
+    }
     try {
       return await run();
     } catch (error) {
@@ -139,16 +158,22 @@ export async function withProviderPassword<T>(
       const provider = info.provider ?? providerForPasswordUrl(url);
       if (!provider) throw error;
       const isSameLink = lastUrl === url;
-      const result = await requestProviderPassword({
-        url,
-        provider,
-        message: isSameLink
-          ? "That password didn't work. If it changed, enter the new one."
-          : info.rejected
-            ? "The saved password didn't work. If it changed, enter the new one."
-            : undefined,
-      });
+      const result = await requestProviderPassword(
+        {
+          url,
+          provider,
+          message: isSameLink
+            ? "That password didn't work. If it changed, enter the new one."
+            : info.rejected
+              ? "The saved password didn't work. If it changed, enter the new one."
+              : undefined,
+        },
+        signal,
+      );
       if (!result) throw error;
+      if (signal?.aborted) {
+        throw new DOMException("The request was cancelled.", "AbortError");
+      }
       lastUrl = url;
       await api.setProviderPassword(url, result.password, result.remember);
     }

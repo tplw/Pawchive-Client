@@ -421,7 +421,10 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
               <Button
                 variant="secondary"
                 loading={download.isPending}
-                disabled={allItems.length === 0}
+                disabled={
+                  allItems.length === 0 ||
+                  allItems.every((item) => Boolean(item.localPath))
+                }
                 onClick={() => download.mutate()}
               >
                 <Download className="h-4 w-4" /> Download
@@ -565,9 +568,12 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
                           />
                         ) : null}
                         <IconButton
-                          label="Download"
+                          label={
+                            item.localPath ? "Already downloaded" : "Download"
+                          }
                           icon={Download}
                           size="sm"
+                          disabled={Boolean(item.localPath)}
                           onClick={() => downloadItem(item)}
                         />
                       </>

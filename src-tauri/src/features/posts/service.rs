@@ -94,18 +94,46 @@ fn range_page_offsets(start: i64, end: i64) -> Vec<i64> {
 /// Prefer a completed local download over the remote attachment. This also
 /// clears the provider loading marker so post detail never resolves MEGA,
 /// Proton or remote-drive metadata for a file that is already on disk.
-fn apply_local_downloads(attachments: &mut [Attachment], downloads: &[DownloadRecord]) {
+fn apply_local_downloads(
+    attachments: &mut [Attachment],
+    downloads: &[DownloadRecord],
+    download_dir: &std::path::Path,
+) {
     for attachment in attachments.iter_mut() {
-        let Some(record) = downloads
+        let record = downloads
             .iter()
             .find(|record| record.url == attachment.url || record.url == attachment.download_url)
-        else {
+            // Signed archive URLs rotate. The file name is stable within one
+            // post, so use it as a fallback when the recorded URL no longer
+            // matches the freshly signed one.
+            .or_else(|| {
+                (!attachment.name.trim().is_empty())
+                    .then(|| {
+                        downloads
+                            .iter()
+                            .find(|record| record.file_name == attachment.name)
+                    })
+                    .flatten()
+            });
+        let Some(record) = record else {
             continue;
         };
         if record.file_path.trim().is_empty() {
             continue;
         }
-        attachment.local_path = Some(record.file_path.clone());
+        // A completed row can outlive the file (deleted by the user, or an
+        // old iOS container path). Only claim a local path that still exists.
+        let recorded = std::path::Path::new(&record.file_path);
+        let local_path = if recorded.is_file() {
+            Some(record.file_path.clone())
+        } else {
+            crate::infra::downloads::relocated_download_path(download_dir, recorded)
+                .map(|path| path.to_string_lossy().to_string())
+        };
+        let Some(local_path) = local_path else {
+            continue;
+        };
+        attachment.local_path = Some(local_path);
         if !record.file_name.trim().is_empty() {
             attachment.name = record.file_name.clone();
             attachment.ext = crate::shared::security::file_extension(&record.file_name);
@@ -216,7 +244,7 @@ impl PostService {
         let downloads =
             blocking(move || db.downloads_for_post(&post_service, &post_creator, &post_id_value))
                 .await?;
-        apply_local_downloads(&mut attachments, &downloads);
+        apply_local_downloads(&mut attachments, &downloads, &self.state.download_dir());
         let creator = {
             let db = Arc::clone(&self.state.db);
             let post_service = post.service.clone();
@@ -251,13 +279,25 @@ impl PostService {
         // Public Drive, MEGA and Proton folder links are expanded into their
         // individual files so they can be played, queued and downloaded like
         // direct links.
-        attachments = crate::infra::providers::remote::expand_folders(
-            &self.state.mega,
-            &self.state.proton,
-            &self.state.remote,
-            attachments,
+        // Folder walks are network-bound and currently have no request token.
+        // Put an overall ceiling on the enrichment step so a malicious or
+        // very large share cannot hold the post open indefinitely.
+        let fallback = attachments.clone();
+        if let Ok(expanded) = tokio::time::timeout(
+            std::time::Duration::from_secs(120),
+            crate::infra::providers::remote::expand_folders(
+                &self.state.mega,
+                &self.state.proton,
+                &self.state.remote,
+                attachments,
+            ),
         )
-        .await;
+        .await
+        {
+            attachments = expanded;
+        } else {
+            attachments = fallback;
+        }
         // MEGA links hide their filename, size and media kind behind encrypted
         // attributes. Proton and the other provider links have no media
         // extension either. Resolve them now so the player queue and attachment
@@ -324,7 +364,7 @@ impl PostService {
         // Provider lookups can each take a second or two. Resolve them in
         // parallel (with a small concurrency cap) so a post full of Dropbox
         // links does not open one request at a time.
-        let gate = Arc::new(tokio::sync::Semaphore::new(4));
+        let gate = media_resolve_gate();
         let mut jobs = tokio::task::JoinSet::new();
         for (index, attachment) in attachments.iter().enumerate() {
             if attachment.locked
@@ -784,13 +824,19 @@ impl PostService {
         state: &AppState,
         items: &mut [PostSummary],
         filter: MediaFilter,
+        hide_unavailable: bool,
     ) {
-        let gate = Arc::new(tokio::sync::Semaphore::new(6));
+        let gate = media_resolve_gate();
         let mut jobs = tokio::task::JoinSet::new();
         for (index, item) in items.iter().enumerate() {
             // Files and pictures only needs details for cards that report no
             // attachments; a non-zero count is already enough to keep them.
-            if filter == MediaFilter::FilesAndPictures && item.attachment_count > 0 {
+            // Hide-unavailable still needs the detail pass to detect an
+            // imported post whose files exceeded the archive limit.
+            if filter == MediaFilter::FilesAndPictures
+                && item.attachment_count > 0
+                && !hide_unavailable
+            {
                 continue;
             }
             let state = state.clone();
@@ -867,7 +913,13 @@ impl PostService {
         // unimported previews that carry a playable direct link while keeping
         // imported over-limit posts, both contradicting the Recent feed.
         if filter != MediaFilter::All || settings.hide_unavailable_posts {
-            Self::enrich_popular_media(&self.state, &mut items, filter).await;
+            Self::enrich_popular_media(
+                &self.state,
+                &mut items,
+                filter,
+                settings.hide_unavailable_posts,
+            )
+            .await;
         }
         items.retain(|item| !crate::features::posts::filters::summary_is_hidden(item, &settings));
         Ok(PostPage {
@@ -944,12 +996,17 @@ mod tests {
             attachment("https://mega.nz/file/missing", true),
         ];
 
-        apply_local_downloads(&mut attachments, &[download(url)]);
+        let directory = tempfile::tempdir().unwrap();
+        let local_file = directory.path().join("clip.mp4");
+        std::fs::write(&local_file, b"media").unwrap();
+        let mut record = download(url);
+        record.file_path = local_file.to_string_lossy().to_string();
+        apply_local_downloads(&mut attachments, &[record], directory.path());
 
         let local = &attachments[0];
         assert_eq!(
             local.local_path.as_deref(),
-            Some("/tmp/Downloads/Ada/clip.mp4")
+            Some(local_file.to_str().unwrap())
         );
         assert_eq!(local.name, "clip.mp4");
         assert_eq!(local.kind, MediaKind::Video);

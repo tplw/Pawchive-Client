@@ -41,9 +41,11 @@ export const MediaThumbnail = memo(function MediaThumbnail({
   const [videoInView, setVideoInView] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
+  const localRetry = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
+    localRetry.current = false;
     if (!localPath) {
       setLocalUrl(null);
       setLocalState("idle");
@@ -66,6 +68,19 @@ export const MediaThumbnail = memo(function MediaThumbnail({
       cancelled = true;
     };
   }, [localPath]);
+
+  const retryLocalUrl = () => {
+    if (!localPath || localRetry.current) return false;
+    localRetry.current = true;
+    void api
+      .localMediaUrl(localPath, { fresh: true })
+      .then((url) => {
+        setLocalUrl(url);
+        setLocalState("ready");
+      })
+      .catch(() => setLocalState("failed"));
+    return true;
+  };
 
   const imageSources = [
     ...new Set(
@@ -171,7 +186,16 @@ export const MediaThumbnail = memo(function MediaThumbnail({
           className,
         )}
         onLoad={() => setImageLoaded(true)}
-        onError={() => setImageIndex((index) => index + 1)}
+        onError={() => {
+          if (
+            localUrl &&
+            imageSources[imageIndex] === localUrl &&
+            retryLocalUrl()
+          ) {
+            return;
+          }
+          setImageIndex((index) => index + 1);
+        }}
       />
     );
   }
@@ -214,7 +238,9 @@ export const MediaThumbnail = memo(function MediaThumbnail({
         }}
         onLoadedData={captureVideoFrame}
         onSeeked={captureVideoFrame}
-        onError={() => setVideoFrameFailed(true)}
+        onError={() => {
+          if (!retryLocalUrl()) setVideoFrameFailed(true);
+        }}
       />
     );
   }

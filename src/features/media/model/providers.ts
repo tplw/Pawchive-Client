@@ -1,5 +1,6 @@
 import type { MediaProvider } from "../../../shared/types";
 import { isNextcloudShareUrl } from "../../../shared/lib/providerUrls";
+import { providerForHost } from "../../../shared/lib/providerHosts";
 
 const MEGA_FILE_PATTERN =
   /^https:\/\/(?:www\.)?mega\.(?:nz|co\.nz|io)\/(?:file\/[a-z0-9_-]+#|#![a-z0-9_-]+!)/i;
@@ -32,32 +33,8 @@ export function providerForUrl(url: string): MediaProvider {
   } catch {
     return "pawchive";
   }
-  if (host === "pawchive.pw" || host.endsWith(".pawchive.pw")) {
-    return "pawchive";
-  }
-  if (/^(?:www\.)?mega\.(?:nz|co\.nz|io)$/.test(host)) {
-    return "mega";
-  }
-  if (host === "drive.proton.me" || host === "www.drive.proton.me") {
-    return "proton";
-  }
-  if (
-    host === "drive.google.com" ||
-    host === "drive.usercontent.google.com" ||
-    host === "docs.google.com"
-  ) {
-    return "googleDrive";
-  }
-  if (
-    host === "dropbox.com" ||
-    host.endsWith(".dropbox.com") ||
-    host.endsWith(".dropboxusercontent.com")
-  ) {
-    return "dropbox";
-  }
-  if (host === "gofile.io" || host.endsWith(".gofile.io")) {
-    return "gofile";
-  }
+  const known = providerForHost(host);
+  if (known) return known;
   if (isNextcloudShareUrl(url)) {
     return "nextcloud";
   }

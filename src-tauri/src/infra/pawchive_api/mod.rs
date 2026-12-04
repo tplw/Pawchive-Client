@@ -14,6 +14,48 @@ use tokio_util::sync::CancellationToken;
 
 const CACHE_MAX_ENTRIES: usize = 512;
 const MAX_HTML_BYTES: usize = 4 * 1024 * 1024;
+const MAX_JSON_BYTES: usize = 32 * 1024 * 1024;
+
+/// Read a response body with cancellation, a per-chunk timeout and a hard
+/// size cap. `Response::json()`/`text()` cannot be cancelled once headers
+/// arrive and can buffer an unbounded body.
+async fn read_body(
+    mut response: Response,
+    cancel: Option<&CancellationToken>,
+    max_bytes: usize,
+) -> AppResult<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return Err(AppError::InvalidResponse(
+            "the archive response is too large".into(),
+        ));
+    }
+    let mut body = Vec::new();
+    loop {
+        let next = match cancel {
+            Some(token) => tokio::select! {
+                _ = token.cancelled() => return Err(AppError::Cancelled),
+                chunk = tokio::time::timeout(Duration::from_secs(30), response.chunk()) => chunk,
+            },
+            None => tokio::time::timeout(Duration::from_secs(30), response.chunk()).await,
+        };
+        let chunk = next.map_err(|_| AppError::Timeout)?.map_err(|error| {
+            AppError::Network(crate::shared::security::network_error_message(&error))
+        })?;
+        let Some(chunk) = chunk else {
+            break;
+        };
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(AppError::InvalidResponse(
+                "the archive response is too large".into(),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
 
 /// Typed client for the public Pawchive API.
 ///
@@ -303,7 +345,8 @@ impl ApiClient {
             .send(Method::GET, url, cancel, timeout, false)
             .await?
             .ok_or(AppError::NotFound)?;
-        let value: serde_json::Value = response.json().await.map_err(|e| {
+        let body = read_body(response, cancel, MAX_JSON_BYTES).await?;
+        let value: serde_json::Value = serde_json::from_slice(&body).map_err(|e| {
             AppError::InvalidResponse(format!("the archive returned malformed JSON: {e}"))
         })?;
         self.cache.insert(url.to_string(), value.clone(), ttl);
@@ -323,11 +366,11 @@ impl ApiClient {
         match self.send(Method::GET, url, cancel, None, true).await? {
             None => Ok(None),
             Some(response) => {
-                let text = response.text().await.unwrap_or_default();
-                if text.trim().is_empty() {
+                let body = read_body(response, cancel, MAX_JSON_BYTES).await?;
+                if body.iter().all(|byte| byte.is_ascii_whitespace()) {
                     return Ok(None);
                 }
-                let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+                let value: serde_json::Value = serde_json::from_slice(&body).map_err(|e| {
                     AppError::InvalidResponse(format!("the archive returned malformed JSON: {e}"))
                 })?;
                 self.cache.insert(url.to_string(), value.clone(), ttl);
@@ -347,10 +390,8 @@ impl ApiClient {
             .send(Method::GET, &url, cancel, None, false)
             .await?
             .ok_or(AppError::NotFound)?;
-        let value: serde_json::Value = response.json().await.map_err(|e| {
-            AppError::InvalidResponse(format!("the archive returned malformed JSON: {e}"))
-        })?;
-        serde_json::from_value(value).map_err(|e| {
+        let body = read_body(response, cancel, MAX_JSON_BYTES).await?;
+        serde_json::from_slice(&body).map_err(|e| {
             AppError::InvalidResponse(format!("unexpected response shape from the archive: {e}"))
         })
     }

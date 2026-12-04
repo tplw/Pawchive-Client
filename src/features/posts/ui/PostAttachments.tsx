@@ -55,6 +55,8 @@ export function PostAttachments({
   if (count === 0) return null;
   return (
     <section
+      aria-disabled={disabled || undefined}
+      inert={disabled || undefined}
       className={cn(
         "mt-7",
         disabled && "pointer-events-none select-none opacity-40",

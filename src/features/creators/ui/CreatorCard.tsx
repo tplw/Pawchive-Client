@@ -45,6 +45,8 @@ export function CreatorCard({ creator }: { creator: CreatorSummary }) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.favoritesCreators() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.creators() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.creator(creator.service, creator.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.searchAll() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.creatorSimilarAll() });
     },
     onError: (error) => reportError(error, "Could not update favorite"),
   });

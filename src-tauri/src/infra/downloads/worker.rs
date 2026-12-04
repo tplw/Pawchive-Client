@@ -12,26 +12,48 @@ use tokio_util::sync::CancellationToken;
 
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Remove a worker only when the map still points at its own token. A retry can
+/// replace the token for the same download id while an older worker drains.
+fn remove_worker_token(state: &AppState, id: &str, token: &Arc<CancellationToken>) {
+    if let Ok(mut map) = state.downloads.lock() {
+        if map
+            .get(id)
+            .is_some_and(|current| Arc::ptr_eq(current, token))
+        {
+            map.remove(id);
+        }
+    }
+}
+
 pub(super) async fn run(
     state: AppState,
     app: AppHandle,
     mut record: DownloadRecord,
-    token: CancellationToken,
+    token: Arc<CancellationToken>,
 ) {
-    let _permit = match state.download_gate.acquire().await {
-        Ok(permit) => permit,
-        Err(_) => {
-            finish_error(&state, &app, &record, "download queue is closed").await;
+    let _permit = tokio::select! {
+        _ = token.cancelled() => {
+            remove_worker_token(&state, &record.id, &token);
+            super::background::download_finished(
+                &state,
+                &app,
+                super::background::DownloadOutcome::Cancelled,
+            );
             return;
         }
+        permit = state.download_gate.acquire() => match permit {
+            Ok(permit) => permit,
+            Err(_) => {
+                finish_error(&state, &app, &record, "download queue is closed").await;
+                return;
+            }
+        },
     };
 
     // Space queued downloads out; the file host rate-limits bursts.
     tokio::select! {
         _ = token.cancelled() => {
-            if let Ok(mut map) = state.downloads.lock() {
-                map.remove(&record.id);
-            }
+            remove_worker_token(&state, &record.id, &token);
             super::background::download_finished(
                 &state,
                 &app,
@@ -106,9 +128,7 @@ pub(super) async fn run(
     // Remove the worker only after its final file/DB work. Callers such as
     // `delete` and `clear_all` wait for this map entry, so removing it earlier
     // would let them race the worker's own cleanup.
-    if let Ok(mut map) = state.downloads.lock() {
-        map.remove(&record_id);
-    }
+    remove_worker_token(&state, &record_id, &token);
     let outcome = if succeeded {
         super::background::DownloadOutcome::Completed
     } else if cancelled {
@@ -205,7 +225,40 @@ async fn save_download_response(
     known_total: Option<i64>,
     token: &CancellationToken,
 ) -> AppResult<()> {
-    record.total_bytes = known_total.or_else(|| response.content_length().map(|v| v as i64));
+    let status = response.status();
+    if crate::infra::media::is_html_content_type(response.headers()) {
+        return Err(AppError::Unavailable(
+            "the file host returned a web page instead of media".into(),
+        ));
+    }
+    let range = crate::infra::media::content_range(response.headers());
+    if status == reqwest::StatusCode::PARTIAL_CONTENT {
+        let Some((start, end, total)) = range else {
+            return Err(AppError::Network(
+                "the file host returned a partial response without a valid range".into(),
+            ));
+        };
+        if start != 0 || end.saturating_add(1) != total {
+            return Err(AppError::Network(format!(
+                "the file host returned a partial range ({start}-{end}/{total})"
+            )));
+        }
+        if let Some(expected) = known_total {
+            if expected < 0 || expected as u64 != total {
+                return Err(AppError::Network(
+                    "the file host returned a range that does not match the file size".into(),
+                ));
+            }
+        }
+    }
+    record.total_bytes = known_total
+        .or_else(|| range.map(|(_, _, total)| total as i64))
+        .or_else(|| response.content_length().map(|v| v as i64));
+    if record.total_bytes == Some(0) {
+        return Err(AppError::Network(
+            "the file host returned an empty file".into(),
+        ));
+    }
     {
         let db = Arc::clone(&state.db);
         let id = record.id.clone();
@@ -254,6 +307,11 @@ async fn save_download_response(
         .map_err(|e| AppError::Io(format!("could not flush file: {e}")))?;
     // A connection can drop mid-body without surfacing an error. Treat a short
     // body as a failure so a truncated file is never marked completed.
+    if record.downloaded_bytes == 0 {
+        return Err(AppError::Network(
+            "the file host returned an empty response".into(),
+        ));
+    }
     if let Some(total) = record.total_bytes {
         if total > 0 && record.downloaded_bytes != total {
             return Err(AppError::Network(
@@ -294,13 +352,9 @@ async fn download_mega_file(
             record.downloaded_bytes = downloaded as i64;
             if last_emit.elapsed() >= Duration::from_millis(220) {
                 last_emit = Instant::now();
-                let _ = state.db.update_download(
-                    &record.id,
-                    record.downloaded_bytes,
-                    record.total_bytes,
-                    "downloading",
-                    None,
-                );
+                // Keep progress events on the UI path. The final completion
+                // write persists the authoritative byte count; doing a
+                // synchronous SQLite write here would block the async worker.
                 let _ = app.emit("download://progress", record.clone());
             }
         },
@@ -340,13 +394,6 @@ async fn download_proton_file(
             record.downloaded_bytes = downloaded as i64;
             if last_emit.elapsed() >= Duration::from_millis(220) {
                 last_emit = Instant::now();
-                let _ = state.db.update_download(
-                    &record.id,
-                    record.downloaded_bytes,
-                    record.total_bytes,
-                    "downloading",
-                    None,
-                );
                 let _ = app.emit("download://progress", record.clone());
             }
         },

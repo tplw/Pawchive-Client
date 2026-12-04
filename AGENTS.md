@@ -198,8 +198,8 @@ Frontend rules:
 - Tauri command names, argument names, camelCase DTO fields and `AppError`
   codes, messages and retryability.
 - Tauri events: `download://progress`, `download://complete`,
-  `download://error`, `transcode://progress`, `media-cache://progress` and
-  `creators://synced`.
+  `download://error`, `transcode://progress`, `media-cache://progress`,
+  `media-server://rebound` and `creators://synced`.
 - `AppError` reaches the frontend as
   `{ code, message, retryable, provider?, url?, rejected? }`.
 - Cancellable commands accept a `requestId`. In `src/shared/api.ts`, wrap them

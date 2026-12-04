@@ -19,7 +19,7 @@ export function createInitializeAction({
           api.getConfig(),
         ]);
         setGlobalMediaFilterDefault(effectiveMediaFilter(settings));
-        set({ settings, config, ready: true });
+        set({ settings, config, ready: true, settingsLoaded: true });
         void get().ensureCreatorIndex();
         if (settings.autoCheckUpdates) {
           void get().checkForUpdates({ silent: true });
@@ -44,7 +44,9 @@ export function createInitializeAction({
           })();
         }
       } catch (error) {
-        set({ ready: true });
+        // Keep the app usable, but never persist the defaults over the real
+        // settings when the initial read failed.
+        set({ ready: true, settingsLoaded: false });
         get().reportError(error, "Could not start Pawchive");
       }
     },

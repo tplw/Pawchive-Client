@@ -37,6 +37,7 @@ import {
   effectiveMediaFilter,
   exportCreatorFilters,
   importCreatorFilters,
+  parseFilterKeywords,
 } from "../../../shared/lib/creatorFilters";
 import type {
   BlockedCreator,
@@ -55,21 +56,6 @@ const ACCENT_PRESETS = [
   "#ffd166",
   "#ff8a78",
 ];
-
-function parseKeywords(value: string): string[] {
-  const seen = new Set<string>();
-  return value
-    .split(/[,\n]/)
-    .map((keyword) => keyword.trim())
-    .filter(Boolean)
-    .filter((keyword) => {
-      const key = keyword.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, 100);
-}
 
 function readBackupFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -191,7 +177,7 @@ export function SettingsPage() {
       if (Math.abs(current.volume - current.settings.volume) >= 0.001) {
         void current.saveSettings({ volume: current.volume });
       }
-      const keywords = parseKeywords(current.keywordText);
+      const keywords = parseFilterKeywords(current.keywordText);
       if (
         JSON.stringify(keywords) !==
         JSON.stringify(current.settings.hiddenKeywords ?? [])
@@ -224,7 +210,7 @@ export function SettingsPage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      const keywords = parseKeywords(keywordText);
+      const keywords = parseFilterKeywords(keywordText);
       const serialized = JSON.stringify(keywords);
       if (serialized === JSON.stringify(settings.hiddenKeywords ?? [])) {
         lastKeywordSave.current = null;
@@ -288,7 +274,7 @@ export function SettingsPage() {
       const current = {
         ...settings,
         volume,
-        hiddenKeywords: parseKeywords(keywordText),
+        hiddenKeywords: parseFilterKeywords(keywordText),
       };
       let path: string | null = null;
       if (!isMobile) {
