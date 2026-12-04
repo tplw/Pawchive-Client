@@ -36,7 +36,17 @@ const call = <T>(command: string, args?: Record<string, unknown>) =>
 // The local media server URL only changes when the app restarts. Reuse the
 // token so thumbnails, the player and image viewer do not each pay for a Tauri
 // round-trip and create a new token for the same file.
+const LOCAL_MEDIA_URL_LIMIT = 512;
 const localMediaUrls = new Map<string, Promise<string>>();
+
+function rememberLocalMediaUrl(path: string, pending: Promise<string>) {
+  localMediaUrls.set(path, pending);
+  while (localMediaUrls.size > LOCAL_MEDIA_URL_LIMIT) {
+    const first = localMediaUrls.keys().next().value;
+    if (first === undefined || first === path) break;
+    localMediaUrls.delete(first);
+  }
+}
 
 /** Drop cached loopback URLs after the media server rebinds on a new port. */
 export function clearLocalMediaUrlCache(): void {
@@ -381,14 +391,14 @@ export const api = {
     // webview failure gets a brand-new URL instead of the errored one.
     if (options?.fresh) {
       const pending = call<string>("local_media_url", { path });
-      localMediaUrls.set(path, pending);
+      rememberLocalMediaUrl(path, pending);
       pending.catch(() => localMediaUrls.delete(path));
       return pending;
     }
     const cached = localMediaUrls.get(path);
     if (cached) return cached;
     const pending = call<string>("local_media_url", { path });
-    localMediaUrls.set(path, pending);
+    rememberLocalMediaUrl(path, pending);
     pending.catch(() => localMediaUrls.delete(path));
     return pending;
   },

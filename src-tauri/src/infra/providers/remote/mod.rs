@@ -647,12 +647,18 @@ async fn probe(
             provider_label(provider)
         )));
     }
+    let range_total = crate::infra::media::content_range_total(response.headers());
+    if range_total.is_some_and(|size| size > MAX_DECLARED_MEDIA_SIZE) {
+        return Err(AppError::Unavailable(
+            "the provider declared an unsupported file size".into(),
+        ));
+    }
     let size = if status == reqwest::StatusCode::PARTIAL_CONTENT {
         // A partial response's Content-Length is only the requested byte
         // count, so the total must come from Content-Range.
-        content_range_total(response.headers())
+        range_total
     } else {
-        content_range_total(response.headers())
+        range_total
             .or_else(|| response.content_length())
             .filter(|size| *size <= MAX_DECLARED_MEDIA_SIZE)
     }
@@ -1223,11 +1229,6 @@ fn normalize_content_type(name: &str, content_type: &str) -> String {
 /// controls its own `<d:getcontentlength>`). Sizes beyond this bound are
 /// rejected at resolve time so the loopback range math can never wrap.
 const MAX_DECLARED_MEDIA_SIZE: u64 = 1 << 40;
-
-fn content_range_total(headers: &reqwest::header::HeaderMap) -> Option<u64> {
-    crate::infra::media::content_range_total(headers)
-        .filter(|total| *total <= MAX_DECLARED_MEDIA_SIZE)
-}
 
 pub fn filename_from_disposition(raw: &str) -> Option<String> {
     // RFC 5987 form takes precedence; Dropbox and Google Drive both use it

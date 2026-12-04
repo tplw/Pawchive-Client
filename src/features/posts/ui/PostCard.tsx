@@ -3,10 +3,8 @@ import {
   FileText,
   Film,
   Headphones,
-  Image as ImageIcon,
   Layers,
   LoaderCircle,
-  Music2,
   Play,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -18,22 +16,15 @@ import { navigate } from "../../../shared/lib/router";
 import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
 import { usePlayerStore } from "../../player/model/store";
+import { iconForMediaKind } from "../../../shared/lib/mediaOptions";
 import { queueItemFromAttachment } from "../../player/model/queue";
-import type { MediaKind, PostSummary } from "../../../shared/types";
+import type { PostSummary } from "../../../shared/types";
 import { Skeleton } from "../../../shared/ui";
 import {
   NotImportedBadge,
   ServiceBadge,
 } from "../../creators/ui/CreatorVisuals";
 import { ExceedsLimitBadge } from "./PostVisuals";
-
-const KIND_ICONS: Record<MediaKind, typeof ImageIcon> = {
-  image: ImageIcon,
-  video: Film,
-  audio: Music2,
-  document: FileText,
-  other: Layers,
-};
 
 export function PostCard({
   post,
@@ -239,7 +230,7 @@ export function PostCard({
     <div className="flex items-center gap-1.5">
       {kinds.length > 0 ? (
         kinds.slice(0, 3).map((kind) => {
-          const Icon = KIND_ICONS[kind] ?? FileText;
+          const Icon = iconForMediaKind(kind);
           return (
             <span
               key={kind}

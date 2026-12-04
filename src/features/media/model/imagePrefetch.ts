@@ -1,10 +1,24 @@
+const PREFETCH_LIMIT = 256;
 const prefetchedImages = new Set<string>();
 const cachedImages = new Map<string, string>();
 const pendingCachedImages = new Map<string, Promise<string>>();
 
+function trim<T>(values: {
+  size: number;
+  keys(): IterableIterator<T>;
+  delete(key: T): unknown;
+}) {
+  while (values.size > PREFETCH_LIMIT) {
+    const first = values.keys().next().value;
+    if (first === undefined) break;
+    values.delete(first);
+  }
+}
+
 /** Mark a full image as loaded and ready for the viewer's image element. */
 export function markImagePrefetched(url: string): void {
   prefetchedImages.add(url);
+  trim(prefetchedImages);
 }
 
 export function isImagePrefetched(url: string): boolean {
@@ -22,6 +36,7 @@ export function markCachedImagePrefetched(
   localUrl: string,
 ): void {
   cachedImages.set(url, localUrl);
+  trim(cachedImages);
 }
 
 export function cachedImagePrefetched(url: string): string | null {
@@ -44,9 +59,11 @@ export function trackCachedImagePrefetch(
 ): void {
   if (cachedImages.has(url) || pendingCachedImages.has(url)) return;
   pendingCachedImages.set(url, promise);
+  trim(pendingCachedImages);
   void promise
     .then((localUrl) => {
       cachedImages.set(url, localUrl);
+      trim(cachedImages);
       pendingCachedImages.delete(url);
     })
     .catch(() => {

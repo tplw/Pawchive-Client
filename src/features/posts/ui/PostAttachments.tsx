@@ -3,27 +3,17 @@ import {
   Download,
   ExternalLink,
   FileText,
-  Film,
-  Headphones,
-  Image as ImageIcon,
   ListMusic,
   ListPlus,
   LoaderCircle,
   Lock,
 } from "lucide-react";
-import type { Attachment, MediaKind } from "../../../shared/types";
+import type { Attachment } from "../../../shared/types";
 import { cn } from "../../../shared/lib/format";
 import { Badge, IconButton, SectionHeader } from "../../../shared/ui";
 import { MediaThumbnail } from "../../media/ui/MediaThumbnail";
 import { AttachmentMeta } from "./AttachmentMeta";
-
-const KIND_ICON: Record<MediaKind, typeof ImageIcon> = {
-  image: ImageIcon,
-  video: Film,
-  audio: Headphones,
-  document: FileText,
-  other: FileText,
-};
+import { iconForMediaKind } from "../../../shared/lib/mediaOptions";
 
 export function PostAttachments({
   count,
@@ -166,7 +156,7 @@ export function PostAttachments({
                 ? LoaderCircle
                 : attachment.locked
                   ? Lock
-                  : KIND_ICON[attachment.kind];
+                  : iconForMediaKind(attachment.kind);
             return (
               <div
                 key={attachment.path}

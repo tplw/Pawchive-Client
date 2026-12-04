@@ -255,7 +255,10 @@ impl ApiClient {
                         self.backoff(attempt, cancel).await?;
                         continue;
                     }
-                    let body = response.text().await.unwrap_or_default();
+                    let body = read_body(response, cancel, MAX_HTML_BYTES)
+                        .await
+                        .map(|body| String::from_utf8_lossy(&body).into_owned())
+                        .unwrap_or_default();
                     let message =
                         extract_error(&body).unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
                     if status == StatusCode::BAD_REQUEST {

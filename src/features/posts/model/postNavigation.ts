@@ -6,6 +6,7 @@ interface PostFeed {
   hasMore: boolean;
 }
 
+const FEED_LIMIT = 100;
 const feeds = new Map<string, PostFeed>();
 
 interface ActivePostFeed {
@@ -96,6 +97,11 @@ export function rememberPostFeed({
     allIds: new Set(all.map((post) => post.id)),
     hasMore,
   });
+  while (feeds.size > FEED_LIMIT) {
+    const first = feeds.keys().next().value;
+    if (first === undefined) break;
+    feeds.delete(first);
+  }
   rememberActivePostFeed(visible, hasMore);
 }
 

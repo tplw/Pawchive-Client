@@ -4,17 +4,27 @@ import { cn, formatBytes, MEDIA_PROVIDER_LABELS } from "../../../shared/lib/form
 import { needsMediaResolution } from "../../player/model/queue";
 import type { Attachment } from "../../../shared/types";
 
+const CACHE_LIMIT = 512;
 const mediaSizeCache = new Map<string, Promise<number | null>>();
 const resolutionCache = new Map<
   string,
   { width: number; height: number } | null
 >();
 
+function trimCache<T>(cache: Map<string, T>) {
+  while (cache.size > CACHE_LIMIT) {
+    const first = cache.keys().next().value;
+    if (first === undefined) break;
+    cache.delete(first);
+  }
+}
+
 function mediaSize(url: string): Promise<number | null> {
   const cached = mediaSizeCache.get(url);
   if (cached) return cached;
   const pending = api.getMediaSize(url).catch(() => null);
   mediaSizeCache.set(url, pending);
+  trimCache(mediaSizeCache);
   return pending;
 }
 
@@ -112,6 +122,7 @@ export function AttachmentMeta({
             .catch(() => null);
     void load.then((value) => {
       resolutionCache.set(key, value);
+      trimCache(resolutionCache);
       if (!cancelled) setResolution(value);
     });
     return () => {

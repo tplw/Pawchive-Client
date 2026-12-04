@@ -14,6 +14,12 @@ export interface MediaKindOption {
   icon: LucideIcon;
 }
 
+export function iconForMediaKind(kind: MediaKind): LucideIcon {
+  return (
+    MEDIA_KIND_OPTIONS.find((option) => option.kind === kind)?.icon ?? FileText
+  );
+}
+
 export const MEDIA_KIND_OPTIONS: MediaKindOption[] = (
   ["image", "video", "audio", "document", "other"] as MediaKind[]
 ).map((kind) => ({
