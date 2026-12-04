@@ -49,6 +49,9 @@ export const PostCard = memo(function PostCard({
 });
 
 function EnrichedPostCard({ post }: { post: PostSummary }) {
+  const hideUnavailable = useAppStore(
+    (state) => state.settings.hideUnavailablePosts,
+  );
   const { ref: cardRef, inView } = useInView<HTMLElement>();
   const mediaInfo = useQuery({
     queryKey: queryKeys.postSummary(post.service, post.user, post.id),
@@ -61,6 +64,11 @@ function EnrichedPostCard({ post }: { post: PostSummary }) {
     enabled: inView,
     staleTime: 300_000,
   });
+  if (hideUnavailable && mediaInfo.data?.unavailable) {
+    // The Popular page now returns before enriching every card; hide the
+    // unavailable ones as their summaries resolve instead of blocking the page.
+    return null;
+  }
   const displayPost = mediaInfo.data
     ? {
         ...post,

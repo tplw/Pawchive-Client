@@ -901,11 +901,13 @@ impl PostService {
         let has_more = items.len() as i64 >= PAGE_SIZE;
         let settings = self.state.settings();
         let filter = settings.effective_media_filter();
-        // The unavailable-post filter needs per-attachment media kinds, which
-        // only enrichment computes. Without it, hide-unavailable hides
-        // unimported previews that carry a playable direct link while keeping
-        // imported over-limit posts, both contradicting the Recent feed.
-        if filter != MediaFilter::All || settings.hide_unavailable_posts {
+        // Files-only needs the real kinds before it can filter. Files and
+        // pictures can be decided from the attachment count on the card.
+        // Hide-unavailable is applied lazily by the card once it resolves its
+        // summary, so a page does not block on one full post request per card.
+        if filter == MediaFilter::FilesOnly
+            || (filter == MediaFilter::All && settings.hide_unavailable_posts)
+        {
             Self::enrich_popular_media(
                 &self.state,
                 &mut items,

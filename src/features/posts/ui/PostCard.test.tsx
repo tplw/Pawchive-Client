@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../shared/api";
 import { DEFAULT_SETTINGS } from "../../../shared/lib/constants";
@@ -109,6 +109,42 @@ describe("post card media state", () => {
     try {
       renderCard({ ...basePost, attachmentCount: 1, mediaKinds: [] }, true);
       expect(observe).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("hides an unavailable popular card once its summary resolves", async () => {
+    let callback: IntersectionObserverCallback | undefined;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      vi.fn().mockImplementation((next: IntersectionObserverCallback) => {
+        callback = next;
+        return { observe: vi.fn(), disconnect: vi.fn(), unobserve: vi.fn() };
+      }),
+    );
+    vi.mocked(api.getPostSummary).mockResolvedValue({
+      ...basePost,
+      unavailable: true,
+    });
+    useAppStore.setState({
+      settings: { ...DEFAULT_SETTINGS, hideUnavailablePosts: true },
+    });
+    try {
+      const { container } = renderCard(
+        { ...basePost, attachmentCount: 1, mediaKinds: [] },
+        true,
+      );
+      expect(container.querySelector("article")).not.toBeNull();
+      act(() =>
+        callback?.(
+          [{ isIntersecting: true } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        ),
+      );
+      await waitFor(() =>
+        expect(container.querySelector("article")).toBeNull(),
+      );
     } finally {
       vi.unstubAllGlobals();
     }
