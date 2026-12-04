@@ -34,13 +34,13 @@ const basePost: PostSummary = {
   unavailable: false,
 };
 
-function renderCard(post: PostSummary) {
+function renderCard(post: PostSummary, enrichMedia = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <PostCard post={post} />
+      <PostCard post={post} enrichMedia={enrichMedia} />
     </QueryClientProvider>,
   );
 }
@@ -76,5 +76,41 @@ describe("post card media state", () => {
     ).toBeInTheDocument();
     expect(screen.getByTitle("cloud drive")).toBeInTheDocument();
     expect(api.getPostSummary).not.toHaveBeenCalled();
+  });
+
+  it("does not create an observer for ordinary cards", () => {
+    const observe = vi.fn();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      vi.fn().mockImplementation(() => ({
+        observe,
+        disconnect: vi.fn(),
+        unobserve: vi.fn(),
+      })),
+    );
+    try {
+      renderCard(basePost);
+      expect(observe).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("creates the enrichment observer only for unresolved popular cards", () => {
+    const observe = vi.fn();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      vi.fn().mockImplementation(() => ({
+        observe,
+        disconnect: vi.fn(),
+        unobserve: vi.fn(),
+      })),
+    );
+    try {
+      renderCard({ ...basePost, attachmentCount: 1, mediaKinds: [] }, true);
+      expect(observe).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

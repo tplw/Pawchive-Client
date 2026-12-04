@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Users } from "lucide-react";
 import { creatorNameLooksAsmr, loadCreatorFilter } from "../../../shared/lib/creatorFilters";
 import { cn, formatRelative, shortNumber } from "../../../shared/lib/format";
@@ -15,7 +16,15 @@ import {
   ServiceBadge,
 } from "./CreatorVisuals";
 
-export function CreatorCard({ creator }: { creator: CreatorSummary }) {
+export const CreatorCard = memo(function CreatorCard({
+  creator,
+}: {
+  creator: CreatorSummary;
+}) {
+  return <CreatorCardBody creator={creator} />;
+});
+
+function CreatorCardBody({ creator }: { creator: CreatorSummary }) {
   const cardSize = useAppStore((state) => state.settings.postCardSize);
   const hideSourceTags = useAppStore((state) => state.settings.hideSourceTags);
   const showCreatorUpdated = useAppStore(

@@ -7,7 +7,7 @@ import {
   LoaderCircle,
   Play,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import { queryKeys } from "../../../shared/query/keys";
 import { cn, formatDate } from "../../../shared/lib/format";
 import { activate } from "../../../shared/lib/a11y";
@@ -26,34 +26,30 @@ import {
 } from "../../creators/ui/CreatorVisuals";
 import { ExceedsLimitBadge } from "./PostVisuals";
 
-export function PostCard({
+/**
+ * Normal cards never create an IntersectionObserver or a query observer.
+ * Only the Popular feed's unresolved cards use the enrichment child.
+ */
+export const PostCard = memo(function PostCard({
   post,
   enrichMedia = false,
 }: {
   post: PostSummary;
   enrichMedia?: boolean;
 }) {
-  const [imageFailed, setImageFailed] = useState(false);
-  const [imageLoaded, setImageLoaded] = useState(false);
-  const imageRef = useRef<HTMLImageElement>(null);
-  const cardSize = useAppStore((state) => state.settings.postCardSize);
-  const hideFileTags = useAppStore((state) => state.settings.hideFileTags);
-  const hideSourceTags = useAppStore((state) => state.settings.hideSourceTags);
-  const hidePostPlayButton = useAppStore(
-    (state) => state.settings.hidePostPlayButton,
-  );
-  const { ref: cardRef, inView } = useInView<HTMLElement>();
-  const queryClient = useQueryClient();
-  const enqueue = usePlayerStore((state) => state.enqueue);
-  const toast = useAppStore((state) => state.toast);
-  const reportError = useAppStore((state) => state.reportError);
-  const [startingPlayback, setStartingPlayback] = useState(false);
-
-  const needsEnrichment = Boolean(
+  const needsEnrichment =
     post.attachmentCount > 0 &&
-      enrichMedia &&
-      (post.mediaKinds?.length ?? 0) === 0,
+    enrichMedia &&
+    (post.mediaKinds?.length ?? 0) === 0;
+  return needsEnrichment ? (
+    <EnrichedPostCard post={post} />
+  ) : (
+    <PostCardBody post={post} />
   );
+});
+
+function EnrichedPostCard({ post }: { post: PostSummary }) {
+  const { ref: cardRef, inView } = useInView<HTMLElement>();
   const mediaInfo = useQuery({
     queryKey: queryKeys.postSummary(post.service, post.user, post.id),
     queryFn: () =>
@@ -62,7 +58,7 @@ export function PostCard({
         creatorId: post.user,
         postId: post.id,
       }),
-    enabled: needsEnrichment && inView,
+    enabled: inView,
     staleTime: 300_000,
   });
   const displayPost = mediaInfo.data
@@ -74,9 +70,34 @@ export function PostCard({
         hasCloudLinks: mediaInfo.data.hasCloudLinks ?? post.hasCloudLinks,
       }
     : post;
-  const kinds = displayPost.mediaKinds ?? [];
-  const attachmentCount = displayPost.attachmentCount;
-  const hasCloudLinks = displayPost.hasCloudLinks === true;
+  return <PostCardBody post={displayPost} cardRef={cardRef} />;
+}
+
+function PostCardBody({
+  post,
+  cardRef,
+}: {
+  post: PostSummary;
+  cardRef?: RefObject<HTMLElement | null>;
+}) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const cardSize = useAppStore((state) => state.settings.postCardSize);
+  const hideFileTags = useAppStore((state) => state.settings.hideFileTags);
+  const hideSourceTags = useAppStore((state) => state.settings.hideSourceTags);
+  const hidePostPlayButton = useAppStore(
+    (state) => state.settings.hidePostPlayButton,
+  );
+  const queryClient = useQueryClient();
+  const enqueue = usePlayerStore((state) => state.enqueue);
+  const toast = useAppStore((state) => state.toast);
+  const reportError = useAppStore((state) => state.reportError);
+  const [startingPlayback, setStartingPlayback] = useState(false);
+
+  const kinds = post.mediaKinds ?? [];
+  const attachmentCount = post.attachmentCount;
+  const hasCloudLinks = post.hasCloudLinks === true;
 
   useEffect(() => {
     setImageLoaded(false);
