@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CreatorFilter, PostSummary } from "../types";
 import {
-  applyMediaFilterToCreators,
   creatorFilterActive,
   autoComicModeForCreator,
   detectAsmrCreator,
@@ -12,7 +11,6 @@ import {
   parseFilterKeywords,
   postMatchesCreatorFilter,
   saveCreatorFilter,
-  setGlobalMediaFilterDefault,
 } from "./creatorFilters";
 
 function post(overrides: Partial<PostSummary> = {}): PostSummary {
@@ -48,7 +46,22 @@ describe("creator filters", () => {
     };
     expect(postMatchesCreatorFilter(post(), filter)).toBe(false);
     expect(
+      postMatchesCreatorFilter(
+        post({ mediaKinds: [], mediaPending: true }),
+        filter,
+      ),
+    ).toBe(false);
+    expect(
+      postMatchesCreatorFilter(post({ mediaKinds: ["video"], mediaPending: true }), filter),
+    ).toBe(false);
+    expect(
       postMatchesCreatorFilter(post({ mediaKinds: ["audio"] }), filter),
+    ).toBe(true);
+    expect(
+      postMatchesCreatorFilter(
+        post({ mediaKinds: ["audio"], mediaPending: true }),
+        filter,
+      ),
     ).toBe(true);
     expect(
       postMatchesCreatorFilter(
@@ -146,61 +159,48 @@ describe("creator filters", () => {
   });
 });
 
-describe("global media filter setting", () => {
+describe("creator filter inheritance", () => {
   beforeEach(() => {
     window.localStorage.clear();
-    setGlobalMediaFilterDefault("all");
   });
 
-  it("defaults creators without a saved filter to the global value", () => {
-    setGlobalMediaFilterDefault("filesAndPictures");
-    expect(loadCreatorFilter("patreon", "1").mediaFilter).toBe(
-      "filesAndPictures",
-    );
+  it("leaves Post media and Hide unavailable on the main settings", () => {
+    const filter = loadCreatorFilter("patreon", "1");
+    expect(filter.mediaFilterOverride).toBeUndefined();
+    expect(filter.hideUnavailableOverride).toBeUndefined();
   });
 
-  it("applies the global filter to every saved creator filter", () => {
+  it("persists explicit media and unavailable overrides", () => {
     saveCreatorFilter("patreon", "1", {
       audioOnly: false,
-      mediaFilter: "all" as const,
-      hideUnavailable: false,
-      overrideGlobalKeywords: false,
-      keywords: ["sketch"],
-    });
-    saveCreatorFilter("patreon", "2", {
-      audioOnly: true,
-      mediaFilter: "all" as const,
-      hideUnavailable: false,
+      mediaFilter: "filesOnly",
+      hideUnavailable: true,
+      mediaFilterOverride: true,
+      hideUnavailableOverride: true,
       overrideGlobalKeywords: false,
       keywords: [],
     });
 
-    applyMediaFilterToCreators("filesOnly");
-
-    expect(loadCreatorFilter("patreon", "1")).toMatchObject({
-      mediaFilter: "filesOnly" as const,
-      keywords: ["sketch"],
-    });
-    expect(loadCreatorFilter("patreon", "2")).toMatchObject({
-      mediaFilter: "filesOnly" as const,
-      audioOnly: true,
-    });
-    expect(loadCreatorFilter("patreon", "3").mediaFilter).toBe("filesOnly");
+    const filter = loadCreatorFilter("patreon", "1");
+    expect(filter.mediaFilter).toBe("filesOnly");
+    expect(filter.mediaFilterOverride).toBe(true);
+    expect(filter.hideUnavailable).toBe(true);
+    expect(filter.hideUnavailableOverride).toBe(true);
+    expect(creatorFilterActive(filter)).toBe(true);
   });
 
-  it("persists an explicit per-creator override after the global filter", () => {
-    applyMediaFilterToCreators("filesOnly");
+  it("does not treat legacy values as overrides", () => {
     saveCreatorFilter("patreon", "1", {
       audioOnly: false,
-      mediaFilter: "all" as const,
-      hideUnavailable: false,
+      mediaFilter: "filesOnly",
+      hideUnavailable: true,
       overrideGlobalKeywords: false,
       keywords: [],
     });
-    expect(loadCreatorFilter("patreon", "1").mediaFilter).toBe("all");
 
-    applyMediaFilterToCreators("all");
-    expect(loadCreatorFilter("patreon", "1").mediaFilter).toBe("all");
+    const filter = loadCreatorFilter("patreon", "1");
+    expect(filter.mediaFilterOverride).toBeUndefined();
+    expect(filter.hideUnavailableOverride).toBeUndefined();
   });
 
   it("persists a comic first-image override", () => {
@@ -253,6 +253,42 @@ describe("global media filter setting", () => {
     expect(autoComicModeForCreator("patreon", "autoComic", false)).toBe(true);
   });
 
+  it("persists a per-creator cloud drive override", () => {
+    window.localStorage.removeItem("pawchive-creator-filter:patreon:cloud");
+
+    saveCreatorFilter(
+      "patreon",
+      "cloud",
+      creatorFilter({ fetchDriveInfo: false }),
+    );
+    expect(loadCreatorFilter("patreon", "cloud").fetchDriveInfo).toBe(false);
+    expect(creatorFilterActive(creatorFilter({ fetchDriveInfo: false }))).toBe(
+      true,
+    );
+
+    saveCreatorFilter(
+      "patreon",
+      "cloud",
+      creatorFilter({ fetchDriveInfo: true }),
+    );
+    expect(loadCreatorFilter("patreon", "cloud").fetchDriveInfo).toBe(true);
+  });
+
+  it("persists a show-filtered-posts override", () => {
+    window.localStorage.removeItem("pawchive-creator-filter:patreon:gray");
+
+    saveCreatorFilter(
+      "patreon",
+      "gray",
+      creatorFilter({ showFilteredPosts: false }),
+    );
+
+    expect(loadCreatorFilter("patreon", "gray").showFilteredPosts).toBe(false);
+    expect(
+      creatorFilterActive(creatorFilter({ showFilteredPosts: false })),
+    ).toBe(true);
+  });
+
   it("matches files-and-pictures and files-only modes", () => {
     const filesAndPictures = {
       audioOnly: false,
@@ -291,7 +327,6 @@ function creatorFilter(overrides: Partial<CreatorFilter> = {}): CreatorFilter {
 describe("creator filter backups", () => {
   beforeEach(() => {
     window.localStorage.clear();
-    setGlobalMediaFilterDefault("all");
   });
 
   it("exports every saved filter and skips malformed entries", () => {
@@ -348,7 +383,6 @@ describe("creator filter backups", () => {
     const exported = exportCreatorFilters();
 
     window.localStorage.clear();
-    setGlobalMediaFilterDefault("all");
     expect(importCreatorFilters(exported)).toBe(2);
 
     expect(loadCreatorFilter("patreon", "1")).toMatchObject({

@@ -229,11 +229,13 @@ export const api = {
     service: string;
     creatorId: string;
     postId: string;
+    resolveDriveInfo?: boolean;
   }) =>
     call<PostSummary>("get_post_summary", {
       service: params.service,
       creatorId: params.creatorId,
       postId: params.postId,
+      resolveDriveInfo: params.resolveDriveInfo,
     }),
   getPost: (params: {
     service: string;

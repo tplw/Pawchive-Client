@@ -28,6 +28,8 @@ export const queryKeys = {
   postAttachmentsAll: () => ["post-attachments"] as const,
   postSummary: (service: string, creatorId: string, postId: string) =>
     ["post-summary", service, creatorId, postId] as const,
+  resolvedPostSummary: (service: string, creatorId: string, postId: string) =>
+    ["post-summary", service, creatorId, postId, "resolved"] as const,
   comments: (service: string, creatorId: string, postId: string) =>
     ["comments", service, creatorId, postId] as const,
   revisions: (service: string, creatorId: string, postId: string) =>
@@ -44,7 +46,12 @@ export const queryKeys = {
   creatorSimilar: (service: string, creatorId: string) =>
     ["creator-similar", service, creatorId] as const,
   creatorSimilarAll: () => ["creator-similar"] as const,
-  creatorPosts: (service: string, creatorId: string, query: string, sort: "newest" | "oldest" = "newest") =>
+  creatorPosts: (
+    service: string,
+    creatorId: string,
+    query: string,
+    sort: "newest" | "oldest" = "newest",
+  ) =>
     sort === "newest"
       ? (["creator-posts", service, creatorId, query] as const)
       : (["creator-posts", service, creatorId, query, sort] as const),

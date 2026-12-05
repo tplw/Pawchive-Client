@@ -194,6 +194,76 @@ describe("post detail", () => {
     expect(screen.queryByText("loading provider info…")).not.toBeInTheDocument();
   });
 
+  it("keeps cloud attachments usable on an unimported post", async () => {
+    vi.mocked(api.getPost).mockResolvedValue({
+      post: {
+        id: "99",
+        user: "7",
+        service: "fanbox",
+        title: "Preview post",
+        content: "<p>Not archived yet</p>",
+        embed: {},
+        shared_file: false,
+        added: 1700000000,
+        published: 1700000000,
+        edited: null,
+        file: null,
+        attachments: [],
+        next: null,
+        prev: null,
+        origin: "kemono",
+      },
+      attachments: [
+        {
+          name: "archive.jpg",
+          path: "/aa/bb/archive.jpg",
+          url: "https://file.pawchive.pw/data/aa/bb/archive.jpg",
+          thumbnailUrl: null,
+          kind: "image",
+          provider: "pawchive",
+          ext: "jpg",
+          previewOnly: false,
+        },
+        {
+          name: "archive.mp4",
+          path: "/aa/bb/archive.mp4",
+          url: "https://file.pawchive.pw/data/aa/bb/archive.mp4",
+          thumbnailUrl: null,
+          kind: "video",
+          provider: "pawchive",
+          ext: "mp4",
+          previewOnly: false,
+        },
+        {
+          name: "drive.mp4",
+          path: "https://drive.google.com/file/d/abc/view",
+          url: "https://drive.google.com/file/d/abc/view",
+          thumbnailUrl: null,
+          kind: "video",
+          provider: "googleDrive",
+          ext: "mp4",
+          previewOnly: false,
+        },
+      ],
+      creator: { id: "7", name: "Grace Hopper", service: "fanbox" },
+      next: null,
+      prev: null,
+    } as unknown as PostDetail);
+
+    wrapper(<PostDetailPage service="fanbox" creatorId="7" postId="99" />);
+    expect(await screen.findByText("Preview post")).toBeInTheDocument();
+    expect(
+      screen.getByText("archive.jpg").closest("[data-disabled]"),
+    ).toBeNull();
+    expect(
+      screen.getByText("archive.mp4").closest("[data-disabled]"),
+    ).toHaveAttribute("data-disabled", "true");
+    expect(screen.getByText("drive.mp4").closest("[data-disabled]")).toBeNull();
+    expect(screen.getByLabelText("Download archive.jpg")).toBeInTheDocument();
+    expect(screen.getByLabelText("Download")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play media" })).toBeInTheDocument();
+  });
+
   it("warns when files exceeded the archive size limit", async () => {
     vi.mocked(api.getPost).mockResolvedValue({
       post: {

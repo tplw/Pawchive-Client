@@ -80,6 +80,64 @@ describe("locked post attachments", () => {
     ).toHaveAttribute("data-unavailable", "true");
   });
 
+  it("keeps images and other providers active when Pawchive files are blocked", () => {
+    const archive: Attachment = {
+      ...locked,
+      name: "archive.mp4",
+      path: "/aa/bb/archive.mp4",
+      url: "https://file.pawchive.pw/data/aa/bb/archive.mp4",
+      kind: "video",
+      provider: "pawchive",
+      locked: false,
+    };
+    const archiveImage: Attachment = {
+      ...archive,
+      name: "archive.jpg",
+      path: "/aa/bb/archive.jpg",
+      url: "https://file.pawchive.pw/data/aa/bb/archive.jpg",
+      kind: "image",
+      ext: "jpg",
+    };
+    const drive: Attachment = {
+      ...locked,
+      name: "drive.mp4",
+      path: "https://drive.google.com/file/d/abc/view",
+      url: "https://drive.google.com/file/d/abc/view",
+      kind: "video",
+      provider: "googleDrive",
+      locked: false,
+    };
+    render(
+      <PostAttachments
+        count={3}
+        images={[archiveImage]}
+        playable={[archive, drive]}
+        documents={[]}
+        disabled={false}
+        isAttachmentDisabled={(attachment) =>
+          attachment.provider === "pawchive" && attachment.kind !== "image"
+        }
+        onViewImage={() => undefined}
+        onPlay={() => undefined}
+        onQueue={() => undefined}
+        onAddToPlaylist={() => undefined}
+        onDownload={() => undefined}
+        onOpenFile={() => undefined}
+        onUnlock={() => undefined}
+      />,
+    );
+
+    expect(
+      screen.getByText("archive.mp4").closest("[data-disabled]"),
+    ).toHaveAttribute("data-disabled", "true");
+    expect(screen.getByText("drive.mp4").closest("[data-disabled]")).toBeNull();
+    expect(
+      screen.getByText("archive.jpg").closest("[data-disabled]"),
+    ).toBeNull();
+    expect(screen.getByLabelText("Download archive.jpg")).toBeInTheDocument();
+    expect(screen.getByLabelText("Download")).toBeInTheDocument();
+  });
+
   it("shows a loading state while provider metadata is resolving", () => {
     const onUnlock = vi.fn();
     render(

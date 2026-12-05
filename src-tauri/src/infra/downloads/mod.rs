@@ -771,6 +771,7 @@ mod tests {
             app_data_dir: std::env::temp_dir(),
             default_download_dir: std::env::temp_dir(),
             media_server: crate::infra::local_http::LocalMediaServer::test_instance(),
+            post_media_cache: Arc::new(Default::default()),
             account: Arc::new(RwLock::new(None)),
         };
         let record = DownloadRecord {
@@ -845,6 +846,7 @@ mod tests {
             app_data_dir: std::env::temp_dir(),
             default_download_dir: dir.path().to_path_buf(),
             media_server: crate::infra::local_http::LocalMediaServer::test_instance(),
+            post_media_cache: Arc::new(Default::default()),
             account: Arc::new(RwLock::new(None)),
         };
 
@@ -949,6 +951,7 @@ mod tests {
             app_data_dir: dir.path().to_path_buf(),
             default_download_dir: dir.path().to_path_buf(),
             media_server: crate::infra::local_http::LocalMediaServer::test_instance(),
+            post_media_cache: Arc::new(Default::default()),
             account: Arc::new(RwLock::new(None)),
         };
         let record = |id: &str, path: &Path, status: &str| DownloadRecord {

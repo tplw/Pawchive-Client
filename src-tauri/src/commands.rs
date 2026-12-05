@@ -288,9 +288,15 @@ pub async fn get_post_summary(
     service: String,
     creator_id: String,
     post_id: String,
+    resolve_drive_info: Option<bool>,
 ) -> AppResult<PostSummary> {
     PostService::new(st(&state))
-        .summary(&service, &creator_id, &post_id)
+        .summary(
+            &service,
+            &creator_id,
+            &post_id,
+            resolve_drive_info.unwrap_or(false),
+        )
         .await
 }
 
@@ -828,6 +834,7 @@ mod tests {
             app_data_dir: std::env::temp_dir(),
             default_download_dir: std::env::temp_dir(),
             media_server: crate::infra::local_http::LocalMediaServer::test_instance(),
+            post_media_cache: Arc::new(Default::default()),
             account: Arc::new(RwLock::new(None)),
         }
     }
@@ -887,6 +894,52 @@ mod tests {
         };
         let page = build_post_page(&state, vec![post.clone()], 0, false).unwrap();
         assert!(page.items.is_empty());
+
+        let creator_page = build_post_page(&state, vec![post], 0, true).unwrap();
+        assert_eq!(creator_page.items.len(), 1);
+    }
+
+    #[test]
+    fn general_feeds_mark_filtered_posts_when_enabled() {
+        let state = test_state(AppSettings {
+            media_filter: crate::shared::models::MediaFilter::FilesOnly,
+            ..Default::default()
+        });
+        let post = Post {
+            id: "1".into(),
+            user: "2".into(),
+            service: "patreon".into(),
+            title: "Text only".into(),
+            ..Default::default()
+        };
+
+        let hidden = build_post_page(&state, vec![post.clone()], 0, false).unwrap();
+        assert!(hidden.items.is_empty());
+
+        state.settings.write().unwrap().show_filtered_posts =
+            crate::shared::models::FilteredPostDisplay::General;
+        let visible = build_post_page(&state, vec![post], 0, false).unwrap();
+        assert_eq!(visible.items.len(), 1);
+        assert!(visible.items[0].filtered_out);
+    }
+
+    #[test]
+    fn creator_pages_leave_media_and_unavailable_filters_to_the_client() {
+        let state = test_state(AppSettings {
+            media_filter: crate::shared::models::MediaFilter::FilesOnly,
+            hide_unavailable_posts: true,
+            ..Default::default()
+        });
+        let post = Post {
+            id: "1".into(),
+            user: "2".into(),
+            service: "patreon".into(),
+            title: "Text only".into(),
+            ..Default::default()
+        };
+
+        let global = build_post_page(&state, vec![post.clone()], 0, false).unwrap();
+        assert!(global.items.is_empty());
 
         let creator_page = build_post_page(&state, vec![post], 0, true).unwrap();
         assert_eq!(creator_page.items.len(), 1);

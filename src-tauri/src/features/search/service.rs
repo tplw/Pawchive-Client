@@ -53,19 +53,11 @@ impl SearchService {
 
         let mut limitations = Vec::new();
         let content_settings = self.state.settings();
+        let show_filtered = content_settings.shows_filtered_posts_general();
         let mut filtered: Vec<PostSummary> = {
             let names = creator_lookup_blocking(Arc::clone(&self.state.db), &raw_posts).await;
             raw_posts
                 .iter()
-                .filter(|post| {
-                    !crate::features::posts::filters::is_hidden(
-                        post,
-                        names
-                            .get(&(post.service.clone(), post.user.clone()))
-                            .map(String::as_str),
-                        &content_settings,
-                    )
-                })
                 .filter(|post| {
                     service
                         .as_deref()
@@ -82,14 +74,28 @@ impl SearchService {
                                 .contains(&crate::shared::models::media_kind_for_file(file))
                     })
                 })
-                .map(|post| {
-                    PostSummary::from_post(
-                        &self.state.cfg,
+                .filter_map(|post| {
+                    if crate::features::posts::filters::is_creator_blocked(
+                        &post.service,
+                        &post.user,
+                        &content_settings,
+                    ) {
+                        return None;
+                    }
+                    let creator_name = names
+                        .get(&(post.service.clone(), post.user.clone()))
+                        .cloned();
+                    let hidden = crate::features::posts::filters::is_hidden(
                         post,
-                        names
-                            .get(&(post.service.clone(), post.user.clone()))
-                            .cloned(),
-                    )
+                        creator_name.as_deref(),
+                        &content_settings,
+                    );
+                    if hidden && !show_filtered {
+                        return None;
+                    }
+                    let mut summary = PostSummary::from_post(&self.state.cfg, post, creator_name);
+                    summary.filtered_out = hidden;
+                    Some(summary)
                 })
                 .collect()
         };

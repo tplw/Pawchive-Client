@@ -9,8 +9,6 @@ export function CreatorFilterModal({
   name,
   filter,
   keywordText,
-  isAsmr,
-  detectedAsmr,
   autoAudioOnly,
   effectiveFilter,
   onUpdateFilter,
@@ -22,8 +20,6 @@ export function CreatorFilterModal({
   name: string;
   filter: CreatorFilter;
   keywordText: string;
-  isAsmr: boolean;
-  detectedAsmr: boolean;
   autoAudioOnly: boolean;
   effectiveFilter: CreatorFilter;
   onUpdateFilter: (filter: CreatorFilter) => void;
@@ -50,22 +46,6 @@ export function CreatorFilterModal({
       <div className="space-y-5">
         <FilterGroup title="Creator">
         <Toggle
-          checked={isAsmr}
-          onChange={(checked) =>
-            onUpdateFilter({
-              ...filter,
-              asmr: checked,
-              audioOnly: checked ? true : false,
-            })
-          }
-          label="ASMR creator"
-          description={
-            detectedAsmr
-              ? "Detected automatically from this creator's name, profile or posts. Audio-only is applied."
-              : "Manually mark this creator as ASMR and enable audio-only."
-          }
-        />
-        <Toggle
           checked={effectiveFilter.audioOnly}
           onChange={(checked) => {
             if (autoAudioOnly && !checked) {
@@ -81,6 +61,33 @@ export function CreatorFilterModal({
               : "Only show posts that include an audio attachment."
           }
         />
+        <Field
+          label="Cloud drive info"
+          hint="Follows the main Settings option until you override it here. Audio only also resolves pending posts."
+        >
+          <select
+            value={
+              filter.fetchDriveInfo === undefined
+                ? "default"
+                : filter.fetchDriveInfo
+                  ? "on"
+                  : "off"
+            }
+            onChange={(event) => {
+              const value = event.target.value;
+              onUpdateFilter({
+                ...filter,
+                fetchDriveInfo:
+                  value === "default" ? undefined : value === "on",
+              });
+            }}
+            className="h-9 w-full rounded-lg border border-line bg-base px-2.5 text-xs text-ink outline-none focus:border-accent/70"
+          >
+            <option value="default">Use main setting</option>
+            <option value="on">On</option>
+            <option value="off">Off</option>
+          </select>
+        </Field>
         </FilterGroup>
         <FilterGroup title="Posts">
         <Field
@@ -88,28 +95,66 @@ export function CreatorFilterModal({
           hint="Follows the main Settings option until you override it here."
         >
           <select
-            value={filter.mediaFilter}
-            onChange={(event) =>
-              onUpdateFilter({
-                ...filter,
-                mediaFilter: event.target.value as MediaFilter,
-              })
-            }
+            value={filter.mediaFilterOverride ? filter.mediaFilter : "default"}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === "default") {
+                onUpdateFilter({ ...filter, mediaFilterOverride: undefined });
+              } else {
+                onUpdateFilter({
+                  ...filter,
+                  mediaFilter: value as MediaFilter,
+                  mediaFilterOverride: true,
+                });
+              }
+            }}
             className="h-9 w-full rounded-lg border border-line bg-base px-2.5 text-xs text-ink outline-none focus:border-accent/70"
           >
+            <option value="default">Use main setting</option>
             <option value="all">All posts</option>
             <option value="filesAndPictures">Files and pictures</option>
             <option value="filesOnly">Files only</option>
           </select>
         </Field>
         <Toggle
-          checked={filter.hideUnavailable}
+          checked={effectiveFilter.hideUnavailable === true}
           onChange={(checked) =>
-            onUpdateFilter({ ...filter, hideUnavailable: checked })
+            onUpdateFilter({
+              ...filter,
+              hideUnavailable: checked,
+              hideUnavailableOverride: true,
+            })
           }
           label="Hide unavailable posts"
-          description="Hide posts that aren't imported or exceed the archive file-size limit. Posts with playable or downloadable non-image files stay visible."
+          description="Follows the main Settings option until you toggle it here. Posts with playable or downloadable non-image files stay visible."
         />
+        <Field
+          label="Show filtered posts"
+          hint="Follows the main Settings option until you override it here."
+        >
+          <select
+            value={
+              filter.showFilteredPosts === undefined
+                ? "default"
+                : filter.showFilteredPosts
+                  ? "on"
+                  : "off"
+            }
+            onChange={(event) => {
+              const value = event.target.value;
+              onUpdateFilter({
+                ...filter,
+                showFilteredPosts:
+                  value === "default" ? undefined : value === "on",
+              });
+            }}
+            className="h-9 w-full rounded-lg border border-line bg-base px-2.5 text-xs text-ink outline-none focus:border-accent/70"
+          >
+            <option value="default">Use main setting</option>
+            <option value="on">On</option>
+            <option value="off">Off</option>
+          </select>
+        </Field>
         </FilterGroup>
         <FilterGroup title="Comic mode">
         <Field

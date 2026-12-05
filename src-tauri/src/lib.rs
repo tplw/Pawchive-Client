@@ -159,6 +159,7 @@ pub fn run() {
                 app_data_dir: data_dir,
                 default_download_dir,
                 media_server,
+                post_media_cache: Arc::new(Default::default()),
                 account: Arc::new(RwLock::new(account)),
             });
 
@@ -263,6 +264,7 @@ pub fn run() {
                     return;
                 };
                 let media_server = state.media_server.clone();
+                let post_media_cache = state.post_media_cache.clone();
                 let app = app.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     if media_server.healthy() {
@@ -270,6 +272,7 @@ pub fn run() {
                     }
                     match media_server.restart_listener() {
                         Ok(base_url) => {
+                            post_media_cache.clear();
                             let _ = app.emit("media-server://rebound", base_url);
                             tracing::info!("rebound the media server after resume");
                         }

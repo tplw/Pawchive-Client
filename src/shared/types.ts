@@ -122,6 +122,8 @@ export interface PostSummary {
   exceedsLimit: boolean;
   /** True when the unavailable-post filter should hide this post. */
   unavailable: boolean;
+  /** True when a content filter matched but the post is shown grayed. */
+  filteredOut?: boolean;
 }
 
 export interface PostDetail {
@@ -209,16 +211,30 @@ export interface BlockedCreator {
 
 export type MediaFilter = "all" | "filesAndPictures" | "filesOnly";
 
+/** How eagerly feed cards resolve cloud-drive file metadata. */
+export type DriveInfoFetch = "off" | "general" | "creatorOnly";
+
+/** Where posts hidden by content filters remain visible as grayed cards. */
+export type FilteredPostDisplay = "off" | "general" | "creatorOnly";
+
 export interface CreatorFilter {
   audioOnly: boolean;
   mediaFilter: MediaFilter;
   hideUnavailable: boolean;
+  /** undefined = use the main Settings media filter. */
+  mediaFilterOverride?: boolean;
+  /** undefined = use the main Hide unavailable posts setting. */
+  hideUnavailableOverride?: boolean;
+  /** undefined = use the main Show filtered posts setting. */
+  showFilteredPosts?: boolean;
   overrideGlobalKeywords: boolean;
   /** undefined = use the main comic setting. */
   firstImageOnly?: boolean;
   /** undefined = use the main comic setting. */
   autoComicMode?: boolean;
   keywords: string[];
+  /** undefined = use the main setting, true = on, false = off. */
+  fetchDriveInfo?: boolean;
   /** undefined = auto-detect, true = manually tagged, false = manually rejected. */
   asmr?: boolean;
 }
@@ -241,6 +257,10 @@ export interface AppSettings {
   /** Legacy boolean kept for old settings files. */
   hideNoMedia: boolean;
   hideUnavailablePosts: boolean;
+  /** Keep posts hidden by filters visible as grayed cards. */
+  showFilteredPosts: FilteredPostDisplay;
+  /** Resolve cloud-drive metadata in feeds instead of waiting for a post to open. */
+  fetchDriveInfo: DriveInfoFetch;
   autoDetectAsmr: boolean;
   autoSyncFavorites: boolean;
   cacheSizeMb: number;

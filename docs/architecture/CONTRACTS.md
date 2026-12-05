@@ -105,7 +105,11 @@ remounts, the fixed search route key and scroll restoration.
 - `localStorage["pawchive-player"]` — persisted queue and current id only.
   Items before the current item are dropped when saving and hydrating.
 - `localStorage["pawchive-creator-filter:<service>:<creatorId>"]` — per-creator
-  filter overrides.
+  filter overrides. Media and unavailable filters follow the main Settings
+  unless `mediaFilterOverride` or `hideUnavailableOverride` is true.
+  `showFilteredPosts` overrides the main Show filtered posts mode. Creator
+  feeds apply the effective values client-side; the backend skips the global
+  media, unavailable and keyword filters for creator pages.
 - `localStorage["pawchive-creator-download-schedules"]` — recurring creator
   download schedules.
 - `sessionStorage["pawchive-creator-tab:<service>:<creatorId>"]` — selected
@@ -131,13 +135,25 @@ Changing any shape requires an explicit migration.
   Nextcloud, then direct Pawchive URLs.
 - Deferred attachments without a path or signed URL are not real media.
 - Provider folders expand into individual file attachments. Post detail,
-  downloads and creator scans expand folders; card summaries do not contact
-  providers and show a cloud-drive marker instead. Opening a post or pressing
-  Play resolves the real kinds. Dropbox expands public `/scl/fo/` folder
-  roots; nested Dropbox folders are skipped. GoFile
-  folders are walked recursively with pagination. Nextcloud public shares use
-  the modern `/public.php/dav/files/<token>` endpoint and fall back to
-  `/public.php/webdav`; folders are walked recursively up to eight levels.
+  downloads and creator scans expand folders. Card summaries stay lazy and
+  show a cloud-drive marker by default; `fetchDriveInfo` (`general` or
+  `creatorOnly`), a per-creator override, or Audio only resolves provider
+  metadata for feed cards. General feeds resolve visible cards in the
+  background, and creator pages resolve pending posts off the render path, so
+  known posts never wait for a provider. `get_post_summary` with
+  `resolveDriveInfo` caches the resolved attachment list for ten minutes and
+  `get_post` reuses it instead of resolving the same links again. Opening a
+  post or pressing Play resolves the real kinds when no cache exists. Dropbox
+  expands public `/scl/fo/` folder roots; nested Dropbox folders are skipped.
+  GoFile folders are walked recursively with pagination. Nextcloud public
+  shares use the modern `/public.php/dav/files/<token>` endpoint and fall back
+  to `/public.php/webdav`; folders are walked recursively up to eight levels.
+- Unimported posts only disable Pawchive-hosted non-image attachments. Their
+  cloud-drive, direct and Pawchive image attachments stay visible and usable.
+- When Show filtered posts applies, general feeds, Popular and Search keep
+  content-filtered posts in the page with `filteredOut: true`; the card is
+  dimmed but still opens. Creator pages apply the same flag from their
+  effective creator filter. Blocked creators are removed in every mode.
 - Popular feed cards are server-rendered and carry only an attachment count
   and a cover image. When the media filter is not `all`, the backend enriches
   the page with real post summaries before filtering. Files and pictures only

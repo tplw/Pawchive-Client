@@ -534,6 +534,10 @@ pub struct PostSummary {
     pub exceeds_limit: bool,
     /// True when the optional unavailable-post filter should hide this post.
     pub unavailable: bool,
+    /// True when a content filter matched but the user chose to keep the post
+    /// visible as a grayed-out card.
+    #[serde(default)]
+    pub filtered_out: bool,
 }
 
 impl PostSummary {
@@ -607,6 +611,7 @@ impl PostSummary {
             imported: post.is_imported(),
             exceeds_limit: post.exceeds_archive_limit(),
             unavailable: post.is_unavailable(),
+            filtered_out: false,
         }
     }
 }

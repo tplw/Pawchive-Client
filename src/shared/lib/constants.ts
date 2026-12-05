@@ -34,6 +34,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mediaFilter: "all",
   hideNoMedia: false,
   hideUnavailablePosts: false,
+  showFilteredPosts: "off",
+  fetchDriveInfo: "off",
   autoDetectAsmr: true,
   autoSyncFavorites: false,
   cacheSizeMb: 64,

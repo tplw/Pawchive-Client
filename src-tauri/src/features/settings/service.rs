@@ -168,6 +168,7 @@ mod tests {
             app_data_dir: download_dir.clone(),
             default_download_dir: download_dir,
             media_server: LocalMediaServer::test_instance(),
+            post_media_cache: Arc::new(Default::default()),
             account: Arc::new(RwLock::new(None)),
         }
     }

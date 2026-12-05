@@ -72,11 +72,19 @@ pub struct CreatorFilterSnapshot {
     pub audio_only: bool,
     pub media_filter: MediaFilter,
     pub hide_unavailable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_filter_override: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_unavailable_override: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_filtered_posts: Option<bool>,
     pub override_global_keywords: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_image_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_comic_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fetch_drive_info: Option<bool>,
     pub keywords: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asmr: Option<bool>,
@@ -200,9 +208,13 @@ mod tests {
             audio_only: true,
             media_filter: MediaFilter::FilesOnly,
             hide_unavailable: true,
+            media_filter_override: Some(true),
+            hide_unavailable_override: Some(true),
+            show_filtered_posts: Some(true),
             override_global_keywords: true,
             first_image_only: Some(false),
             auto_comic_mode: Some(true),
+            fetch_drive_info: Some(true),
             keywords: keywords.iter().map(|value| value.to_string()).collect(),
             asmr: Some(true),
         }
@@ -247,8 +259,24 @@ mod tests {
             "filesOnly"
         );
         assert_eq!(
+            value["creatorFilters"]["patreon:42"]["mediaFilterOverride"],
+            true
+        );
+        assert_eq!(
+            value["creatorFilters"]["patreon:42"]["hideUnavailableOverride"],
+            true
+        );
+        assert_eq!(
+            value["creatorFilters"]["patreon:42"]["showFilteredPosts"],
+            true
+        );
+        assert_eq!(
             value["creatorFilters"]["patreon:42"]["firstImageOnly"],
             false
+        );
+        assert_eq!(
+            value["creatorFilters"]["patreon:42"]["fetchDriveInfo"],
+            true
         );
         assert_eq!(value["favorites"][0]["service"], "fanbox");
         assert_eq!(value["favorites"][0]["creatorId"], "7");
@@ -257,8 +285,12 @@ mod tests {
 
         let minimal = CreatorFilterSnapshot::default();
         let value = serde_json::to_value(minimal).unwrap();
+        assert!(value.get("mediaFilterOverride").is_none());
+        assert!(value.get("hideUnavailableOverride").is_none());
+        assert!(value.get("showFilteredPosts").is_none());
         assert!(value.get("firstImageOnly").is_none());
         assert!(value.get("autoComicMode").is_none());
+        assert!(value.get("fetchDriveInfo").is_none());
         assert!(value.get("asmr").is_none());
     }
 

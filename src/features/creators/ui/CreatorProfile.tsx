@@ -37,6 +37,7 @@ import { useAppStore } from "../../../app/store";
 import { usePlayerStore } from "../../player/model/store";
 import { useDebouncedValue } from "../../../shared/lib/useDebouncedValue";
 import { PostCard, PostCardSkeleton } from "../../posts/ui/PostCard";
+import { useResolvedPostSummaries } from "../../posts/model/useResolvedPostSummaries";
 import {
   CreatorAvatar,
   CreatorBanner,
@@ -98,6 +99,7 @@ function CreatorProfileContent({
   const postCardSize = useAppStore((state) => state.settings.postCardSize);
   const hideSourceTags = useAppStore((state) => state.settings.hideSourceTags);
   const autoDetectAsmr = useAppStore((state) => state.settings.autoDetectAsmr);
+  const fetchDriveInfo = useAppStore((state) => state.settings.fetchDriveInfo);
   const mediaFilterDefault = useAppStore((state) =>
     effectiveMediaFilter(state.settings),
   );
@@ -111,9 +113,12 @@ function CreatorProfileContent({
     markAutoAsmr,
     clearFilter,
     changeKeywords,
-  } = useCreatorFilterState({ service, creatorId, mediaFilterDefault });
+  } = useCreatorFilterState({ service, creatorId });
   const hideUnavailablePosts = useAppStore(
     (state) => state.settings.hideUnavailablePosts,
+  );
+  const showFilteredPosts = useAppStore(
+    (state) => state.settings.showFilteredPosts,
   );
   const postMetrics = postGridMetrics(postCardSize);
   const creatorMetrics = creatorGridMetrics(postCardSize);
@@ -242,26 +247,62 @@ function CreatorProfileContent({
   }, [detectedAsmr, markAutoAsmr]);
   const isAsmr = filter.asmr ?? detectedAsmr;
   const autoAudioOnly = isAsmr && autoDetectAsmr && filter.asmr !== false;
-  const effectiveFilter = useMemo(
-    () => ({ ...filter, audioOnly: filter.audioOnly || autoAudioOnly }),
-    [filter, autoAudioOnly],
+  const effectiveFetchDriveInfo =
+    filter.fetchDriveInfo ?? fetchDriveInfo !== "off";
+  const shouldResolveDriveInfo =
+    effectiveFetchDriveInfo || filter.audioOnly || autoAudioOnly;
+  const resolvedPostItems = useResolvedPostSummaries(
+    postItems,
+    shouldResolveDriveInfo,
   );
+  const effectiveFilter = useMemo(
+    () => ({
+      ...filter,
+      audioOnly: filter.audioOnly || autoAudioOnly,
+      mediaFilter: filter.mediaFilterOverride
+        ? filter.mediaFilter
+        : mediaFilterDefault,
+      hideUnavailable: filter.hideUnavailableOverride
+        ? filter.hideUnavailable
+        : hideUnavailablePosts,
+    }),
+    [filter, autoAudioOnly, mediaFilterDefault, hideUnavailablePosts],
+  );
+  const creatorShowFiltered =
+    filter.showFilteredPosts ?? showFilteredPosts !== "off";
   const filteredPostItems = useMemo(
     () =>
-      postItems.filter((post) =>
-        postMatchesCreatorFilter(post, effectiveFilter, globalKeywords),
-      ),
-    [postItems, effectiveFilter, globalKeywords],
+      resolvedPostItems.flatMap((post) => {
+        const matches = postMatchesCreatorFilter(
+          post,
+          effectiveFilter,
+          globalKeywords,
+        );
+        if (matches) return [{ ...post, filteredOut: false }];
+        return creatorShowFiltered ? [{ ...post, filteredOut: true }] : [];
+      }),
+    [
+      resolvedPostItems,
+      effectiveFilter,
+      globalKeywords,
+      creatorShowFiltered,
+    ],
   );
   useEffect(() => {
     rememberPostFeed({
       service,
       creatorId,
       visible: filteredPostItems,
-      all: postItems,
+      all: resolvedPostItems,
       hasMore: Boolean(posts.hasNextPage),
     });
-  }, [creatorId, filteredPostItems, postItems, posts.hasNextPage, service]);
+  }, [
+    creatorId,
+    filteredPostItems,
+    resolvedPostItems,
+    posts.hasNextPage,
+    service,
+  ]);
   const similarCreators = useMemo(
     () =>
       (similar.data ?? []).filter(
@@ -631,8 +672,6 @@ function CreatorProfileContent({
         name={name}
         filter={filter}
         keywordText={keywordText}
-        isAsmr={isAsmr}
-        detectedAsmr={detectedAsmr}
         autoAudioOnly={autoAudioOnly}
         effectiveFilter={effectiveFilter}
         onUpdateFilter={updateFilter}

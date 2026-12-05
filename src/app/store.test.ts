@@ -4,7 +4,6 @@ import { DEFAULT_SETTINGS, FALLBACK_CONFIG } from "../shared/lib/constants";
 import {
   loadCreatorFilter,
   saveCreatorFilter,
-  setGlobalMediaFilterDefault,
 } from "../shared/lib/creatorFilters";
 import { switchTab } from "../shared/lib/router";
 import { api } from "../shared/api";
@@ -29,7 +28,6 @@ describe("app store", () => {
     wireNavigation();
     vi.clearAllMocks();
     window.localStorage.clear();
-    setGlobalMediaFilterDefault("all");
     useAppStore.setState({
       settings: DEFAULT_SETTINGS,
       route: { name: "home" },
@@ -164,27 +162,30 @@ describe("app store", () => {
     expect(useAppStore.getState().settings.volume).toBe(0.4);
   });
 
-  it("applies the global media filter to every creator filter", async () => {
+  it("leaves explicit creator media overrides when the global filter changes", async () => {
     saveCreatorFilter("patreon", "1", {
       audioOnly: false,
       mediaFilter: "all",
       hideUnavailable: false,
+      mediaFilterOverride: true,
       overrideGlobalKeywords: false,
       keywords: ["sketch"],
     });
     vi.mocked(api.saveSettings).mockImplementation(async (settings) => settings);
     await useAppStore.getState().saveSettings({ mediaFilter: "filesAndPictures" });
     expect(loadCreatorFilter("patreon", "1")).toMatchObject({
-      mediaFilter: "filesAndPictures",
+      mediaFilter: "all",
+      mediaFilterOverride: true,
       keywords: ["sketch"],
     });
   });
 
-  it("restores creator filters when a global filter save fails", async () => {
+  it("keeps creator filters when a settings save fails", async () => {
     saveCreatorFilter("patreon", "1", {
       audioOnly: false,
       mediaFilter: "all",
       hideUnavailable: false,
+      mediaFilterOverride: true,
       overrideGlobalKeywords: false,
       keywords: ["sketch"],
     });
@@ -201,6 +202,7 @@ describe("app store", () => {
     expect(saved).toBe(false);
     expect(loadCreatorFilter("patreon", "1")).toMatchObject({
       mediaFilter: "all",
+      mediaFilterOverride: true,
       keywords: ["sketch"],
     });
   });

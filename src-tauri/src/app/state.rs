@@ -28,6 +28,7 @@ pub struct AppState {
     pub app_data_dir: PathBuf,
     pub default_download_dir: PathBuf,
     pub media_server: LocalMediaServer,
+    pub post_media_cache: Arc<crate::infra::post_media_cache::PostMediaCache>,
     pub account: Arc<RwLock<Option<AccountSession>>>,
 }
 

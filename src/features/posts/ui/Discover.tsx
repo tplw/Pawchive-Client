@@ -56,6 +56,9 @@ export function DiscoverPage() {
   const indexState = useAppStore((state) => state.indexState);
   const ensureCreatorIndex = useAppStore((state) => state.ensureCreatorIndex);
   const postCardSize = useAppStore((state) => state.settings.postCardSize);
+  const resolveDriveInfo = useAppStore(
+    (state) => state.settings.fetchDriveInfo === "general",
+  );
   const blockedCreators = useAppStore(
     (state) => state.settings.blockedCreators ?? [],
   );
@@ -284,7 +287,11 @@ export function DiscoverPage() {
                 items={visiblePostItems}
                 getKey={(post) => `${post.service}:${post.user}:${post.id}`}
                 renderItem={(post) => (
-                  <PostCard post={post} enrichMedia={feed === "popular"} />
+                  <PostCard
+                    post={post}
+                    enrichMedia={feed === "popular"}
+                    resolveDriveInfo={resolveDriveInfo}
+                  />
                 )}
                 minColumnWidth={postMetrics.minColumnWidth}
                 itemHeight={postMetrics.rowHeight}

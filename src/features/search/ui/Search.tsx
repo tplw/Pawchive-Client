@@ -62,6 +62,9 @@ export function SearchPage({ query }: { query: string }) {
   const [creatorSort, setCreatorSort] = useState(savedSearchView.creatorSort);
   const debounced = useDebouncedValue(draft.trim(), 350);
   const postCardSize = useAppStore((state) => state.settings.postCardSize);
+  const resolveDriveInfo = useAppStore(
+    (state) => state.settings.fetchDriveInfo === "general",
+  );
   const blockedCreators = useAppStore(
     (state) => state.settings.blockedCreators ?? [],
   );
@@ -421,7 +424,12 @@ export function SearchPage({ query }: { query: string }) {
                   <CardGrid
                     items={posts}
                     getKey={(post) => `${post.service}:${post.user}:${post.id}`}
-                    renderItem={(post) => <PostCard post={post} />}
+                    renderItem={(post) => (
+                      <PostCard
+                        post={post}
+                        resolveDriveInfo={resolveDriveInfo}
+                      />
+                    )}
                     minColumnWidth={postMetrics.minColumnWidth}
                     itemHeight={postMetrics.rowHeight}
                     onEndReached={loadMorePosts}

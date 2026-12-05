@@ -10,6 +10,28 @@ pub enum MediaFilter {
     FilesOnly,
 }
 
+/// How eagerly feed cards resolve cloud-drive metadata. `Off` keeps the
+/// existing lazy behavior; `General` covers every post feed and `CreatorOnly`
+/// limits provider lookups to creator profile pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum DriveInfoFetch {
+    #[default]
+    Off,
+    General,
+    CreatorOnly,
+}
+
+/// Where posts removed by content filters stay visible as grayed-out cards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum FilteredPostDisplay {
+    #[default]
+    Off,
+    General,
+    CreatorOnly,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -35,6 +57,11 @@ pub struct AppSettings {
     /// Hide posts the archive has not imported or that lost files to the
     /// archive size limit without a usable non-image attachment.
     pub hide_unavailable_posts: bool,
+    /// Keep posts removed by content filters visible as grayed cards.
+    pub show_filtered_posts: FilteredPostDisplay,
+    /// Resolve cloud-drive metadata for feed cards instead of waiting for the
+    /// post to open. Lazy by default.
+    pub fetch_drive_info: DriveInfoFetch,
     pub auto_detect_asmr: bool,
     pub auto_sync_favorites: bool,
     pub cache_size_mb: u64,
@@ -86,6 +113,8 @@ impl Default for AppSettings {
             media_filter: MediaFilter::All,
             hide_no_media: false,
             hide_unavailable_posts: false,
+            show_filtered_posts: FilteredPostDisplay::Off,
+            fetch_drive_info: DriveInfoFetch::Off,
             auto_detect_asmr: true,
             auto_sync_favorites: false,
             cache_size_mb: 64,
@@ -114,6 +143,10 @@ impl AppSettings {
         } else {
             self.media_filter
         }
+    }
+
+    pub fn shows_filtered_posts_general(&self) -> bool {
+        self.show_filtered_posts == FilteredPostDisplay::General
     }
 
     pub fn validate(&self) -> Result<(), crate::shared::error::AppError> {
@@ -189,5 +222,34 @@ impl AppSettings {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drive_info_fetch_defaults_off_and_round_trips_camel_case() {
+        let settings = AppSettings::default();
+        assert_eq!(settings.fetch_drive_info, DriveInfoFetch::Off);
+        assert_eq!(settings.show_filtered_posts, FilteredPostDisplay::Off);
+        assert!(!settings.shows_filtered_posts_general());
+
+        let value = serde_json::to_value(&settings).unwrap();
+        assert_eq!(value["fetchDriveInfo"], "off");
+        assert_eq!(value["showFilteredPosts"], "off");
+
+        let parsed: AppSettings = serde_json::from_str(
+            r#"{"fetchDriveInfo":"creatorOnly","showFilteredPosts":"general"}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.fetch_drive_info, DriveInfoFetch::CreatorOnly);
+        assert_eq!(parsed.show_filtered_posts, FilteredPostDisplay::General);
+        assert!(parsed.shows_filtered_posts_general());
+
+        let legacy: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.fetch_drive_info, DriveInfoFetch::Off);
+        assert_eq!(legacy.show_filtered_posts, FilteredPostDisplay::Off);
     }
 }

@@ -100,6 +100,7 @@ where
             imported,
             exceeds_limit: false,
             unavailable: !imported,
+            filtered_out: false,
         });
     }
     out

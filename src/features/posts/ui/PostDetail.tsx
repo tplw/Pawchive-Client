@@ -174,6 +174,15 @@ function PostDetailContent({
     () => (post.data ? { ...post.data, attachments } : undefined),
     [post.data, attachments],
   );
+  const isNotImportedPost =
+    detail?.post.origin?.trim().toLowerCase() === "kemono";
+  const pawchiveAttachmentBlocked = useCallback(
+    (attachment: Attachment) =>
+      isNotImportedPost &&
+      attachment.provider === "pawchive" &&
+      attachment.kind !== "image",
+    [isNotImportedPost],
+  );
   const images = useMemo(
     () => detail?.attachments.filter((attachment) => attachment.kind === "image") ?? [],
     [detail],
@@ -181,9 +190,12 @@ function PostDetailContent({
   const downloadable = useMemo(
     () =>
       detail?.attachments.filter(
-        (attachment) => !attachment.previewOnly && !attachment.unavailable,
+        (attachment) =>
+          !attachment.previewOnly &&
+          !attachment.unavailable &&
+          !pawchiveAttachmentBlocked(attachment),
       ) ?? [],
-    [detail],
+    [detail, pawchiveAttachmentBlocked],
   );
   const playable = useMemo(
     () =>
@@ -192,6 +204,10 @@ function PostDetailContent({
           attachment.kind === "video" || attachment.kind === "audio",
       ) ?? [],
     [detail],
+  );
+  const actionPlayable = useMemo(
+    () => playable.filter((attachment) => !pawchiveAttachmentBlocked(attachment)),
+    [playable, pawchiveAttachmentBlocked],
   );
   const documents = useMemo(
     () =>
@@ -255,6 +271,14 @@ function PostDetailContent({
 
   /** Shared precondition for every attachment action. */
   const guardAttachment = (attachment: Attachment): boolean => {
+    if (pawchiveAttachmentBlocked(attachment)) {
+      toast(
+        "error",
+        "File unavailable",
+        "This archive file was not imported. Use the importer or open the original cloud link.",
+      );
+      return false;
+    }
     if (attachment.unavailable) {
       unavailableToast();
       return false;
@@ -282,7 +306,7 @@ function PostDetailContent({
 
   const playPost = (attachment: Attachment) => {
     if (!detail || !guardAttachment(attachment)) return;
-    const entries = playable.filter(
+    const entries = actionPlayable.filter(
       (entry) => !entry.locked && !entry.unavailable,
     );
     if (entries.length === 0 && playable.some((entry) => entry.unavailable)) {
@@ -729,8 +753,6 @@ function PostDetailContent({
   ]);
 
   const postNotFound = isAppError(post.error) && post.error.code === "not_found";
-  const isNotImportedPost =
-    detail?.post.origin?.trim().toLowerCase() === "kemono";
   const exceedsLimit = Boolean(
     detail && !isNotImportedPost && detail.post.has_full === false,
   );
@@ -873,17 +895,17 @@ function PostDetailContent({
             </button>
           </div>
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
-            {playable.length > 0 ? (
+            {actionPlayable.length > 0 ? (
               <Button
                 variant="primary"
                 onClick={() =>
                   playPost(
-                    playable.find(
+                    actionPlayable.find(
                       (attachment) =>
                         !attachment.locked &&
                         !attachment.unavailable &&
                         !attachment.resolving,
-                    ) ?? playable[0],
+                    ) ?? actionPlayable[0],
                   )
                 }
               >
@@ -942,7 +964,8 @@ function PostDetailContent({
               images={images}
               playable={playable}
               documents={documents}
-              disabled={isNotImportedPost}
+              disabled={false}
+              isAttachmentDisabled={pawchiveAttachmentBlocked}
               onViewImage={openImage}
               onPlay={playAttachment}
               onQueue={queueAttachment}

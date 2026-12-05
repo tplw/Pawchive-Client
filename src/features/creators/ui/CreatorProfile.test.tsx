@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -25,6 +26,7 @@ vi.mock("../../../shared/api", () => ({
     getCreatorLinks: vi.fn(),
     getCreatorAnnouncements: vi.fn(),
     getCreatorPosts: vi.fn(),
+    getPostSummary: vi.fn(),
     getSimilarCreators: vi.fn(),
     setFavoriteCreator: vi.fn(),
     saveSettings: vi.fn(),
@@ -100,6 +102,7 @@ describe("creator profile", () => {
       offset: 0,
       hasMore: false,
     });
+    vi.mocked(api.getPostSummary).mockResolvedValue(post);
     vi.mocked(api.getSimilarCreators).mockResolvedValue([
       {
         id: "99",
@@ -387,6 +390,102 @@ describe("creator profile", () => {
     expect(await screen.findByText("Oldest post")).toBeInTheDocument();
   });
 
+  it("shows known audio immediately and reveals pending cloud audio after resolution", async () => {
+    saveCreatorFilter("patreon", "42", {
+      audioOnly: true,
+      mediaFilter: "all",
+      hideUnavailable: false,
+      overrideGlobalKeywords: false,
+      keywords: [],
+    });
+    const known: PostSummary = {
+      ...post,
+      id: "known",
+      title: "Known audio",
+      attachmentCount: 1,
+      mediaKinds: ["audio"],
+    };
+    const pending: PostSummary = {
+      ...post,
+      id: "cloud",
+      title: "Pending cloud",
+      attachmentCount: 1,
+      mediaKinds: [],
+      mediaPending: true,
+      hasCloudLinks: true,
+    };
+    vi.mocked(api.getCreatorPosts).mockResolvedValue({
+      items: [known, pending],
+      offset: 0,
+      hasMore: false,
+    });
+    let finish!: (value: PostSummary) => void;
+    vi.mocked(api.getPostSummary).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    wrapper(<CreatorProfilePage service="patreon" creatorId="42" />);
+
+    expect(await screen.findByText("Known audio")).toBeInTheDocument();
+    expect(screen.queryByText("Pending cloud")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(api.getPostSummary).toHaveBeenCalledWith(
+        expect.objectContaining({
+          postId: "cloud",
+          resolveDriveInfo: true,
+        }),
+      ),
+    );
+
+    await act(async () => {
+      finish({ ...pending, mediaKinds: ["audio"], mediaPending: false });
+    });
+
+    expect(await screen.findByText("Pending cloud")).toBeInTheDocument();
+    window.localStorage.removeItem("pawchive-creator-filter:patreon:42");
+  });
+
+  it("resolves pending posts when the creator override is on", async () => {
+    saveCreatorFilter("patreon", "42", {
+      audioOnly: false,
+      mediaFilter: "all",
+      hideUnavailable: false,
+      overrideGlobalKeywords: false,
+      keywords: [],
+      fetchDriveInfo: true,
+    });
+    const pending: PostSummary = {
+      ...post,
+      title: "Cloud post",
+      attachmentCount: 1,
+      mediaKinds: [],
+      mediaPending: true,
+      hasCloudLinks: true,
+    };
+    vi.mocked(api.getCreatorPosts).mockResolvedValue({
+      items: [pending],
+      offset: 0,
+      hasMore: false,
+    });
+    vi.mocked(api.getPostSummary).mockResolvedValue({
+      ...pending,
+      mediaKinds: ["video"],
+      mediaPending: false,
+    });
+
+    wrapper(<CreatorProfilePage service="patreon" creatorId="42" />);
+
+    expect(await screen.findByText("Cloud post")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(api.getPostSummary).toHaveBeenCalledWith(
+        expect.objectContaining({ resolveDriveInfo: true }),
+      ),
+    );
+    window.localStorage.removeItem("pawchive-creator-filter:patreon:42");
+  });
+
   it("persists auto-detected ASMR for creator previews", async () => {
     window.localStorage.removeItem("pawchive-creator-filter:patreon:42");
     vi.mocked(api.getCreatorPosts).mockResolvedValue({
@@ -494,6 +593,137 @@ describe("creator profile", () => {
 
     window.localStorage.removeItem("pawchive-creator-filter:patreon:42");
     useAppStore.setState({ settings: DEFAULT_SETTINGS });
+  });
+
+  it("follows and overrides the main Hide unavailable setting", async () => {
+    useAppStore.setState({
+      settings: { ...DEFAULT_SETTINGS, hideUnavailablePosts: true },
+    });
+    const unavailable: PostSummary = {
+      ...post,
+      id: "unavailable",
+      title: "Unavailable post",
+      unavailable: true,
+    };
+    vi.mocked(api.getCreatorPosts).mockResolvedValue({
+      items: [post, unavailable],
+      offset: 0,
+      hasMore: false,
+    });
+
+    const inherited = wrapper(
+      <CreatorProfilePage service="patreon" creatorId="42" />,
+    );
+    expect(await screen.findByText("First post")).toBeInTheDocument();
+    expect(screen.queryByText("Unavailable post")).not.toBeInTheDocument();
+    inherited.unmount();
+
+    saveCreatorFilter("patreon", "42", {
+      audioOnly: false,
+      mediaFilter: "all",
+      hideUnavailable: false,
+      hideUnavailableOverride: true,
+      overrideGlobalKeywords: false,
+      keywords: [],
+    });
+    wrapper(<CreatorProfilePage service="patreon" creatorId="42" />);
+    expect(await screen.findByText("Unavailable post")).toBeInTheDocument();
+    window.localStorage.removeItem("pawchive-creator-filter:patreon:42");
+  });
+
+  it("follows and overrides the main Post media setting", async () => {
+    useAppStore.setState({
+      settings: { ...DEFAULT_SETTINGS, mediaFilter: "filesOnly" },
+    });
+    const video: PostSummary = {
+      ...post,
+      id: "video",
+      title: "Video post",
+      attachmentCount: 1,
+      mediaKinds: ["video"],
+    };
+    const image: PostSummary = {
+      ...post,
+      id: "image",
+      title: "Image post",
+      attachmentCount: 1,
+      mediaKinds: ["image"],
+    };
+    vi.mocked(api.getCreatorPosts).mockResolvedValue({
+      items: [video, image],
+      offset: 0,
+      hasMore: false,
+    });
+
+    const inherited = wrapper(
+      <CreatorProfilePage service="patreon" creatorId="42" />,
+    );
+    expect(await screen.findByText("Video post")).toBeInTheDocument();
+    expect(screen.queryByText("Image post")).not.toBeInTheDocument();
+    inherited.unmount();
+
+    saveCreatorFilter("patreon", "42", {
+      audioOnly: false,
+      mediaFilter: "all",
+      mediaFilterOverride: true,
+      hideUnavailable: false,
+      overrideGlobalKeywords: false,
+      keywords: [],
+    });
+    wrapper(<CreatorProfilePage service="patreon" creatorId="42" />);
+    expect(await screen.findByText("Image post")).toBeInTheDocument();
+    window.localStorage.removeItem("pawchive-creator-filter:patreon:42");
+  });
+
+  it("grays out filtered creator posts when enabled", async () => {
+    useAppStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        mediaFilter: "filesOnly",
+        showFilteredPosts: "general",
+      },
+    });
+    const video: PostSummary = {
+      ...post,
+      id: "video",
+      title: "Video post",
+      attachmentCount: 1,
+      mediaKinds: ["video"],
+    };
+    const image: PostSummary = {
+      ...post,
+      id: "image",
+      title: "Image post",
+      attachmentCount: 1,
+      mediaKinds: ["image"],
+    };
+    vi.mocked(api.getCreatorPosts).mockResolvedValue({
+      items: [video, image],
+      offset: 0,
+      hasMore: false,
+    });
+
+    const inherited = wrapper(
+      <CreatorProfilePage service="patreon" creatorId="42" />,
+    );
+    expect(await screen.findByText("Video post")).toBeInTheDocument();
+    expect(
+      (await screen.findByText("Image post")).closest("article"),
+    ).toHaveAttribute("data-filtered-out", "true");
+    inherited.unmount();
+
+    saveCreatorFilter("patreon", "42", {
+      audioOnly: false,
+      mediaFilter: "filesOnly",
+      hideUnavailable: false,
+      showFilteredPosts: false,
+      overrideGlobalKeywords: false,
+      keywords: [],
+    });
+    wrapper(<CreatorProfilePage service="patreon" creatorId="42" />);
+    expect(await screen.findByText("Video post")).toBeInTheDocument();
+    expect(screen.queryByText("Image post")).not.toBeInTheDocument();
+    window.localStorage.removeItem("pawchive-creator-filter:patreon:42");
   });
 
   it("searches this creator's posts", async () => {

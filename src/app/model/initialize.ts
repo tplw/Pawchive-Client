@@ -1,10 +1,6 @@
 import { api } from "../../shared/api";
 import { queryClient } from "../../shared/lib/queryClient";
 import { queryKeys } from "../../shared/query/keys";
-import {
-  effectiveMediaFilter,
-  setGlobalMediaFilterDefault,
-} from "../../shared/lib/creatorFilters";
 import type { AppStore, AppStoreApi } from "./types";
 
 export function createInitializeAction({
@@ -18,7 +14,6 @@ export function createInitializeAction({
           api.getSettings(),
           api.getConfig(),
         ]);
-        setGlobalMediaFilterDefault(effectiveMediaFilter(settings));
         set({ settings, config, ready: true, settingsLoaded: true });
         void get().ensureCreatorIndex();
         if (settings.autoCheckUpdates) {

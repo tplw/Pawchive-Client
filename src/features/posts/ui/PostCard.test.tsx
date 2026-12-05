@@ -34,13 +34,21 @@ const basePost: PostSummary = {
   unavailable: false,
 };
 
-function renderCard(post: PostSummary, enrichMedia = false) {
+function renderCard(
+  post: PostSummary,
+  enrichMedia = false,
+  resolveDriveInfo = false,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <PostCard post={post} enrichMedia={enrichMedia} />
+      <PostCard
+        post={post}
+        enrichMedia={enrichMedia}
+        resolveDriveInfo={resolveDriveInfo}
+      />
     </QueryClientProvider>,
   );
 }
@@ -78,6 +86,15 @@ describe("post card media state", () => {
     expect(api.getPostSummary).not.toHaveBeenCalled();
   });
 
+  it("grays out filtered cards without disabling them", () => {
+    renderCard({ ...basePost, filteredOut: true });
+
+    const card = screen.getByRole("link", { name: "Open Poster" });
+    expect(card).toHaveAttribute("data-filtered-out", "true");
+    expect(card).toHaveClass("opacity-50");
+    expect(card).toHaveClass("grayscale");
+  });
+
   it("does not create an observer for ordinary cards", () => {
     const observe = vi.fn();
     vi.stubGlobal(
@@ -109,6 +126,47 @@ describe("post card media state", () => {
     try {
       renderCard({ ...basePost, attachmentCount: 1, mediaKinds: [] }, true);
       expect(observe).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("resolves a pending card in view when drive info is enabled", async () => {
+    let callback: IntersectionObserverCallback | undefined;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      vi.fn().mockImplementation((next: IntersectionObserverCallback) => {
+        callback = next;
+        return { observe: vi.fn(), disconnect: vi.fn(), unobserve: vi.fn() };
+      }),
+    );
+    vi.mocked(api.getPostSummary).mockResolvedValue({
+      ...basePost,
+      attachmentCount: 1,
+      mediaKinds: ["audio"],
+      mediaPending: false,
+    });
+    try {
+      renderCard(
+        { ...basePost, attachmentCount: 1, mediaKinds: [], mediaPending: true },
+        false,
+        true,
+      );
+      expect(api.getPostSummary).not.toHaveBeenCalled();
+
+      act(() =>
+        callback?.(
+          [{ isIntersecting: true } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        ),
+      );
+
+      await waitFor(() =>
+        expect(api.getPostSummary).toHaveBeenCalledWith(
+          expect.objectContaining({ resolveDriveInfo: true }),
+        ),
+      );
+      expect(await screen.findByTitle("audio")).toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }

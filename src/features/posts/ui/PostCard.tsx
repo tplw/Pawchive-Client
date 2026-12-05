@@ -28,41 +28,53 @@ import { ExceedsLimitBadge } from "./PostVisuals";
 
 /**
  * Normal cards never create an IntersectionObserver or a query observer.
- * Only the Popular feed's unresolved cards use the enrichment child.
+ * Popular cards and cloud-drive-info cards use the in-view enrichment child,
+ * so a feed can render every known post before provider metadata arrives.
  */
 export const PostCard = memo(function PostCard({
   post,
   enrichMedia = false,
+  resolveDriveInfo = false,
 }: {
   post: PostSummary;
   enrichMedia?: boolean;
+  resolveDriveInfo?: boolean;
 }) {
   const needsEnrichment =
     post.attachmentCount > 0 &&
-    enrichMedia &&
-    (post.mediaKinds?.length ?? 0) === 0;
+    ((enrichMedia && (post.mediaKinds?.length ?? 0) === 0) ||
+      (resolveDriveInfo && post.mediaPending === true));
   return needsEnrichment ? (
-    <EnrichedPostCard post={post} />
+    <EnrichedPostCard post={post} resolveDriveInfo={resolveDriveInfo} />
   ) : (
     <PostCardBody post={post} />
   );
 });
 
-function EnrichedPostCard({ post }: { post: PostSummary }) {
+function EnrichedPostCard({
+  post,
+  resolveDriveInfo,
+}: {
+  post: PostSummary;
+  resolveDriveInfo: boolean;
+}) {
   const hideUnavailable = useAppStore(
     (state) => state.settings.hideUnavailablePosts,
   );
   const { ref: cardRef, inView } = useInView<HTMLElement>();
   const mediaInfo = useQuery({
-    queryKey: queryKeys.postSummary(post.service, post.user, post.id),
+    queryKey: resolveDriveInfo
+      ? queryKeys.resolvedPostSummary(post.service, post.user, post.id)
+      : queryKeys.postSummary(post.service, post.user, post.id),
     queryFn: () =>
       api.getPostSummary({
         service: post.service,
         creatorId: post.user,
         postId: post.id,
+        resolveDriveInfo,
       }),
     enabled: inView,
-    staleTime: 300_000,
+    staleTime: resolveDriveInfo ? 600_000 : 300_000,
   });
   if (hideUnavailable && mediaInfo.data?.unavailable) {
     // The Popular page now returns before enriching every card; hide the
@@ -106,6 +118,7 @@ function PostCardBody({
   const kinds = post.mediaKinds ?? [];
   const attachmentCount = post.attachmentCount;
   const hasCloudLinks = post.hasCloudLinks === true;
+  const filteredOut = post.filteredOut === true;
 
   useEffect(() => {
     setImageLoaded(false);
@@ -302,9 +315,14 @@ function PostCardBody({
         tabIndex={0}
         aria-label={`Open ${post.title}`}
         data-card-size={cardSize}
+        data-filtered-out={filteredOut ? "true" : undefined}
+        title={filteredOut ? "Hidden by content filters" : undefined}
         onClick={open}
         onKeyDown={(event) => activate(event, open)}
-        className="site-card group relative aspect-square h-full cursor-pointer overflow-hidden rounded-xl2 border border-line/80 bg-card"
+        className={cn(
+          "site-card group relative aspect-square h-full cursor-pointer overflow-hidden rounded-xl2 border border-line/80 bg-card",
+          filteredOut && "opacity-50 grayscale",
+        )}
       >
         <div className="absolute inset-0 overflow-hidden">{thumbnail}</div>
         <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-2">
@@ -341,9 +359,14 @@ function PostCardBody({
       tabIndex={0}
       aria-label={`Open ${post.title}`}
       data-card-size={cardSize}
+      data-filtered-out={filteredOut ? "true" : undefined}
+      title={filteredOut ? "Hidden by content filters" : undefined}
       onClick={open}
       onKeyDown={(event) => activate(event, open)}
-      className="site-card group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-xl2 border border-line/80 bg-card"
+      className={cn(
+        "site-card group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-xl2 border border-line/80 bg-card",
+        filteredOut && "opacity-50 grayscale",
+      )}
     >
       <div
         className={cn(

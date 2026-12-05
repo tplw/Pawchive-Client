@@ -27,6 +27,13 @@ describe("query keys", () => {
       "cat",
       "oldest",
     ]);
+    expect(queryKeys.resolvedPostSummary("patreon", "1", "2")).toEqual([
+      "post-summary",
+      "patreon",
+      "1",
+      "2",
+      "resolved",
+    ]);
     expect(queryKeys.search("cat", "patreon", ["image"], "relevance")).toEqual([
       "search",
       "cat",

@@ -111,6 +111,42 @@ describe("settings", () => {
     );
   });
 
+  it("saves the cloud drive info scope", async () => {
+    wrapper(<SettingsPage />);
+
+    const label = (await screen.findByText("Fetch cloud drive info")).closest(
+      "label",
+    );
+    const select = label?.querySelector("select");
+    expect(select).not.toBeNull();
+
+    fireEvent.change(select!, { target: { value: "creatorOnly" } });
+
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ fetchDriveInfo: "creatorOnly" }),
+      ),
+    );
+  });
+
+  it("saves the filtered post display scope", async () => {
+    wrapper(<SettingsPage />);
+
+    const label = (await screen.findByText("Show filtered posts")).closest(
+      "label",
+    );
+    const select = label?.querySelector("select");
+    expect(select).not.toBeNull();
+
+    fireEvent.change(select!, { target: { value: "creatorOnly" } });
+
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ showFilteredPosts: "creatorOnly" }),
+      ),
+    );
+  });
+
   it("uses collapsible cards for updates and blocked creators", () => {
     wrapper(<SettingsPage />);
 
@@ -134,7 +170,12 @@ describe("settings", () => {
       ),
     );
 
-    fireEvent.change(screen.getByDisplayValue("Off"), {
+    const prefetch = screen
+      .getByText("Prefetch images")
+      .closest("label")
+      ?.querySelector("select");
+    expect(prefetch).not.toBeNull();
+    fireEvent.change(prefetch!, {
       target: { value: "2" },
     });
     await waitFor(() =>

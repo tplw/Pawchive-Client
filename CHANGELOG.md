@@ -15,8 +15,46 @@ project follows [Semantic Versioning](https://semver.org/).
   Importing keeps the current device's download folder, and turning off an
   import option leaves that part of the device untouched.
 - Playlists can be renamed directly from the playlist page's edit mode.
+- Settings now includes **Fetch cloud drive info**. It can resolve provider
+  file types for every feed (General) or only on creator pages, so post cards
+  show the real audio/video type without opening each post.
+- Creator filters can override **Cloud drive info** for one creator with Use
+  main setting, On or Off.
+- **Post media** in Creator filters now defaults to **Use main setting**.
+  Choosing a media filter stores an explicit per-creator override.
+- **Hide unavailable posts** follows the main Settings toggle in Creator
+  filters until it is changed for that creator.
+- Settings now includes **Show filtered posts**. It can keep posts removed by
+  content filters visible as grayed-out cards for every feed (General) or only
+  on creator pages. Creator filters can override it with Use main setting, On
+  or Off.
+
+### Changed
+
+- **Fetch cloud drive info** now sits directly under **Post media** in the main
+  Settings.
+
+- The per-creator ASMR toggle was removed from Creator filters. ASMR
+  auto-detection remains in the main Settings.
+- Cloud-drive metadata now resolves per visible card instead of holding the
+  whole feed. Known posts render immediately and pending posts update as their
+  provider metadata arrives.
+- When Show filtered posts is enabled, general feeds, Popular and Search keep
+  matching posts in the page with a grayed card instead of removing them.
+  Blocked creators are always removed.
 
 ### Fixed
+
+- Audio only now requires a confirmed audio attachment. Unresolved cloud-drive
+  links are no longer treated as audio posts, and pending posts appear as soon
+  as their resolved metadata confirms audio.
+- Opening a post whose cloud metadata was already resolved reuses the cached
+  attachment list instead of resolving the provider links again.
+- Creator feeds no longer apply the global media or unavailable filter before
+  the creator filter runs, so an explicit per-creator override can restore
+  posts the main setting would hide.
+- Unimported posts keep cloud-drive, direct and Pawchive image attachments
+  usable. Only Pawchive non-image files are dimmed and disabled.
 
 - A startup settings read failure can no longer be followed by a save that
   overwrites the real settings with defaults, and a failed settings save now

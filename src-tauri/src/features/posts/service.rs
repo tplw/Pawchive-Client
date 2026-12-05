@@ -50,6 +50,27 @@ fn sort_post_summaries_oldest(posts: &mut [PostSummary]) {
     });
 }
 
+/// Collect the real media kinds from resolved attachments. Unresolved, locked
+/// and unavailable links are ignored so Audio only never treats a failed
+/// provider lookup as audio.
+fn attachment_media_kinds(attachments: &[Attachment]) -> Vec<MediaKind> {
+    let mut kinds = Vec::new();
+    for attachment in attachments {
+        if attachment.resolving
+            || attachment.locked
+            || attachment.preview_only
+            || attachment.unavailable
+            || attachment.local_path.is_some()
+        {
+            continue;
+        }
+        if !kinds.contains(&attachment.kind) {
+            kinds.push(attachment.kind);
+        }
+    }
+    kinds
+}
+
 /// Oldest-first pages walk the newest-first feed backwards. `end` is the
 /// exclusive newest-first index boundary; the returned window is the 50 posts
 /// immediately older than it.
@@ -163,7 +184,8 @@ impl PostService {
         if let Some(id) = request_id {
             self.state.finish_cancel(id);
         }
-        build_post_page_blocking(&self.state, result?, offset, false).await
+        let posts = result?;
+        build_post_page_blocking(&self.state, &posts, offset, false).await
     }
 
     pub(crate) async fn summary(
@@ -171,6 +193,7 @@ impl PostService {
         service: &str,
         creator_id: &str,
         post_id: &str,
+        resolve_drive_info: bool,
     ) -> AppResult<PostSummary> {
         let post = self
             .state
@@ -190,11 +213,23 @@ impl PostService {
             let user = post.user.clone();
             blocking(move || db.get_creator(&service, &user)).await?
         };
-        Ok(PostSummary::from_post(
-            &self.state.cfg,
-            &post,
-            creator.map(|creator| creator.name),
-        ))
+        let mut summary =
+            PostSummary::from_post(&self.state.cfg, &post, creator.map(|creator| creator.name));
+        if resolve_drive_info && summary.media_pending {
+            let attachments: Vec<Attachment> = post
+                .all_files_including_direct()
+                .into_iter()
+                .filter_map(|file| Attachment::new(&self.state.cfg, &file))
+                .collect();
+            if let Ok(resolved) = self.resolve_attachments(attachments).await {
+                summary.media_kinds = attachment_media_kinds(&resolved);
+                summary.media_pending = false;
+                self.state
+                    .post_media_cache
+                    .insert(&post.service, &post.user, &post.id, resolved);
+            }
+        }
+        Ok(summary)
     }
 
     pub(crate) async fn detail(
@@ -224,12 +259,16 @@ impl PostService {
         let next = post.next.clone();
         let prev = post.prev.clone();
         post.content = sanitize_html(&post.content);
-        let attachments: Vec<Attachment> = post
-            .all_files_including_direct()
-            .into_iter()
-            .filter_map(|file| Attachment::new(&self.state.cfg, &file))
-            .collect();
-        let mut attachments = attachments;
+        let mut attachments = self
+            .state
+            .post_media_cache
+            .get(&post.service, &post.user, &post.id)
+            .unwrap_or_else(|| {
+                post.all_files_including_direct()
+                    .into_iter()
+                    .filter_map(|file| Attachment::new(&self.state.cfg, &file))
+                    .collect()
+            });
         let db = Arc::clone(&self.state.db);
         let post_service = post.service.clone();
         let post_creator = post.user.clone();
@@ -534,7 +573,7 @@ impl PostService {
                     .api
                     .creator_posts(service, creator_id, offset, query, token.as_ref())
                     .await?;
-                build_post_page_blocking(&self.state, posts, offset, true).await
+                build_post_page_blocking(&self.state, &posts, offset, true).await
             }
         }
         .await;
@@ -573,7 +612,7 @@ impl PostService {
             let posts = self
                 .creator_posts_between(service, creator_id, start, window_end, query, cancel)
                 .await?;
-            let mut page = build_post_page_blocking(&self.state, posts, start, true).await?;
+            let mut page = build_post_page_blocking(&self.state, &posts, start, true).await?;
             page.has_more = start > 0;
             sort_post_summaries_oldest(&mut page.items);
             if !first_page
@@ -694,7 +733,7 @@ impl PostService {
     /// provider links do any network work, with a small concurrency cap so a
     /// page full of Drive links cannot flood the providers.
     async fn resolve_scan_media_kinds(
-        &self,
+        state: &AppState,
         posts: &[Post],
         cancel: Option<&CancellationToken>,
     ) -> Vec<Option<Vec<MediaKind>>> {
@@ -705,7 +744,7 @@ impl PostService {
             let attachments: Vec<Attachment> = post
                 .all_files_including_direct()
                 .into_iter()
-                .filter_map(|file| Attachment::new(&self.state.cfg, &file))
+                .filter_map(|file| Attachment::new(&state.cfg, &file))
                 .collect();
             if !attachments
                 .iter()
@@ -716,7 +755,7 @@ impl PostService {
             if cancel.map(CancellationToken::is_cancelled).unwrap_or(false) {
                 break;
             }
-            let state = self.state.clone();
+            let state = state.clone();
             let gate = gate.clone();
             jobs.spawn(async move {
                 let _permit = gate.acquire_owned().await.ok();
@@ -736,24 +775,7 @@ impl PostService {
                     )
                     .await;
                 }
-                let mut kinds = Vec::new();
-                for attachment in &attachments {
-                    if attachment.resolving {
-                        // A failed provider lookup must not fall back to the
-                        // guessed video kind.
-                        continue;
-                    }
-                    if attachment.locked
-                        || attachment.preview_only
-                        || attachment.unavailable
-                        || attachment.local_path.is_some()
-                    {
-                        continue;
-                    }
-                    if !kinds.contains(&attachment.kind) {
-                        kinds.push(attachment.kind);
-                    }
-                }
+                let kinds = attachment_media_kinds(&attachments);
                 (index, (!kinds.is_empty()).then_some(kinds))
             });
         }
@@ -792,7 +814,8 @@ impl PostService {
                 .api
                 .creator_posts(service, creator_id, offset, None, token.as_ref())
                 .await?;
-            let resolved = self.resolve_scan_media_kinds(&posts, token.as_ref()).await;
+            let resolved =
+                Self::resolve_scan_media_kinds(&self.state, &posts, token.as_ref()).await;
             let mut page = build_post_page_unfiltered_blocking(&self.state, posts, offset).await?;
             for (item, resolved) in page.items.iter_mut().zip(resolved) {
                 if let Some(kinds) = resolved {
@@ -916,7 +939,22 @@ impl PostService {
             )
             .await;
         }
-        items.retain(|item| !crate::features::posts::filters::summary_is_hidden(item, &settings));
+        let show_filtered = settings.shows_filtered_posts_general();
+        items.retain_mut(|item| {
+            if crate::features::posts::filters::is_creator_blocked(
+                &item.service,
+                &item.user,
+                &settings,
+            ) {
+                return false;
+            }
+            let hidden = crate::features::posts::filters::summary_is_hidden(item, &settings);
+            if hidden && !show_filtered {
+                return false;
+            }
+            item.filtered_out = hidden;
+            true
+        });
         Ok(PostPage {
             items,
             offset,
@@ -1049,13 +1087,53 @@ mod tests {
             &format!("{}/mega", server.uri()),
         );
         let summary = PostService::new(state)
-            .summary("patreon", "95437433", "173930919")
+            .summary("patreon", "95437433", "173930919", false)
             .await
             .unwrap();
         assert!(summary.has_cloud_links);
         assert!(summary.media_pending);
         assert_eq!(summary.media_kinds, vec![MediaKind::Image]);
         server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn detail_uses_cached_resolved_attachments() {
+        let post = r#"{
+            "id": "1",
+            "user": "42",
+            "service": "patreon",
+            "title": "Resolved post",
+            "attachments": [{
+                "name": "mega-handle",
+                "path": "https://mega.nz/file/abc"
+            }]
+        }"#;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/patreon/user/42/post/1"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(post))
+            .mount(&server)
+            .await;
+
+        let state = state_with_api(&server.uri());
+        let mut cached = attachment("https://mega.nz/file/abc", true);
+        cached.name = "song.mp3".into();
+        cached.kind = MediaKind::Audio;
+        cached.locked = false;
+        cached.unavailable = false;
+        cached.resolving = false;
+        state
+            .post_media_cache
+            .insert("patreon", "42", "1", vec![cached]);
+
+        let detail = PostService::new(state)
+            .detail("patreon", "42", "1", None)
+            .await
+            .unwrap();
+
+        assert_eq!(detail.attachments.len(), 1);
+        assert_eq!(detail.attachments[0].name, "song.mp3");
+        assert_eq!(detail.attachments[0].kind, MediaKind::Audio);
     }
 
     fn state_with_api(base: &str) -> AppState {
@@ -1092,6 +1170,7 @@ mod tests {
             app_data_dir: std::env::temp_dir(),
             default_download_dir: std::env::temp_dir(),
             media_server: crate::infra::local_http::LocalMediaServer::test_instance(),
+            post_media_cache: Arc::new(Default::default()),
             account: Arc::new(RwLock::new(None)),
         }
     }
@@ -1252,7 +1331,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn oldest_first_page_skips_windows_hidden_by_filters() {
+    async fn oldest_first_page_keeps_global_filtered_windows_for_the_client() {
         let server = MockServer::start().await;
         for (offset, count, origin, has_full) in [
             (0, 50, "import", true),
@@ -1280,11 +1359,13 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(page.offset, 0);
-        assert!(!page.has_more);
+        // The global unavailable filter stays out of the creator feed so the
+        // client can apply the creator's effective override.
+        assert_eq!(page.offset, 50);
+        assert!(page.has_more);
         assert_eq!(page.items.len(), 50);
-        assert_eq!(page.items.first().unwrap().id, "p049");
-        assert_eq!(page.items.last().unwrap().id, "p000");
+        assert_eq!(page.items.first().unwrap().id, "p099");
+        assert_eq!(page.items.last().unwrap().id, "p050");
     }
 
     fn media_attachment(url: &str, kind: MediaKind) -> Attachment {

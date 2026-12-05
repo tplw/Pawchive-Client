@@ -2,7 +2,7 @@ use crate::app::state::AppState;
 use crate::infra::sqlite::Db;
 use crate::shared::config::PAGE_SIZE;
 use crate::shared::error::AppResult;
-use crate::shared::models::{MediaKind, Post, PostPage, PostSummary};
+use crate::shared::models::{MediaFilter, MediaKind, Post, PostPage, PostSummary};
 use crate::shared::task::blocking;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -121,33 +121,43 @@ fn filtered_post_page(
     offset: i64,
     has_more: bool,
     names: &HashMap<(String, String), String>,
-    skip_global_keywords: bool,
+    creator_feed: bool,
 ) -> PostPage {
     let mut settings = st.settings();
-    if skip_global_keywords {
-        // Creator pages apply global keywords in the client so a creator can
-        // override them without the backend removing posts first.
+    if creator_feed {
+        // Creator pages apply their effective media, unavailable and keyword
+        // filters in the client. The backend must not remove posts first or a
+        // per-creator override could not restore a post the main setting hid.
         settings.hidden_keywords.clear();
+        settings.media_filter = MediaFilter::All;
+        settings.hide_no_media = false;
+        settings.hide_unavailable_posts = false;
     }
+    let show_filtered = !creator_feed && settings.shows_filtered_posts_general();
     let items = posts
         .iter()
-        .filter(|post| {
-            !crate::features::posts::filters::is_hidden(
-                post,
-                names
-                    .get(&(post.service.clone(), post.user.clone()))
-                    .map(String::as_str),
+        .filter_map(|post| {
+            if crate::features::posts::filters::is_creator_blocked(
+                &post.service,
+                &post.user,
                 &settings,
-            )
-        })
-        .map(|post| {
-            PostSummary::from_post(
-                &st.cfg,
+            ) {
+                return None;
+            }
+            let creator_name = names
+                .get(&(post.service.clone(), post.user.clone()))
+                .cloned();
+            let hidden = crate::features::posts::filters::is_hidden(
                 post,
-                names
-                    .get(&(post.service.clone(), post.user.clone()))
-                    .cloned(),
-            )
+                creator_name.as_deref(),
+                &settings,
+            );
+            if hidden && !show_filtered {
+                return None;
+            }
+            let mut summary = PostSummary::from_post(&st.cfg, post, creator_name);
+            summary.filtered_out = hidden;
+            Some(summary)
         })
         .collect();
     PostPage {
@@ -164,7 +174,7 @@ pub(crate) fn build_post_page(
     st: &AppState,
     posts: Vec<Post>,
     offset: i64,
-    skip_global_keywords: bool,
+    creator_feed: bool,
 ) -> AppResult<PostPage> {
     let has_more = posts.len() as i64 >= PAGE_SIZE;
     let names = creator_lookup(st, &posts);
@@ -174,7 +184,7 @@ pub(crate) fn build_post_page(
         offset,
         has_more,
         &names,
-        skip_global_keywords,
+        creator_feed,
     ))
 }
 
@@ -182,19 +192,19 @@ pub(crate) fn build_post_page(
 /// from async contexts.
 pub(crate) async fn build_post_page_blocking(
     st: &AppState,
-    posts: Vec<Post>,
+    posts: &[Post],
     offset: i64,
-    skip_global_keywords: bool,
+    creator_feed: bool,
 ) -> AppResult<PostPage> {
     let has_more = posts.len() as i64 >= PAGE_SIZE;
-    let names = creator_lookup_blocking(Arc::clone(&st.db), &posts).await;
+    let names = creator_lookup_blocking(Arc::clone(&st.db), posts).await;
     Ok(filtered_post_page(
         st,
-        &posts,
+        posts,
         offset,
         has_more,
         &names,
-        skip_global_keywords,
+        creator_feed,
     ))
 }
 

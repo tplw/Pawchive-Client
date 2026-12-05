@@ -41,6 +41,8 @@ import {
 } from "../../../shared/lib/creatorFilters";
 import type {
   BlockedCreator,
+  DriveInfoFetch,
+  FilteredPostDisplay,
   MediaFilter,
   PostCardSize,
   SettingsBundle,
@@ -626,6 +628,28 @@ export function SettingsPage() {
               text-only and image-only posts. This is the default for every
               creator filter.
             </p>
+            <label className="flex items-center justify-between gap-3 py-1.5 text-xs font-medium text-ink">
+              Fetch cloud drive info
+              <select
+                value={settings.fetchDriveInfo}
+                onChange={(event) => {
+                  void saveSettings({
+                    fetchDriveInfo: event.target.value as DriveInfoFetch,
+                  }).then(invalidateFilters);
+                }}
+                className="h-8 w-40 rounded-lg border border-line bg-base px-2 text-xs text-ink outline-none focus:border-accent/70"
+              >
+                <option value="off">Off</option>
+                <option value="general">General</option>
+                <option value="creatorOnly">Creator pages only</option>
+              </select>
+            </label>
+            <p className="text-[10px] leading-relaxed text-muted">
+              Resolves cloud-drive file types in feeds without opening each
+              post. General covers every post feed; Creator pages only limits
+              the lookups to creator profiles. This can make feeds slower and
+              contacts the provider.
+            </p>
             <Toggle
               compact
               checked={settings.hideUnavailablePosts}
@@ -637,6 +661,27 @@ export function SettingsPage() {
               label="Hide unavailable posts"
               description="Hide posts that aren't imported or exceed the archive file-size limit. Posts with playable or downloadable non-image files stay visible."
             />
+            <label className="flex items-center justify-between gap-3 py-1.5 text-xs font-medium text-ink">
+              Show filtered posts
+              <select
+                value={settings.showFilteredPosts}
+                onChange={(event) => {
+                  void saveSettings({
+                    showFilteredPosts: event.target.value as FilteredPostDisplay,
+                  }).then(invalidateFilters);
+                }}
+                className="h-8 w-40 rounded-lg border border-line bg-base px-2 text-xs text-ink outline-none focus:border-accent/70"
+              >
+                <option value="off">Off</option>
+                <option value="general">General</option>
+                <option value="creatorOnly">Creator pages only</option>
+              </select>
+            </label>
+            <p className="text-[10px] leading-relaxed text-muted">
+              Keeps posts removed by content filters visible as grayed-out cards.
+              General covers every feed; Creator pages only limits it to creator
+              profiles. Blocked creators stay hidden.
+            </p>
             <Toggle
               compact
               checked={settings.autoDetectAsmr}

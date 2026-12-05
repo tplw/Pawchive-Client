@@ -17,57 +17,11 @@ const EMPTY_FILTER: CreatorFilter = {
 
 const FILTER_PREFIX = "pawchive-creator-filter:";
 
-/**
- * The main Settings media filter acts as the default for creators that have
- * not customized their filter. It is kept in memory and refreshed whenever
- * the persisted app settings load or change.
- */
-let globalMediaFilterDefault: MediaFilter = "all";
-
-export function setGlobalMediaFilterDefault(value: MediaFilter): void {
-  globalMediaFilterDefault = value;
-}
-
-export function getGlobalMediaFilterDefault(): MediaFilter {
-  return globalMediaFilterDefault;
-}
-
 export function effectiveMediaFilter(
   settings: Pick<AppSettings, "mediaFilter" | "hideNoMedia">,
 ): MediaFilter {
   if (settings.mediaFilter !== "all") return settings.mediaFilter;
   return settings.hideNoMedia ? "filesAndPictures" : "all";
-}
-
-/**
- * Apply the main media filter to every saved creator filter. This
- * intentionally overwrites existing per-creator overrides so the setting is
- * consistent across all creators, then leaves the new value as the default for
- * creators without a saved filter.
- */
-export function applyMediaFilterToCreators(value: MediaFilter): void {
-  globalMediaFilterDefault = value;
-  try {
-    for (const key of storedFilterKeys()) {
-      const raw = window.localStorage.getItem(key);
-      if (!raw) continue;
-      try {
-        const next: CreatorFilter = {
-          ...normalizeCreatorFilter(JSON.parse(raw), value),
-          mediaFilter: value,
-        };
-        if (filterHasStoredRules(next)) {
-          window.localStorage.setItem(key, JSON.stringify(next));
-        } else {
-          window.localStorage.removeItem(key);
-        }
-      } catch {
-        // Ignore malformed entries; they will be replaced on the next save.
-      }
-    }
-  } catch {
-    // Filters still work for the current session if storage is unavailable.
-  }
 }
 
 function storedFilterKeys(): string[] {
@@ -79,10 +33,7 @@ function storedFilterKeys(): string[] {
   return keys;
 }
 
-function normalizeCreatorFilter(
-  parsed: unknown,
-  fallbackMediaFilter: MediaFilter = globalMediaFilterDefault,
-): CreatorFilter {
+function normalizeCreatorFilter(parsed: unknown): CreatorFilter {
   const value =
     parsed && typeof parsed === "object"
       ? (parsed as Partial<CreatorFilter> & { hideNoMedia?: unknown })
@@ -94,11 +45,23 @@ function normalizeCreatorFilter(
       ? value.mediaFilter
       : value.hideNoMedia === true
         ? "filesAndPictures"
-        : fallbackMediaFilter;
+        : "all";
   return {
     audioOnly: Boolean(value.audioOnly),
     mediaFilter,
-    hideUnavailable: Boolean(value.hideUnavailable),
+    hideUnavailable: value.hideUnavailable === true,
+    // Older saved filters have no override flag. They keep following the main
+    // settings by default instead of freezing the value last written by the
+    // old global rewrite.
+    ...(value.mediaFilterOverride === true
+      ? { mediaFilterOverride: true }
+      : {}),
+    ...(value.hideUnavailableOverride === true
+      ? { hideUnavailableOverride: true }
+      : {}),
+    ...(typeof value.showFilteredPosts === "boolean"
+      ? { showFilteredPosts: value.showFilteredPosts }
+      : {}),
     overrideGlobalKeywords: Boolean(value.overrideGlobalKeywords),
     ...(typeof value.firstImageOnly === "boolean"
       ? { firstImageOnly: value.firstImageOnly }
@@ -113,6 +76,9 @@ function normalizeCreatorFilter(
           .filter(Boolean)
           .slice(0, 100)
       : [],
+    ...(typeof value.fetchDriveInfo === "boolean"
+      ? { fetchDriveInfo: value.fetchDriveInfo }
+      : {}),
     ...(typeof value.asmr === "boolean" ? { asmr: value.asmr } : {}),
   };
 }
@@ -129,11 +95,13 @@ function isValidFilterKey(key: string): boolean {
 function filterHasStoredRules(filter: CreatorFilter): boolean {
   return (
     filter.audioOnly ||
-    filter.mediaFilter !== globalMediaFilterDefault ||
-    filter.hideUnavailable ||
+    filter.mediaFilterOverride === true ||
+    filter.hideUnavailableOverride === true ||
+    typeof filter.showFilteredPosts === "boolean" ||
     filter.overrideGlobalKeywords ||
     typeof filter.firstImageOnly === "boolean" ||
     typeof filter.autoComicMode === "boolean" ||
+    typeof filter.fetchDriveInfo === "boolean" ||
     filter.keywords.length > 0 ||
     typeof filter.asmr === "boolean"
   );
@@ -150,11 +118,11 @@ export function loadCreatorFilter(
   try {
     const raw = window.localStorage.getItem(storageKey(service, creatorId));
     if (!raw) {
-      return { ...EMPTY_FILTER, mediaFilter: globalMediaFilterDefault };
+      return { ...EMPTY_FILTER };
     }
     return normalizeCreatorFilter(JSON.parse(raw));
   } catch {
-    return { ...EMPTY_FILTER, mediaFilter: globalMediaFilterDefault };
+    return { ...EMPTY_FILTER };
   }
 }
 
@@ -250,10 +218,11 @@ function writeCreatorFilter(
   creatorId: string,
   filter: CreatorFilter,
 ): boolean {
-  if (filterHasStoredRules(filter)) {
+  const normalized = normalizeCreatorFilter(filter);
+  if (filterHasStoredRules(normalized)) {
     window.localStorage.setItem(
       storageKey(service, creatorId),
-      JSON.stringify(filter),
+      JSON.stringify(normalized),
     );
     return true;
   }
@@ -276,11 +245,13 @@ export function saveCreatorFilter(
 export function creatorFilterActive(filter: CreatorFilter): boolean {
   return (
     filter.audioOnly ||
-    filter.mediaFilter !== getGlobalMediaFilterDefault() ||
-    filter.hideUnavailable ||
+    filter.mediaFilterOverride === true ||
+    filter.hideUnavailableOverride === true ||
+    typeof filter.showFilteredPosts === "boolean" ||
     filter.overrideGlobalKeywords ||
     typeof filter.firstImageOnly === "boolean" ||
     typeof filter.autoComicMode === "boolean" ||
+    typeof filter.fetchDriveInfo === "boolean" ||
     filter.keywords.length > 0 ||
     filter.asmr === true
   );
@@ -331,11 +302,10 @@ export function postMatchesCreatorFilter(
   filter: CreatorFilter,
   globalKeywords: string[] = [],
 ): boolean {
-  if (
-    filter.audioOnly &&
-    post.mediaPending !== true &&
-    !post.mediaKinds.includes("audio")
-  ) {
+  // Unresolved provider links do not prove that a post has audio. Keep them
+  // hidden until the backend resolves the real kinds instead of treating a
+  // cloud-drive video or image as an audio post.
+  if (filter.audioOnly && !post.mediaKinds.includes("audio")) {
     return false;
   }
   if (

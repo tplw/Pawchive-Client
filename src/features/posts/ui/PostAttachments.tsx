@@ -21,6 +21,7 @@ export function PostAttachments({
   playable,
   documents,
   disabled,
+  isAttachmentDisabled,
   onViewImage,
   onPlay,
   onQueue,
@@ -34,6 +35,8 @@ export function PostAttachments({
   playable: Attachment[];
   documents: Attachment[];
   disabled: boolean;
+  /** Per-attachment block for an unimported post, without dimming the rest. */
+  isAttachmentDisabled?: (attachment: Attachment) => boolean;
   onViewImage: (index: number) => void;
   onPlay: (attachment: Attachment) => void;
   onQueue: (attachment: Attachment) => void;
@@ -43,6 +46,8 @@ export function PostAttachments({
   onUnlock: (attachment: Attachment) => void;
 }) {
   if (count === 0) return null;
+  const blocked = (attachment: Attachment) =>
+    disabled || isAttachmentDisabled?.(attachment) === true;
   return (
     <section
       aria-disabled={disabled || undefined}
@@ -61,19 +66,21 @@ export function PostAttachments({
           {images.map((attachment) => {
             const resolving = attachment.resolving === true;
             const unavailable = attachment.unavailable === true;
+            const blockedAttachment = blocked(attachment);
             return (
             <div
               key={attachment.path}
               aria-busy={resolving}
               data-unavailable={unavailable ? "true" : undefined}
+              data-disabled={blockedAttachment ? "true" : undefined}
               className={cn(
                 "group relative aspect-[4/3] overflow-hidden rounded-lg border border-line/70 bg-elevated/60",
-                unavailable && "opacity-60",
+                (unavailable || blockedAttachment) && "opacity-60",
               )}
             >
               <button
                 type="button"
-                disabled={resolving || unavailable}
+                disabled={resolving || unavailable || blockedAttachment}
                 onClick={() =>
                   onViewImage(
                     images.findIndex((entry) => entry.path === attachment.path),
@@ -119,7 +126,7 @@ export function PostAttachments({
                   />
                 </span>
               </button>
-              {!resolving && !unavailable ? (
+              {!resolving && !unavailable && !blockedAttachment ? (
                 <div className="touch-visible absolute right-2 top-2 flex gap-1 opacity-0 transition group-hover:opacity-100">
                   <IconButton
                     label={`Add ${attachment.name} to playlist`}
@@ -150,6 +157,7 @@ export function PostAttachments({
           {playable.map((attachment) => {
             const resolving = attachment.resolving === true;
             const unavailable = attachment.unavailable === true;
+            const blockedAttachment = blocked(attachment);
             const Icon = unavailable
               ? AlertTriangle
               : resolving
@@ -162,14 +170,15 @@ export function PostAttachments({
                 key={attachment.path}
                 aria-busy={resolving}
                 data-unavailable={unavailable ? "true" : undefined}
+                data-disabled={blockedAttachment ? "true" : undefined}
                 className={cn(
                   "group flex w-full items-center gap-3 rounded-lg border border-line/70 bg-base/20 px-3 py-2.5 transition hover:border-accent/30 hover:bg-base/40",
-                  unavailable && "opacity-60",
+                  (unavailable || blockedAttachment) && "opacity-60",
                 )}
               >
                 <button
                   type="button"
-                  disabled={resolving || unavailable}
+                  disabled={resolving || unavailable || blockedAttachment}
                   onClick={() => onPlay(attachment)}
                   className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-wait"
                 >
@@ -205,7 +214,7 @@ export function PostAttachments({
                   </span>
                 </button>
                 <div className="flex items-center gap-0.5">
-                  {unavailable ? null : resolving ? (
+                  {blockedAttachment ? null : unavailable ? null : resolving ? (
                     <span className="px-2 text-[9px] text-muted">Loading…</span>
                   ) : attachment.locked ? (
                     <IconButton
@@ -250,19 +259,21 @@ export function PostAttachments({
           {documents.map((attachment) => {
             const resolving = attachment.resolving === true;
             const unavailable = attachment.unavailable === true;
+            const blockedAttachment = blocked(attachment);
             return (
               <div
                 key={attachment.path}
                 aria-busy={resolving}
                 data-unavailable={unavailable ? "true" : undefined}
+                data-disabled={blockedAttachment ? "true" : undefined}
                 className={cn(
                   "flex w-full items-center gap-3 rounded-lg border border-line/70 bg-base/20 px-3 py-2.5 transition hover:border-accent/30 hover:bg-base/40",
-                  unavailable && "opacity-60",
+                  (unavailable || blockedAttachment) && "opacity-60",
                 )}
               >
                 <button
                   type="button"
-                  disabled={resolving || unavailable}
+                  disabled={resolving || unavailable || blockedAttachment}
                   onClick={() => onOpenFile(attachment)}
                   className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-wait"
                 >
@@ -313,7 +324,7 @@ export function PostAttachments({
                     <ExternalLink className="h-3.5 w-3.5 text-muted" />
                   )}
                 </button>
-                {unavailable ? null : resolving ? null : attachment.locked ? (
+                {blockedAttachment ? null : unavailable ? null : resolving ? null : attachment.locked ? (
                   <IconButton
                     label="Unlock link"
                     icon={Lock}
