@@ -24,6 +24,15 @@
       "appPermissions": {},
       "versions": [
         {
+          "version": "1.0.9",
+          "buildVersion": "1.0.9",
+          "date": "2026-12-05T19:35:00Z",
+          "downloadURL": "https://github.com/tplw/Pawchive-Client/releases/download/v1.0.9/Pawchive_1.0.9_ios-unsigned.ipa",
+          "size": 6940661,
+          "minOSVersion": "15.0",
+          "localizedDescription": "Adds cloud-drive metadata controls, per-creator filter overrides, grayed filtered posts, confirmed Audio only filtering, cached post metadata, and download, playback, attachment and mobile-resume fixes."
+        },
+        {
           "version": "1.0.8",
           "buildVersion": "1.0.8",
           "date": "2026-11-30T03:45:41Z",
