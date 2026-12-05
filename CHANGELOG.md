@@ -6,6 +6,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 1.0.9 - 2026-12-05
+
 ### Added
 
 - Settings can be exported to a JSON backup and restored from one. The backup

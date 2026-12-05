@@ -45,7 +45,7 @@ function bundle(overrides: Partial<SettingsBundle> = {}): SettingsBundle {
     format: "pawchive-settings",
     version: 1,
     exportedAt: "2026-12-01T12:00:00Z",
-    appVersion: "1.0.8",
+    appVersion: "1.0.9",
     settings: DEFAULT_SETTINGS,
     creatorFilters: {},
     favorites: [],
