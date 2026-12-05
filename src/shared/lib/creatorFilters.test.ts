@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { CreatorFilter, PostSummary } from "../types";
 import {
   creatorFilterActive,
@@ -397,22 +397,48 @@ describe("creator filter backups", () => {
 
   it("rolls back stored filters when a write fails", () => {
     saveCreatorFilter("patreon", "1", creatorFilter({ audioOnly: true }));
-    const storage = window.localStorage;
-    const original = storage.setItem.bind(storage);
-    let calls = 0;
-    const spy = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
-      calls += 1;
-      if (calls === 2) throw new Error("quota exceeded");
-      original(key, value);
+    const originalStorage = window.localStorage;
+    const failingStorage = {
+      get length() {
+        return originalStorage.length;
+      },
+      clear() {
+        originalStorage.clear();
+      },
+      getItem(key: string) {
+        return originalStorage.getItem(key);
+      },
+      key(index: number) {
+        return originalStorage.key(index);
+      },
+      removeItem(key: string) {
+        originalStorage.removeItem(key);
+      },
+      setItem(key: string, value: string) {
+        if (key === "pawchive-creator-filter:fanbox:3") {
+          throw new Error("quota exceeded");
+        }
+        originalStorage.setItem(key, value);
+      },
+    };
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      value: failingStorage,
     });
 
-    expect(() =>
-      importCreatorFilters({
-        "fanbox:2": creatorFilter({ audioOnly: true }),
-        "fanbox:3": creatorFilter({ audioOnly: true }),
-      }),
-    ).toThrow("quota exceeded");
-    spy.mockRestore();
+    try {
+      expect(() =>
+        importCreatorFilters({
+          "fanbox:2": creatorFilter({ audioOnly: true }),
+          "fanbox:3": creatorFilter({ audioOnly: true }),
+        }),
+      ).toThrow("quota exceeded");
+    } finally {
+      Object.defineProperty(window, "localStorage", {
+        configurable: true,
+        value: originalStorage,
+      });
+    }
 
     expect(loadCreatorFilter("patreon", "1").audioOnly).toBe(true);
     expect(loadCreatorFilter("fanbox", "2").audioOnly).toBe(false);
