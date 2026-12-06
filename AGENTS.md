@@ -175,6 +175,21 @@ Frontend rules:
 - Keep mobile layouts safe-area aware and respect `isMobile`, `isIos` and
   `isAndroid`.
 
+## Vocabulary
+
+| Term | Meaning |
+| --- | --- |
+| Post media | The merged attachment set after the fast and enriched passes. |
+| Fast pass | `get_post` returning immediately with provider links still marked `resolving: true`. |
+| Enriched pass | `resolve_post_attachments` replacing resolving placeholders with provider metadata. |
+| Playable media | Audio or video attachments; actionable playable media also excludes locked and unavailable files. |
+| Source recovery | The ordered player fallback policy in `src/features/player/model/sourceRecovery.ts`. |
+| Download plan | The selected requests and counters produced before anything is queued, in `src-tauri/src/infra/downloads/planner.rs`. |
+| Download location | The rule that resolves a saved path against the current download root and supplies the retry folder. |
+| Transfer loop | The shared response copy used by downloads, media cache and transcode in `src-tauri/src/infra/transfer.rs`. |
+| Resolution kind | The MEGA, Proton, remote or none dispatch returned by `providers::resolution_kind`. |
+| Cache invalidation policy | The event-to-query-family mapping in `src/shared/query/invalidation.ts`. |
+
 ## Common change paths
 
 - New command: implement in a feature service, add the wrapper in
@@ -503,8 +518,6 @@ fixed.
 
 - `docs/architecture/CONTRACTS.md`: command, route, storage, event and media
   contracts.
-- `GLOSSARY.md`: shared names for post media, source recovery, download
-  planning, the transfer loop and cache invalidation.
 - `docs/PACKAGING.md`: builds, signing and release automation.
 - `docs/ANDROID.md`: Android setup, signing and limitations.
 - `docs/IOS.md`: Xcode, signing, unsigned IPA and KSign.

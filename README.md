@@ -154,7 +154,6 @@ kept.
 - [Player engine notes](docs/PLAYER.md)
 - [Performance notes](docs/PERFORMANCE.md)
 - [Architecture contracts](docs/architecture/CONTRACTS.md)
-- [Domain glossary](GLOSSARY.md)
 - [Pawchive API specification](docs/pawchive_openapi.json)
 - [Changelog](CHANGELOG.md)
 
