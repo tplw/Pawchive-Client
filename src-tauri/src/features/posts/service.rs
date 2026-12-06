@@ -138,15 +138,10 @@ fn apply_local_downloads(
         // A completed row can outlive the file (deleted by the user, or an
         // old iOS container path). Only claim a local path that still exists.
         let recorded = std::path::Path::new(&record.file_path);
-        let local_path = if recorded.is_file() {
-            Some(record.file_path.clone())
-        } else {
-            crate::infra::downloads::relocated_download_path(download_dir, recorded)
-                .map(|path| path.to_string_lossy().to_string())
-        };
-        let Some(local_path) = local_path else {
+        let Some(found) = crate::infra::downloads::locate_download(download_dir, recorded) else {
             continue;
         };
+        let local_path = found.path.to_string_lossy().to_string();
         attachment.local_path = Some(local_path);
         if !record.file_name.trim().is_empty() {
             attachment.name = record.file_name.clone();
@@ -221,12 +216,12 @@ impl PostService {
                 .into_iter()
                 .filter_map(|file| Attachment::new(&self.state.cfg, &file))
                 .collect();
-            if let Ok(resolved) = self.resolve_attachments(attachments).await {
+            if let Ok(resolved) = self
+                .resolve_attachments(attachments, Some((&post.service, &post.user, &post.id)))
+                .await
+            {
                 summary.media_kinds = attachment_media_kinds(&resolved);
                 summary.media_pending = false;
-                self.state
-                    .post_media_cache
-                    .insert(&post.service, &post.user, &post.id, resolved);
             }
         }
         Ok(summary)
@@ -307,6 +302,7 @@ impl PostService {
     pub(crate) async fn resolve_attachments(
         &self,
         mut attachments: Vec<Attachment>,
+        cache_key: Option<(&str, &str, &str)>,
     ) -> AppResult<Vec<Attachment>> {
         // Public Drive, MEGA and Proton folder links are expanded into their
         // individual files so they can be played, queued and downloaded like
@@ -340,7 +336,9 @@ impl PostService {
             if attachment.locked || attachment.local_path.is_some() {
                 continue;
             }
-            if crate::infra::providers::mega::is_media_url(&attachment.url) {
+            if crate::infra::providers::resolution_kind(&attachment.url)
+                == crate::infra::providers::ResolutionKind::Mega
+            {
                 match self.state.mega.resolve(&attachment.url).await {
                     Ok(file) => {
                         attachment.name = file.name.clone();
@@ -399,14 +397,15 @@ impl PostService {
         let gate = media_resolve_gate();
         let mut jobs = tokio::task::JoinSet::new();
         for (index, attachment) in attachments.iter().enumerate() {
+            let resolution = crate::infra::providers::resolution_kind(&attachment.url);
             if attachment.locked
                 || attachment.local_path.is_some()
-                || crate::infra::providers::mega::is_media_url(&attachment.url)
+                || resolution == crate::infra::providers::ResolutionKind::Mega
             {
                 continue;
             }
-            let is_proton = crate::infra::providers::proton::is_proton_url(&attachment.url);
-            if !is_proton && !crate::infra::providers::remote::needs_resolution(&attachment.url) {
+            let is_proton = resolution == crate::infra::providers::ResolutionKind::Proton;
+            if !is_proton && resolution != crate::infra::providers::ResolutionKind::Remote {
                 continue;
             }
             let state = self.state.clone();
@@ -471,6 +470,18 @@ impl PostService {
         }
         for attachment in attachments.iter_mut() {
             attachment.resolving = false;
+        }
+        if let Some((service, creator_id, post_id)) = cache_key {
+            // The cache holds provider metadata only. Local paths are resolved
+            // again by the fast detail path from the downloads table, so a
+            // moved iOS container cannot leave a stale path in this entry.
+            let mut cached = attachments.clone();
+            for attachment in &mut cached {
+                attachment.local_path = None;
+            }
+            self.state
+                .post_media_cache
+                .insert(service, creator_id, post_id, cached);
         }
         Ok(attachments)
     }
@@ -1094,6 +1105,59 @@ mod tests {
         assert!(summary.media_pending);
         assert_eq!(summary.media_kinds, vec![MediaKind::Image]);
         server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn attachment_resolution_seeds_the_post_media_cache() {
+        let state = state_with_api("http://127.0.0.1:1");
+        let direct = Attachment {
+            name: "image.jpg".into(),
+            path: "/aa/bb/image.jpg".into(),
+            url: "https://file.pawchive.pw/data/aa/bb/image.jpg".into(),
+            download_url: "https://file.pawchive.pw/data/aa/bb/image.jpg".into(),
+            thumbnail_url: None,
+            kind: MediaKind::Image,
+            provider: crate::infra::providers::MediaProvider::Pawchive,
+            ext: "jpg".into(),
+            preview_only: false,
+            locked: false,
+            resolving: true,
+            unavailable: false,
+            local_path: None,
+        };
+        let downloaded = Attachment {
+            name: "clip.mp4".into(),
+            path: "/aa/bb/clip.mp4".into(),
+            url: "https://file.pawchive.pw/data/aa/bb/clip.mp4".into(),
+            download_url: "https://file.pawchive.pw/data/aa/bb/clip.mp4".into(),
+            thumbnail_url: None,
+            kind: MediaKind::Video,
+            provider: crate::infra::providers::MediaProvider::Pawchive,
+            ext: "mp4".into(),
+            preview_only: false,
+            locked: false,
+            resolving: false,
+            unavailable: false,
+            local_path: Some("/tmp/Downloads/Ada/clip.mp4".into()),
+        };
+
+        let resolved = PostService::new(state.clone())
+            .resolve_attachments(vec![direct, downloaded], Some(("patreon", "42", "9")))
+            .await
+            .unwrap();
+
+        assert_eq!(resolved.len(), 2);
+        assert!(!resolved[0].resolving);
+        assert_eq!(
+            resolved[1].local_path.as_deref(),
+            Some("/tmp/Downloads/Ada/clip.mp4")
+        );
+
+        let cached = state.post_media_cache.get("patreon", "42", "9").unwrap();
+        assert_eq!(cached.len(), 2);
+        assert!(!cached[0].resolving);
+        assert!(cached[1].local_path.is_none());
+        assert!(state.post_media_cache.get("patreon", "42", "10").is_none());
     }
 
     #[tokio::test]

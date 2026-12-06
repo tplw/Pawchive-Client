@@ -1,6 +1,6 @@
 import { api } from "../../shared/api";
 import { queryClient } from "../../shared/lib/queryClient";
-import { queryKeys } from "../../shared/query/keys";
+import { invalidateFavoriteLists } from "../../shared/query/invalidation";
 import type { AppStore, AppStoreApi } from "./types";
 
 export function createInitializeAction({
@@ -25,14 +25,7 @@ export function createInitializeAction({
               const account = await api.getAccountState();
               if (!account.loggedIn) return;
               await api.syncAccountFavorites();
-              await Promise.all([
-                queryClient.invalidateQueries({
-                  queryKey: queryKeys.favoritesCreators(),
-                }),
-                queryClient.invalidateQueries({
-                  queryKey: queryKeys.creators(),
-                }),
-              ]);
+              await invalidateFavoriteLists(queryClient);
             } catch {
               // Auto-sync is best-effort; the account may be offline/expired.
             }

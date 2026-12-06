@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, LogOut, RefreshCw, ShieldCheck } from "lucid
 import { useState } from "react";
 import { api } from "../../../shared/api";
 import { queryKeys } from "../../../shared/query/keys";
+import { invalidateFavoriteLists } from "../../../shared/query/invalidation";
 import { errorMessage } from "../../../shared/lib/constants";
 import { useAppStore } from "../../../app/store";
 import { SiteIcon } from "../../../shared/SiteIcon";
@@ -30,7 +31,7 @@ export function AccountPanel() {
       queryClient.setQueryData(["account"], state);
       setPassword("");
       toast("success", "Signed in", state.username ?? "Pawchive account");
-      void queryClient.invalidateQueries({ queryKey: queryKeys.favoritesCreators() });
+      void invalidateFavoriteLists(queryClient);
     },
     onError: (error) => reportError(error, "Could not sign in"),
   });
@@ -52,8 +53,7 @@ export function AccountPanel() {
         "Favorites synced",
         `${count} creator${count === 1 ? "" : "s"} added to your local favorites.`,
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.favoritesCreators() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.creators() });
+      void invalidateFavoriteLists(queryClient);
     },
     onError: (error) => reportError(error, "Could not sync favorites"),
   });

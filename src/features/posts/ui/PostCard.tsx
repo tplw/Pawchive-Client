@@ -18,6 +18,11 @@ import { useAppStore } from "../../../app/store";
 import { usePlayerStore } from "../../player/model/store";
 import { iconForMediaKind } from "../../../shared/lib/mediaOptions";
 import { queueItemFromAttachment } from "../../player/model/queue";
+import {
+  actionableMedia,
+  imageMedia,
+  loadPostMedia,
+} from "../model/postMedia";
 import type { PostSummary } from "../../../shared/types";
 import { Skeleton } from "../../../shared/ui";
 import {
@@ -172,28 +177,13 @@ function PostCardBody({
     if (startingPlayback) return;
     setStartingPlayback(true);
     try {
-      const fast = await queryClient.fetchQuery({
-        queryKey: queryKeys.post(post.service, post.user, post.id),
-        queryFn: () =>
-          api.getPost({
-            service: post.service,
-            creatorId: post.user,
-            postId: post.id,
-          }),
-        staleTime: 120_000,
+      const detail = await loadPostMedia({
+        queryClient,
+        service: post.service,
+        creatorId: post.user,
+        postId: post.id,
       });
-      const attachments = fast.attachments.some(
-        (attachment) => attachment.resolving,
-      )
-        ? await api.resolvePostAttachments(fast.attachments)
-        : fast.attachments;
-      const detail = { ...fast, attachments };
-      const playable = detail.attachments.filter(
-        (attachment) =>
-          !attachment.locked &&
-          !attachment.unavailable &&
-          (attachment.kind === "audio" || attachment.kind === "video"),
-      );
+      const playable = actionableMedia(detail.attachments);
       if (playable.length === 0) {
         if (detail.attachments.some((attachment) => attachment.unavailable)) {
           toast(
@@ -220,9 +210,7 @@ function PostCardBody({
         toast("info", "Nothing to play", "This post has no playable media.");
         return;
       }
-      const images = detail.attachments.filter(
-        (attachment) => attachment.kind === "image",
-      );
+      const images = imageMedia(detail.attachments);
       const creatorName =
         detail.creator?.name ?? post.creatorName ?? post.user;
       enqueue(

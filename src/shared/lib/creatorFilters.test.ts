@@ -10,6 +10,7 @@ import {
   loadCreatorFilter,
   parseFilterKeywords,
   postMatchesCreatorFilter,
+  resolveCreatorFilter,
   saveCreatorFilter,
 } from "./creatorFilters";
 
@@ -310,6 +311,56 @@ describe("creator filter inheritance", () => {
     expect(
       postMatchesCreatorFilter(post({ attachmentCount: 1, mediaKinds: ["video"] }), filesOnly),
     ).toBe(true);
+  });
+});
+
+const mainSettings = {
+  mediaFilter: "filesAndPictures" as const,
+  hideNoMedia: false,
+  hideUnavailablePosts: true,
+  showFilteredPosts: "creatorOnly" as const,
+  fetchDriveInfo: "general" as const,
+  hiddenKeywords: ["spoiler"],
+};
+
+describe("resolved creator filter", () => {
+  it("follows the main settings when there is no override", () => {
+    const resolved = resolveCreatorFilter({
+      filter: creatorFilter(),
+      settings: mainSettings,
+      autoAudioOnly: true,
+    });
+
+    expect(resolved.mediaFilter).toBe("filesAndPictures");
+    expect(resolved.hideUnavailable).toBe(true);
+    expect(resolved.showFilteredPosts).toBe(true);
+    expect(resolved.fetchDriveInfo).toBe(true);
+    expect(resolved.globalKeywords).toEqual(["spoiler"]);
+    expect(resolved.audioOnly).toBe(true);
+    expect(resolved.resolveDriveInfo).toBe(true);
+  });
+
+  it("uses explicit overrides and drops global keywords when replaced", () => {
+    const resolved = resolveCreatorFilter({
+      filter: creatorFilter({
+        mediaFilter: "filesOnly",
+        mediaFilterOverride: true,
+        hideUnavailable: false,
+        hideUnavailableOverride: true,
+        showFilteredPosts: false,
+        fetchDriveInfo: false,
+        overrideGlobalKeywords: true,
+        keywords: ["sketch"],
+      }),
+      settings: mainSettings,
+    });
+
+    expect(resolved.mediaFilter).toBe("filesOnly");
+    expect(resolved.hideUnavailable).toBe(false);
+    expect(resolved.showFilteredPosts).toBe(false);
+    expect(resolved.fetchDriveInfo).toBe(false);
+    expect(resolved.globalKeywords).toEqual([]);
+    expect(resolved.resolveDriveInfo).toBe(false);
   });
 });
 

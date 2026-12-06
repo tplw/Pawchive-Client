@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  emptyCreatorFilter,
   loadCreatorFilter,
   parseFilterKeywords,
   saveCreatorFilter,
@@ -42,13 +43,7 @@ export function useCreatorFilterState({
 
 
   const clearFilter = () => {
-    updateFilter({
-      audioOnly: false,
-      mediaFilter: "all",
-      hideUnavailable: false,
-      overrideGlobalKeywords: false,
-      keywords: [],
-    });
+    updateFilter(emptyCreatorFilter());
     setKeywordText("");
   };
 

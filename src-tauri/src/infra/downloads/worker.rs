@@ -1,4 +1,5 @@
 use super::paths::remove_if_inside;
+use super::{fresh_resolved, ResolvedDownload, ResolvedSource};
 use crate::app::state::AppState;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{now_ts, DownloadRecord};
@@ -9,8 +10,6 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio_util::sync::CancellationToken;
-
-const CHUNK_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Remove a worker only when the map still points at its own token. A retry can
 /// replace the token for the same download id while an older worker drains.
@@ -30,6 +29,7 @@ pub(super) async fn run(
     app: AppHandle,
     mut record: DownloadRecord,
     token: Arc<CancellationToken>,
+    resolved: Option<ResolvedDownload>,
 ) {
     let _permit = tokio::select! {
         _ = token.cancelled() => {
@@ -63,7 +63,7 @@ pub(super) async fn run(
         }
         _ = tokio::time::sleep(Duration::from_millis(350)) => {}
     }
-    let result = download_file(&state, &app, &mut record, &token).await;
+    let result = download_file(&state, &app, &mut record, &token, resolved).await;
     let succeeded = result.is_ok();
     let cancelled = matches!(result, Err(AppError::Cancelled));
     let record_id = record.id.clone();
@@ -160,58 +160,80 @@ async fn download_file(
     app: &AppHandle,
     record: &mut DownloadRecord,
     token: &CancellationToken,
+    resolved: Option<ResolvedDownload>,
 ) -> AppResult<()> {
     // Progress events carry the whole record, so keep the in-memory status in
     // sync with the DB row before the first event is emitted.
     record.status = "downloading".into();
     record.updated_at = now_ts();
-    if crate::infra::providers::mega::is_media_url(&record.url) {
-        return download_mega_file(state, app, record, token).await;
-    }
-    if crate::infra::providers::proton::is_proton_url(&record.url) {
-        return download_proton_file(state, app, record, token).await;
-    }
-    if crate::infra::providers::remote::needs_resolution(&record.url) {
-        // Provider metadata resolution can take seconds. Let a cancel abort
-        // it instead of letting the worker finish the resolve as a zombie
-        // that resurrects the record afterwards.
-        let media = tokio::select! {
-            _ = token.cancelled() => return Err(AppError::Cancelled),
-            media = state.remote.resolve(&record.url) => media?,
-        };
-        let request = media
-            .apply_headers(state.http.get(&media.url))
-            .header(reqwest::header::ACCEPT, "*/*")
-            .header(reqwest::header::RANGE, "bytes=0-");
-        let response = tokio::select! {
-            _ = token.cancelled() => return Err(AppError::Cancelled),
-            response = tokio::time::timeout(Duration::from_secs(120), request.send()) => {
-                match response {
-                    Ok(response) => response.map_err(|error| {
-                        AppError::Network(crate::shared::security::network_error_message(&error))
-                    })?,
-                    Err(_) => return Err(AppError::Timeout),
-                }
-            }
-        };
-        if !response.status().is_success()
-            && response.status() != reqwest::StatusCode::PARTIAL_CONTENT
-        {
-            return Err(AppError::Unavailable(format!(
-                "{} answered HTTP {}",
-                media.provider.as_str(),
-                response.status().as_u16()
-            )));
+    let resolved = fresh_resolved(resolved);
+    match crate::infra::providers::resolution_kind(&record.url) {
+        crate::infra::providers::ResolutionKind::Mega => {
+            let file = match resolved {
+                Some(ResolvedSource::Mega(file)) => file,
+                _ => tokio::select! {
+                    _ = token.cancelled() => return Err(AppError::Cancelled),
+                    file = state.mega.resolve(&record.url) => file?,
+                },
+            };
+            return download_mega_file(state, app, record, token, file).await;
         }
-        return save_download_response(
-            state,
-            app,
-            record,
-            response,
-            Some(media.size as i64),
-            token,
-        )
-        .await;
+        crate::infra::providers::ResolutionKind::Proton => {
+            let file = match resolved {
+                Some(ResolvedSource::Proton(file)) => *file,
+                _ => tokio::select! {
+                    _ = token.cancelled() => return Err(AppError::Cancelled),
+                    file = state.proton.resolve(&record.url) => file?,
+                },
+            };
+            return download_proton_file(state, app, record, token, file).await;
+        }
+        crate::infra::providers::ResolutionKind::Remote => {
+            // Provider metadata resolution can take seconds. Let a cancel
+            // abort it instead of letting the worker finish the resolve as a
+            // zombie that resurrects the record afterwards.
+            let media = match resolved {
+                Some(ResolvedSource::Remote(media)) => media,
+                _ => tokio::select! {
+                    _ = token.cancelled() => return Err(AppError::Cancelled),
+                    media = state.remote.resolve(&record.url) => media?,
+                },
+            };
+            let request = media
+                .apply_headers(state.http.get(&media.url))
+                .header(reqwest::header::ACCEPT, "*/*")
+                .header(reqwest::header::RANGE, "bytes=0-");
+            let response = tokio::select! {
+                _ = token.cancelled() => return Err(AppError::Cancelled),
+                response = tokio::time::timeout(Duration::from_secs(120), request.send()) => {
+                    match response {
+                        Ok(response) => response.map_err(|error| {
+                            AppError::Network(crate::shared::security::network_error_message(&error))
+                        })?,
+                        Err(_) => return Err(AppError::Timeout),
+                    }
+                }
+            };
+            if !response.status().is_success()
+                && response.status() != reqwest::StatusCode::PARTIAL_CONTENT
+            {
+                return Err(AppError::Unavailable(format!(
+                    "{} answered HTTP {}",
+                    media.provider.as_str(),
+                    response.status().as_u16()
+                )));
+            }
+            return save_download_response(
+                state,
+                app,
+                record,
+                response,
+                Some(media.size as i64),
+                token,
+            )
+            .await;
+        }
+        crate::infra::providers::ResolutionKind::None => {}
     }
     let response = fetch_with_retry(state, record, token).await?;
     save_download_response(state, app, record, response, None, token).await
@@ -269,39 +291,31 @@ async fn save_download_response(
         .await
         .map_err(|e| AppError::Io(format!("could not create file: {e}")))?;
     let mut file = BufWriter::with_capacity(1024 * 1024, file);
-    let mut last_emit = Instant::now();
-    let mut response = response;
-    loop {
-        let chunk = tokio::select! {
-            _ = token.cancelled() => return Err(AppError::Cancelled),
-            chunk = tokio::time::timeout(CHUNK_TIMEOUT, response.chunk()) => {
-                match chunk {
-                    Ok(chunk) => chunk.map_err(|e| {
-                        AppError::Network(crate::shared::security::network_error_message(&e))
-                    })?,
-                    Err(_) => return Err(AppError::Timeout),
-                }
-            }
+    let downloaded = {
+        let total = record.total_bytes.map(|value| value as u64);
+        let mut progress = crate::infra::transfer::TransferProgress::Download {
+            state,
+            app,
+            record: &mut *record,
+            last_emit: Instant::now(),
         };
-        let Some(chunk) = chunk else {
-            break;
-        };
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| AppError::Io(format!("could not write file: {e}")))?;
-        record.downloaded_bytes += chunk.len() as i64;
-        if last_emit.elapsed() >= Duration::from_millis(220) {
-            last_emit = Instant::now();
-            let db = Arc::clone(&state.db);
-            let id = record.id.clone();
-            let downloaded = record.downloaded_bytes;
-            let total = record.total_bytes;
-            let _ =
-                blocking(move || db.update_download(&id, downloaded, total, "downloading", None))
-                    .await;
-            let _ = app.emit("download://progress", record.clone());
+        let mut response = response;
+        match crate::infra::transfer::copy_response(
+            &mut response,
+            &mut file,
+            Some(token),
+            None,
+            total,
+            "file",
+            Some(&mut progress),
+        )
+        .await?
+        {
+            crate::infra::transfer::TransferOutcome::Complete(downloaded)
+            | crate::infra::transfer::TransferOutcome::Limit(downloaded) => downloaded,
         }
-    }
+    };
+    record.downloaded_bytes = downloaded as i64;
     file.flush()
         .await
         .map_err(|e| AppError::Io(format!("could not flush file: {e}")))?;
@@ -327,11 +341,8 @@ async fn download_mega_file(
     app: &AppHandle,
     record: &mut DownloadRecord,
     token: &CancellationToken,
+    file: crate::infra::providers::mega::MegaFile,
 ) -> AppResult<()> {
-    let file = tokio::select! {
-        _ = token.cancelled() => return Err(AppError::Cancelled),
-        file = state.mega.resolve(&record.url) => file?,
-    };
     record.total_bytes = Some(file.size as i64);
     {
         let db = Arc::clone(&state.db);
@@ -340,11 +351,10 @@ async fn download_mega_file(
         blocking(move || db.update_download(&id, 0, total, "downloading", None)).await?;
     }
     let path = PathBuf::from(&record.file_path);
-    let url = record.url.clone();
     let mut last_emit = Instant::now();
-    let (_, downloaded) = crate::infra::providers::mega::download_to_path(
+    let (_, downloaded) = crate::infra::providers::mega::download_resolved_to_path(
         &state.mega,
-        &url,
+        file,
         &path,
         u64::MAX,
         Some(token),
@@ -369,11 +379,8 @@ async fn download_proton_file(
     app: &AppHandle,
     record: &mut DownloadRecord,
     token: &CancellationToken,
+    file: crate::infra::providers::proton::ProtonFile,
 ) -> AppResult<()> {
-    let file = tokio::select! {
-        _ = token.cancelled() => return Err(AppError::Cancelled),
-        file = state.proton.resolve(&record.url) => file?,
-    };
     record.total_bytes = Some(file.size as i64);
     {
         let db = Arc::clone(&state.db);
@@ -382,11 +389,9 @@ async fn download_proton_file(
         blocking(move || db.update_download(&id, 0, total, "downloading", None)).await?;
     }
     let path = PathBuf::from(&record.file_path);
-    let url = record.url.clone();
     let mut last_emit = Instant::now();
-    let (_, downloaded) = crate::infra::providers::proton::download_to_path(
-        &state.proton,
-        &url,
+    let (_, downloaded) = crate::infra::providers::proton::download_resolved_to_path(
+        file,
         &path,
         u64::MAX,
         Some(token),

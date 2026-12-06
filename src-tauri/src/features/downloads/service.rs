@@ -2,7 +2,7 @@ use crate::app::state::AppState;
 use crate::features::posts::summary::{
     mark_thumbnail_attempted, post_thumbnail, thumbnail_attempted,
 };
-use crate::infra::downloads::relocated_download_path;
+use crate::infra::downloads::locate_download;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{
     CreatorDownloadRequest, CreatorDownloadResult, DownloadRecord, DownloadRequest,
@@ -93,11 +93,11 @@ impl DownloadService {
                     continue;
                 }
                 let original = std::path::Path::new(&record.file_path);
-                if original.exists() {
-                    continue;
-                }
-                if let Some(path) = relocated_download_path(&download_dir, original) {
-                    let path = path.to_string_lossy().to_string();
+                if let Some(found) = locate_download(&download_dir, original) {
+                    if !found.relocated {
+                        continue;
+                    }
+                    let path = found.path.to_string_lossy().to_string();
                     // The candidate already belongs to another record. Keep
                     // the original path so a later delete/retry cannot unlink
                     // a different download.

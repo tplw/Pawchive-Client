@@ -2,6 +2,10 @@ import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { queryClient } from "../../shared/lib/queryClient";
 import { queryKeys } from "../../shared/query/keys";
+import {
+  invalidateDownloadCompletion,
+  invalidateDownloads,
+} from "../../shared/query/invalidation";
 import { useAppStore } from "../store";
 import { mergeDownloadProgress } from "../../features/downloads/model/downloadEvents";
 import type { DownloadRecord } from "../../shared/types";
@@ -31,12 +35,7 @@ export function useDownloadEvents() {
     void listen<DownloadRecord>("download://complete", () => {
       // Completion is visible in the Downloads page. Avoid one toast per file
       // when a post or playlist queues dozens of downloads.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playlistItems() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.postAll() });
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.postAttachmentsAll(),
-      });
+      void invalidateDownloadCompletion(queryClient);
     }).then((fn) => {
       if (disposed) fn();
       else unlistenComplete = fn;
@@ -47,7 +46,7 @@ export function useDownloadEvents() {
         "Download failed",
         event.payload.error ?? event.payload.fileName,
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
+      void invalidateDownloads(queryClient);
     }).then((fn) => {
       if (disposed) fn();
       else unlistenError = fn;

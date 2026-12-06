@@ -364,6 +364,212 @@ fn folder_file_attachment(
     }
 }
 
+struct FolderFile {
+    url: String,
+    name: String,
+    provider: MediaProvider,
+    kind: Option<MediaKind>,
+}
+
+impl FolderFile {
+    fn new(url: String, name: String, provider: MediaProvider) -> Self {
+        Self {
+            url,
+            name,
+            provider,
+            kind: None,
+        }
+    }
+
+    fn with_kind(mut self, kind: MediaKind) -> Self {
+        self.kind = Some(kind);
+        self
+    }
+}
+
+/// The uniform outcome of one provider folder lookup.
+enum FolderExpansion {
+    Files(Vec<FolderFile>),
+    Single(FolderFile),
+    Empty(&'static str),
+    Locked(&'static str, Option<MediaProvider>),
+    Keep,
+}
+
+async fn expand_one(
+    mega: &crate::infra::providers::mega::MegaResolver,
+    proton: &crate::infra::providers::proton::ProtonResolver,
+    remote: &RemoteResolver,
+    raw: &str,
+) -> FolderExpansion {
+    if let Some(folder_id) = drive_folder_id(raw) {
+        return match list_drive_folder(remote.client(), &folder_id).await {
+            Ok(files) if !files.is_empty() => FolderExpansion::Files(
+                files
+                    .into_iter()
+                    .map(|file| {
+                        FolderFile::new(
+                            format!("https://drive.google.com/file/d/{}/view", file.id),
+                            file.name,
+                            MediaProvider::GoogleDrive,
+                        )
+                    })
+                    .collect(),
+            ),
+            Ok(_) | Err(_) => FolderExpansion::Empty("Google Drive folder"),
+        };
+    }
+    if let Some(folder) = dropbox_folder_link(raw) {
+        return match list_dropbox_folder(remote.client(), &folder).await {
+            Ok(files) if !files.is_empty() => FolderExpansion::Files(
+                files
+                    .into_iter()
+                    .map(|file| FolderFile::new(file.url, file.name, MediaProvider::Dropbox))
+                    .collect(),
+            ),
+            Ok(_) | Err(_) => FolderExpansion::Empty("Dropbox folder"),
+        };
+    }
+    if let Some(id) = gofile_content_id(raw) {
+        return match remote.gofile.files(&id).await {
+            Ok(listing) if listing.is_folder => {
+                if listing.files.is_empty() {
+                    FolderExpansion::Empty("GoFile folder")
+                } else {
+                    FolderExpansion::Files(
+                        listing
+                            .files
+                            .into_iter()
+                            .filter_map(|file| {
+                                let name = crate::shared::security::safe_filename(&file.name);
+                                if name.is_empty() {
+                                    return None;
+                                }
+                                Some(FolderFile::new(
+                                    format!("https://gofile.io/d/{}", file.id),
+                                    name,
+                                    MediaProvider::Gofile,
+                                ))
+                            })
+                            .collect(),
+                    )
+                }
+            }
+            Ok(_) | Err(_) => FolderExpansion::Keep,
+        };
+    }
+    if let Some(share) = nextcloud::parse_share_link(raw) {
+        return match remote.expand_nextcloud(&share).await {
+            Ok(nextcloud::NextcloudExpansion::File(file)) => FolderExpansion::Single(
+                FolderFile::new(
+                    file.url,
+                    crate::shared::security::safe_filename(&file.name),
+                    MediaProvider::Nextcloud,
+                )
+                .with_kind(file.kind),
+            ),
+            Ok(nextcloud::NextcloudExpansion::Folder(files)) if !files.is_empty() => {
+                FolderExpansion::Files(
+                    files
+                        .into_iter()
+                        .filter_map(|file| {
+                            let name = crate::shared::security::safe_filename(&file.name);
+                            if name.is_empty() {
+                                return None;
+                            }
+                            Some(
+                                FolderFile::new(file.url, name, MediaProvider::Nextcloud)
+                                    .with_kind(file.kind),
+                            )
+                        })
+                        .collect(),
+                )
+            }
+            Ok(nextcloud::NextcloudExpansion::Folder(_)) => {
+                FolderExpansion::Empty("Nextcloud folder")
+            }
+            Err(AppError::PasswordRequired { .. }) => FolderExpansion::Locked(
+                "Nextcloud password-protected link",
+                Some(MediaProvider::Nextcloud),
+            ),
+            Err(_) => FolderExpansion::Keep,
+        };
+    }
+    let mega_url = match mega.decrypt_link(raw).await {
+        Ok(url) => url.unwrap_or_else(|| raw.to_string()),
+        Err(AppError::PasswordRequired { .. }) => {
+            return FolderExpansion::Locked(
+                "MEGA password-protected link",
+                Some(MediaProvider::Mega),
+            )
+        }
+        Err(_) => raw.to_string(),
+    };
+    if let Some(folder) = crate::infra::providers::mega::parse_folder_link(&mega_url) {
+        return match mega.list_folder(&folder).await {
+            Ok(files) if !files.is_empty() => FolderExpansion::Files(
+                files
+                    .into_iter()
+                    .map(|file| {
+                        FolderFile::new(
+                            format!(
+                                "https://mega.nz/folder/{}#{}/file/{}",
+                                folder.handle, folder.key, file.handle
+                            ),
+                            file.name,
+                            MediaProvider::Mega,
+                        )
+                    })
+                    .collect(),
+            ),
+            Ok(_) | Err(_) => FolderExpansion::Empty("MEGA folder"),
+        };
+    }
+    if let Some(link) = crate::infra::providers::proton::parse_link(raw) {
+        return match proton.expand(&link).await {
+            Ok(crate::infra::providers::proton::ProtonExpansion::File(file)) => {
+                FolderExpansion::Single(
+                    FolderFile::new(file.url(), file.name.clone(), MediaProvider::Proton)
+                        .with_kind(file.kind),
+                )
+            }
+            Ok(crate::infra::providers::proton::ProtonExpansion::Folder(files))
+                if !files.is_empty() =>
+            {
+                FolderExpansion::Files(
+                    files
+                        .into_iter()
+                        .map(|file| FolderFile::new(file.url(), file.name, MediaProvider::Proton))
+                        .collect(),
+                )
+            }
+            Ok(crate::infra::providers::proton::ProtonExpansion::Folder(_)) => {
+                FolderExpansion::Empty("Proton Drive folder")
+            }
+            Err(AppError::PasswordRequired { .. }) => FolderExpansion::Locked(
+                "Proton Drive password-protected link",
+                Some(MediaProvider::Proton),
+            ),
+            Err(_) => FolderExpansion::Keep,
+        };
+    }
+    FolderExpansion::Keep
+}
+
+fn apply_single(attachment: &mut crate::shared::models::Attachment, file: FolderFile) {
+    attachment.name = file.name;
+    attachment.ext = crate::shared::security::file_extension(&attachment.name);
+    if let Some(kind) = file.kind {
+        attachment.kind = kind;
+    }
+    attachment.provider = file.provider;
+    if file.provider == MediaProvider::Proton {
+        attachment.path = file.url.clone();
+        attachment.url = file.url.clone();
+        attachment.download_url = file.url;
+    }
+}
+
 /// Expand public Google Drive, Dropbox, GoFile, Nextcloud, MEGA and Proton
 /// Drive folder links into individual file attachments. Failures keep the
 /// folder link visible (and marked preview-only so the UI does not offer a
@@ -378,200 +584,40 @@ pub async fn expand_folders(
     let mut seen_urls: std::collections::HashSet<String> =
         attachments.iter().map(|file| file.url.clone()).collect();
     for mut attachment in attachments {
-        if let Some(folder_id) = drive_folder_id(&attachment.url) {
-            if let Ok(files) = list_drive_folder(remote.client(), &folder_id).await {
-                if !files.is_empty() {
-                    for file in files {
-                        let url = format!("https://drive.google.com/file/d/{}/view", file.id);
-                        if !seen_urls.insert(url.clone()) {
-                            continue;
-                        }
-                        expanded.push(folder_file_attachment(
-                            url,
-                            file.name,
-                            MediaProvider::GoogleDrive,
-                        ));
-                    }
-                    continue;
-                }
-            }
-            attachment.name = "Google Drive folder".into();
-            attachment.kind = crate::shared::models::MediaKind::Other;
-            attachment.preview_only = true;
-            expanded.push(attachment);
-            continue;
-        }
-        if let Some(folder) = dropbox_folder_link(&attachment.url) {
-            if let Ok(files) = list_dropbox_folder(remote.client(), &folder).await {
-                if !files.is_empty() {
-                    for file in files {
-                        if !seen_urls.insert(file.url.clone()) {
-                            continue;
-                        }
-                        expanded.push(folder_file_attachment(
-                            file.url,
-                            file.name,
-                            MediaProvider::Dropbox,
-                        ));
-                    }
-                    continue;
-                }
-            }
-            attachment.name = "Dropbox folder".into();
-            attachment.kind = crate::shared::models::MediaKind::Other;
-            attachment.preview_only = true;
-            expanded.push(attachment);
-            continue;
-        }
-        if let Some(id) = gofile_content_id(&attachment.url) {
-            match remote.gofile.files(&id).await {
-                Ok(listing) if listing.is_folder => {
-                    if !listing.files.is_empty() {
-                        for file in listing.files {
-                            let name = crate::shared::security::safe_filename(&file.name);
-                            let url = format!("https://gofile.io/d/{}", file.id);
-                            if name.is_empty() || !seen_urls.insert(url.clone()) {
-                                continue;
-                            }
-                            expanded.push(folder_file_attachment(url, name, MediaProvider::Gofile));
-                        }
+        match expand_one(mega, proton, remote, &attachment.url).await {
+            FolderExpansion::Keep => expanded.push(attachment),
+            FolderExpansion::Files(files) => {
+                for file in files {
+                    if !seen_urls.insert(file.url.clone()) {
                         continue;
                     }
-                    attachment.name = "GoFile folder".into();
-                    attachment.kind = crate::shared::models::MediaKind::Other;
-                    attachment.preview_only = true;
-                    expanded.push(attachment);
-                    continue;
-                }
-                Ok(_) | Err(_) => {
-                    // A single file or a temporarily unavailable folder keeps
-                    // its original link so the normal resolver can report the
-                    // provider error on demand.
-                    expanded.push(attachment);
-                    continue;
-                }
-            }
-        }
-        if let Some(share) = nextcloud::parse_share_link(&attachment.url) {
-            match remote.expand_nextcloud(&share).await {
-                Ok(nextcloud::NextcloudExpansion::File(file)) => {
-                    attachment.name = crate::shared::security::safe_filename(&file.name);
-                    attachment.ext = crate::shared::security::file_extension(&attachment.name);
-                    attachment.kind = file.kind;
-                    attachment.provider = MediaProvider::Nextcloud;
-                }
-                Ok(nextcloud::NextcloudExpansion::Folder(files)) if !files.is_empty() => {
-                    for file in files {
-                        let name = crate::shared::security::safe_filename(&file.name);
-                        if name.is_empty() || !seen_urls.insert(file.url.clone()) {
-                            continue;
-                        }
-                        let mut child =
-                            folder_file_attachment(file.url, name, MediaProvider::Nextcloud);
-                        child.kind = file.kind;
-                        expanded.push(child);
+                    let mut child = folder_file_attachment(file.url, file.name, file.provider);
+                    if let Some(kind) = file.kind {
+                        child.kind = kind;
                     }
-                    continue;
-                }
-                Ok(nextcloud::NextcloudExpansion::Folder(_)) => {
-                    attachment.name = "Nextcloud folder".into();
-                    attachment.kind = crate::shared::models::MediaKind::Other;
-                    attachment.preview_only = true;
-                    expanded.push(attachment);
-                    continue;
-                }
-                Err(AppError::PasswordRequired { .. }) => {
-                    attachment.name = "Nextcloud password-protected link".into();
-                    attachment.kind = crate::shared::models::MediaKind::Other;
-                    attachment.provider = MediaProvider::Nextcloud;
-                    attachment.locked = true;
-                }
-                Err(_) => {
-                    // Leave the original link visible so opening the post can
-                    // report the provider error instead of dropping it.
+                    expanded.push(child);
                 }
             }
-        }
-        let mega_url = match mega.decrypt_link(&attachment.url).await {
-            Ok(url) => url.unwrap_or_else(|| attachment.url.clone()),
-            Err(AppError::PasswordRequired { .. }) => {
-                attachment.name = "MEGA password-protected link".into();
-                attachment.kind = crate::shared::models::MediaKind::Other;
-                attachment.locked = true;
+            FolderExpansion::Single(file) => {
+                apply_single(&mut attachment, file);
                 expanded.push(attachment);
-                continue;
             }
-            Err(_) => attachment.url.clone(),
-        };
-        if let Some(folder) = crate::infra::providers::mega::parse_folder_link(&mega_url) {
-            if let Ok(files) = mega.list_folder(&folder).await {
-                if !files.is_empty() {
-                    for file in files {
-                        let url = format!(
-                            "https://mega.nz/folder/{}#{}/file/{}",
-                            folder.handle, folder.key, file.handle
-                        );
-                        if !seen_urls.insert(url.clone()) {
-                            continue;
-                        }
-                        expanded.push(folder_file_attachment(url, file.name, MediaProvider::Mega));
-                    }
-                    continue;
-                }
+            FolderExpansion::Empty(name) => {
+                attachment.name = name.into();
+                attachment.kind = MediaKind::Other;
+                attachment.preview_only = true;
+                expanded.push(attachment);
             }
-            attachment.name = "MEGA folder".into();
-            attachment.kind = crate::shared::models::MediaKind::Other;
-            attachment.preview_only = true;
-            expanded.push(attachment);
-            continue;
-        }
-        if let Some(link) = crate::infra::providers::proton::parse_link(&attachment.url) {
-            match proton.expand(&link).await {
-                Ok(crate::infra::providers::proton::ProtonExpansion::File(file)) => {
-                    let url = file.url();
-                    attachment.name = file.name.clone();
-                    attachment.ext = crate::shared::security::file_extension(&file.name);
-                    attachment.kind = file.kind;
-                    attachment.provider = MediaProvider::Proton;
-                    attachment.path = url.clone();
-                    attachment.url = url.clone();
-                    attachment.download_url = url;
+            FolderExpansion::Locked(name, provider) => {
+                attachment.name = name.into();
+                attachment.kind = MediaKind::Other;
+                attachment.locked = true;
+                if let Some(provider) = provider {
+                    attachment.provider = provider;
                 }
-                Ok(crate::infra::providers::proton::ProtonExpansion::Folder(files))
-                    if !files.is_empty() =>
-                {
-                    for file in files {
-                        let url = file.url();
-                        if !seen_urls.insert(url.clone()) {
-                            continue;
-                        }
-                        expanded.push(folder_file_attachment(
-                            url,
-                            file.name,
-                            MediaProvider::Proton,
-                        ));
-                    }
-                    continue;
-                }
-                Ok(crate::infra::providers::proton::ProtonExpansion::Folder(_)) => {
-                    attachment.name = "Proton Drive folder".into();
-                    attachment.kind = crate::shared::models::MediaKind::Other;
-                    attachment.preview_only = true;
-                    expanded.push(attachment);
-                    continue;
-                }
-                Err(AppError::PasswordRequired { .. }) => {
-                    attachment.name = "Proton Drive password-protected link".into();
-                    attachment.kind = crate::shared::models::MediaKind::Other;
-                    attachment.provider = MediaProvider::Proton;
-                    attachment.locked = true;
-                }
-                // Leave the original link visible so opening the post can show
-                // a useful error instead of silently dropping it.
-                Err(_) => {}
+                expanded.push(attachment);
             }
         }
-        expanded.push(attachment);
     }
     expanded
 }
@@ -1377,6 +1423,63 @@ mod tests {
         assert_eq!(expanded.len(), 1);
         assert!(expanded[0].locked);
         assert_eq!(expanded[0].provider, MediaProvider::Mega);
+    }
+
+    #[test]
+    fn single_provider_files_update_the_attachment_fields() {
+        let mut nextcloud = crate::shared::models::Attachment {
+            name: "share".into(),
+            path: "https://cloud.example.com/s/token".into(),
+            url: "https://cloud.example.com/s/token".into(),
+            download_url: "https://cloud.example.com/s/token".into(),
+            thumbnail_url: None,
+            kind: MediaKind::Other,
+            provider: MediaProvider::Nextcloud,
+            ext: String::new(),
+            preview_only: false,
+            locked: false,
+            resolving: true,
+            unavailable: false,
+            local_path: None,
+        };
+        apply_single(
+            &mut nextcloud,
+            FolderFile::new(
+                "https://cloud.example.com/s/token/download".into(),
+                "clip.mp4".into(),
+                MediaProvider::Nextcloud,
+            )
+            .with_kind(MediaKind::Video),
+        );
+        assert_eq!(nextcloud.name, "clip.mp4");
+        assert_eq!(nextcloud.kind, MediaKind::Video);
+        assert_eq!(nextcloud.url, "https://cloud.example.com/s/token");
+
+        let mut proton = crate::shared::models::Attachment {
+            name: "share".into(),
+            path: "https://drive.proton.me/urls/token".into(),
+            url: "https://drive.proton.me/urls/token".into(),
+            download_url: "https://drive.proton.me/urls/token".into(),
+            thumbnail_url: None,
+            kind: MediaKind::Other,
+            provider: MediaProvider::Proton,
+            ext: String::new(),
+            preview_only: false,
+            locked: false,
+            resolving: true,
+            unavailable: false,
+            local_path: None,
+        };
+        let child = "https://drive.proton.me/urls/token?pawchive_node=1~2";
+        apply_single(
+            &mut proton,
+            FolderFile::new(child.into(), "clip.mp4".into(), MediaProvider::Proton)
+                .with_kind(MediaKind::Video),
+        );
+        assert_eq!(proton.name, "clip.mp4");
+        assert_eq!(proton.url, child);
+        assert_eq!(proton.path, child);
+        assert_eq!(proton.download_url, child);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isHlsUrl } from "../../player/model/useMediaSource";
+import { isHlsUrl } from "../../player/model/sourceRecovery";
 import { clampPan } from "./useImageViewerGestures";
 
 describe("media URL helpers", () => {

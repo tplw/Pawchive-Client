@@ -3,6 +3,10 @@ import { ListMusic, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../shared/api";
 import { queryKeys } from "../../../shared/query/keys";
+import {
+  invalidateAllPlaylistItems,
+  invalidatePlaylistList,
+} from "../../../shared/query/invalidation";
 import { useAppStore } from "../../../app/store";
 import type { PlaylistItemInput } from "../../../shared/types";
 import { cn } from "../../../shared/lib/format";
@@ -106,8 +110,8 @@ export function PlaylistPicker({
         count === 1 ? "Added to playlist" : `Added ${count} items`,
         name,
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playlists() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playlistItems() });
+      void invalidatePlaylistList(queryClient);
+      void invalidateAllPlaylistItems(queryClient);
       onClose();
     },
     onError: (error) => reportError(error, "Could not add to playlist"),

@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../../shared/api";
-import { queryKeys } from "../../../shared/query/keys";
+import { invalidateDownloads } from "../../../shared/query/invalidation";
 import { withProviderPassword } from "../../../shared/lib/providerPasswords";
 import type { CreatorDownloadRequest } from "../../../shared/types";
 type DownloadRequest = Parameters<typeof api.startDownload>[0];
@@ -12,8 +12,8 @@ type DownloadRequest = Parameters<typeof api.startDownload>[0];
  */
 export function useDownloadActions() {
   const queryClient = useQueryClient();
-  const invalidateDownloads = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
+  const refreshDownloads = useCallback(() => {
+    void invalidateDownloads(queryClient);
   }, [queryClient]);
 
   const startDownload = useCallback(
@@ -21,10 +21,10 @@ export function useDownloadActions() {
       const record = await withProviderPassword(request.url, () =>
         api.startDownload(request),
       );
-      invalidateDownloads();
+      refreshDownloads();
       return record;
     },
-    [invalidateDownloads],
+    [refreshDownloads],
   );
 
   const downloadPost = useCallback(
@@ -32,10 +32,10 @@ export function useDownloadActions() {
       const count = await withProviderPassword("", () =>
         api.downloadPost(service, creatorId, postId),
       );
-      invalidateDownloads();
+      refreshDownloads();
       return count;
     },
-    [invalidateDownloads],
+    [refreshDownloads],
   );
 
   const downloadPlaylist = useCallback(
@@ -43,19 +43,19 @@ export function useDownloadActions() {
       const count = await withProviderPassword("", () =>
         api.downloadPlaylist(playlistId),
       );
-      invalidateDownloads();
+      refreshDownloads();
       return count;
     },
-    [invalidateDownloads],
+    [refreshDownloads],
   );
 
   const downloadCreatorPosts = useCallback(
     async (request: CreatorDownloadRequest) => {
       const result = await api.downloadCreatorPosts(request);
-      invalidateDownloads();
+      refreshDownloads();
       return result;
     },
-    [invalidateDownloads],
+    [refreshDownloads],
   );
 
   return {
@@ -63,6 +63,6 @@ export function useDownloadActions() {
     downloadPost,
     downloadPlaylist,
     downloadCreatorPosts,
-    invalidateDownloads,
+    refreshDownloads,
   };
 }

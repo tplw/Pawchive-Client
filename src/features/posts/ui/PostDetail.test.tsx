@@ -185,7 +185,10 @@ describe("post detail", () => {
     expect(await screen.findByText("Fast content")).toBeInTheDocument();
     expect(await screen.findByText("mega-link")).toBeInTheDocument();
     expect(screen.getByText("loading provider info…")).toBeInTheDocument();
-    expect(api.resolvePostAttachments).toHaveBeenCalledWith([fastAttachment]);
+    expect(api.resolvePostAttachments).toHaveBeenCalledWith(
+      [fastAttachment],
+      { service: "fanbox", creatorId: "7", postId: "99" },
+    );
 
     await act(async () => {
       finish([{ ...fastAttachment, name: "resolved.mp4", kind: "video", resolving: false }]);

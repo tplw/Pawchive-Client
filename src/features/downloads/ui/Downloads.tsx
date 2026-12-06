@@ -21,6 +21,10 @@ import { CreatorDownloadDialog } from "./CreatorDownloadDialog";
 import { DownloadSchedules } from "./DownloadSchedules";
 import { useDownloadSchedules } from "../model/downloadSchedules";
 import { queryKeys } from "../../../shared/query/keys";
+import {
+  invalidateDownloadCompletion,
+  invalidateDownloads,
+} from "../../../shared/query/invalidation";
 import { useAppStore } from "../../../app/store";
 import { isMobile } from "../../../shared/lib/platform";
 import { PlaylistPicker } from "../../playlists/ui/PlaylistPicker";
@@ -87,12 +91,7 @@ export function DownloadsPage() {
         "Download list cleared",
         `${count} item${count === 1 ? "" : "s"} removed. Files stay on disk.`,
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playlistItems() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.postAll() });
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.postAttachmentsAll(),
-      });
+      void invalidateDownloadCompletion(queryClient);
     },
     onError: (error) => reportError(error, "Could not clear all downloads"),
   });
@@ -154,7 +153,7 @@ export function DownloadsPage() {
             }.`
           : "None of the failed downloads could be requeued.",
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
+      void invalidateDownloads(queryClient);
     },
     onError: (error) =>
       reportError(error, "Could not retry failed downloads"),

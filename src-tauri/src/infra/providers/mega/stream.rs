@@ -189,15 +189,14 @@ pub async fn download_to_path<F>(
     path: &Path,
     max_bytes: u64,
     token: Option<&CancellationToken>,
-    mut progress: F,
+    progress: F,
 ) -> AppResult<(MegaFile, u64)>
 where
     F: FnMut(u64, Option<u64>),
 {
-    // Resolve metadata and open the CDN stream under the cancellation token.
-    // Both are network round-trips that can take seconds; without the guard a
-    // cancel leaves a zombie worker that later truncates and rewrites the
-    // destination path.
+    // Resolve metadata under the cancellation token. Both the resolve and the
+    // CDN open are network round-trips; without the guard a cancel leaves a
+    // zombie worker that later truncates and rewrites the destination path.
     let file = match token {
         Some(token) => tokio::select! {
             _ = token.cancelled() => return Err(AppError::Cancelled),
@@ -205,6 +204,22 @@ where
         },
         None => resolver.resolve(raw_url).await?,
     };
+    download_resolved_to_path(resolver, file, path, max_bytes, token, progress).await
+}
+
+/// Continue a MEGA download with metadata that was already resolved while the
+/// file was queued.
+pub async fn download_resolved_to_path<F>(
+    resolver: &MegaResolver,
+    file: MegaFile,
+    path: &Path,
+    max_bytes: u64,
+    token: Option<&CancellationToken>,
+    mut progress: F,
+) -> AppResult<(MegaFile, u64)>
+where
+    F: FnMut(u64, Option<u64>),
+{
     if file.size > max_bytes {
         return Err(AppError::Validation(
             "the MEGA file exceeds the size limit".into(),

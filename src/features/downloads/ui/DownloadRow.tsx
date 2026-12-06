@@ -14,7 +14,10 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { api } from "../../../shared/api";
 import { serviceLabel } from "../../../shared/lib/constants";
 import { cn, formatBytes, formatRelative } from "../../../shared/lib/format";
-import { queryKeys } from "../../../shared/query/keys";
+import {
+  invalidateDownloadCompletion,
+  invalidateDownloads,
+} from "../../../shared/query/invalidation";
 import { useAppStore } from "../../../app/store";
 import { usePlayerStore } from "../../player/model/store";
 import { isPlayableMediaKind } from "../../player/model/queue";
@@ -91,7 +94,7 @@ export const DownloadRow = memo(function DownloadRow({
     mutationFn: () => api.cancelDownload(record.id),
     onSuccess: () => {
       toast("info", "Download cancelled", record.fileName);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
+      void invalidateDownloads(queryClient);
     },
     onError: (error) => reportError(error, "Could not cancel download"),
   });
@@ -99,14 +102,7 @@ export const DownloadRow = memo(function DownloadRow({
   const remove = useMutation({
     mutationFn: () => api.deleteDownload(record.id),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.playlistItems(),
-      });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.postAll() });
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.postAttachmentsAll(),
-      });
+      void invalidateDownloadCompletion(queryClient);
     },
     onError: (error) => reportError(error, "Could not delete download"),
   });
@@ -115,7 +111,7 @@ export const DownloadRow = memo(function DownloadRow({
     mutationFn: () => api.retryDownload(record.id),
     onSuccess: () => {
       toast("info", "Download requeued", record.fileName);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
+      void invalidateDownloads(queryClient);
     },
     onError: (error) => reportError(error, "Could not retry download"),
   });

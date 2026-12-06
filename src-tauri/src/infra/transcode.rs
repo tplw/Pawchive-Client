@@ -10,8 +10,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
-const CHUNK_TIMEOUT: Duration = Duration::from_secs(60);
-
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscodeProgress {
@@ -428,9 +426,10 @@ pub async fn transcode_media(
     // A killed ffmpeg must never leave a file that the next request mistakes
     // for a finished transcode. Encode to a temp path and rename on success.
     let temp_output = cache_dir.join(format!(".part-transcode-{}.mp4", uuid::Uuid::new_v4()));
-    let is_mega = crate::infra::providers::mega::is_media_url(raw_url);
-    let is_proton = crate::infra::providers::proton::is_proton_url(raw_url);
-    let is_remote = !is_proton && crate::infra::providers::remote::needs_resolution(raw_url);
+    let resolution = crate::infra::providers::resolution_kind(raw_url);
+    let is_mega = resolution == crate::infra::providers::ResolutionKind::Mega;
+    let is_proton = resolution == crate::infra::providers::ResolutionKind::Proton;
+    let is_remote = resolution == crate::infra::providers::ResolutionKind::Remote;
     let result = async {
         if is_mega {
             let mut last_emit = Instant::now();
@@ -533,52 +532,30 @@ pub async fn transcode_media(
                 .await
                 .map_err(|error| AppError::Io(format!("could not create transcode source: {error}")))?;
             let mut file = BufWriter::with_capacity(1024 * 1024, file);
-            let mut downloaded = 0u64;
-            let mut last_emit = Instant::now();
-            let mut response = response;
-            loop {
-                let chunk = if let Some(token) = token {
-                    tokio::select! {
-                        _ = token.cancelled() => return Err(AppError::Cancelled),
-                        chunk = tokio::time::timeout(CHUNK_TIMEOUT, response.chunk()) => {
-                            match chunk {
-                                Ok(chunk) => chunk.map_err(|error| {
-                                    AppError::Network(crate::shared::security::network_error_message(&error))
-                                })?,
-                                Err(_) => return Err(AppError::Timeout),
-                            }
-                        }
-                    }
-                } else {
-                    match tokio::time::timeout(CHUNK_TIMEOUT, response.chunk()).await {
-                        Ok(chunk) => chunk.map_err(|error| {
-                            AppError::Network(crate::shared::security::network_error_message(&error))
-                        })?,
-                        Err(_) => return Err(AppError::Timeout),
-                    }
+            {
+                let mut progress = crate::infra::transfer::TransferProgress::Transcode {
+                    app,
+                    request_id: request_id.clone(),
+                    last_emit: Instant::now(),
                 };
-                let Some(chunk) = chunk else {
-                    break;
-                };
-                downloaded += chunk.len() as u64;
-                if downloaded > source_max_bytes {
-                    return Err(AppError::Validation(
-                        "media source exceeds the transcode limit".into(),
-                    ));
-                }
-                file.write_all(&chunk).await.map_err(|error| {
-                    AppError::Io(format!("could not write transcode source: {error}"))
-                })?;
-                if last_emit.elapsed() >= Duration::from_millis(150) {
-                    emit(
-                        app,
-                        &request_id,
-                        "download",
-                        total.map(|total| (downloaded as f64 / total as f64) * 100.0),
-                        Some(downloaded),
-                        total,
-                    );
-                    last_emit = Instant::now();
+                let mut response = response;
+                match crate::infra::transfer::copy_response(
+                    &mut response,
+                    &mut file,
+                    token,
+                    Some(source_max_bytes),
+                    total,
+                    "transcode source",
+                    Some(&mut progress),
+                )
+                .await?
+                {
+                    crate::infra::transfer::TransferOutcome::Complete(_) => {}
+                    crate::infra::transfer::TransferOutcome::Limit(_) => {
+                        return Err(AppError::Validation(
+                            "media source exceeds the transcode limit".into(),
+                        ))
+                    }
                 }
             }
             file.flush()

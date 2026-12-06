@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
-import { queryKeys } from "../../../shared/query/keys";
+import { invalidateFavoriteCreator } from "../../../shared/query/invalidation";
 
 export interface FavoriteCreatorTarget {
   service: string;
@@ -31,17 +31,11 @@ export function useFavoriteCreator(target: FavoriteCreatorTarget) {
         favorited ? "Creator added to favorites" : "Creator removed from favorites",
         target.name,
       );
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.favoritesCreators(),
-      });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.creators() });
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.creator(target.service, target.id),
-      });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.searchAll() });
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.creatorSimilarAll(),
-      });
+      void invalidateFavoriteCreator(
+        queryClient,
+        target.service,
+        target.id,
+      );
     },
     onError: (error) => reportError(error, "Could not update favorite"),
   });

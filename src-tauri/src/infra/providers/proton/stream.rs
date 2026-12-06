@@ -46,14 +46,14 @@ pub async fn download_to_path<F>(
     path: &Path,
     max_bytes: u64,
     token: Option<&CancellationToken>,
-    mut progress: F,
+    progress: F,
 ) -> AppResult<(ProtonFile, u64)>
 where
     F: FnMut(u64, Option<u64>),
 {
-    // Resolve metadata and open the pinned revision under the cancellation
-    // token. Both are network round-trips; without the guard a cancel leaves a
-    // zombie worker that later truncates and rewrites the destination path.
+    // Resolve metadata under the cancellation token. Both the resolve and the
+    // revision open are network round-trips; without the guard a cancel leaves
+    // a zombie worker that later truncates and rewrites the destination path.
     let file = match token {
         Some(token) => tokio::select! {
             _ = token.cancelled() => return Err(AppError::Cancelled),
@@ -61,6 +61,21 @@ where
         },
         None => resolver.resolve(raw_url).await?,
     };
+    download_resolved_to_path(file, path, max_bytes, token, progress).await
+}
+
+/// Continue a Proton download with metadata that was already resolved while
+/// the file was queued.
+pub async fn download_resolved_to_path<F>(
+    file: ProtonFile,
+    path: &Path,
+    max_bytes: u64,
+    token: Option<&CancellationToken>,
+    mut progress: F,
+) -> AppResult<(ProtonFile, u64)>
+where
+    F: FnMut(u64, Option<u64>),
+{
     if file.size > max_bytes {
         return Err(AppError::Validation(
             "the Proton Drive file exceeds the size limit".into(),

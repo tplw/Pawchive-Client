@@ -18,6 +18,11 @@ import { api } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib/constants";
 import { isCreatorBlocked } from "../../../shared/lib/blockedCreators";
 import { queryKeys } from "../../../shared/query/keys";
+import {
+  invalidatePlaylistItems,
+  invalidatePlaylistList,
+  invalidatePlaylistMetadata,
+} from "../../../shared/query/invalidation";
 import { navigate, switchTab } from "../../../shared/lib/router";
 import { useAppStore } from "../../../app/store";
 import { usePlayerStore } from "../../player/model/store";
@@ -138,16 +143,13 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
     if (!items.data) return;
     // Thumbnail enrichment runs in the backend while items load. Refresh the
     // playlist card and header so a newly discovered cover appears immediately.
-    void queryClient.invalidateQueries({ queryKey: queryKeys.playlists() });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.playlist(playlistId) });
+    void invalidatePlaylistMetadata(queryClient, playlistId);
   }, [items.data, items.dataUpdatedAt, playlistId, queryClient]);
 
   const removeItem = useMutation({
     mutationFn: (id: number) => api.removePlaylistItem(id),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playlistItems(playlistId) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playlists() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playlist(playlistId) });
+      void invalidatePlaylistItems(queryClient, playlistId);
     },
     onError: (error) => reportError(error, "Could not remove item"),
   });
@@ -183,13 +185,7 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
       reportError(error, "Could not reorder playlist");
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.playlistItems(playlistId),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.playlist(playlistId),
-      });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playlists() });
+      void invalidatePlaylistItems(queryClient, playlistId);
     },
   });
 
@@ -203,10 +199,7 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
         queryKeys.playlist(playlistId),
         (current) => (current ? { ...current, name } : current),
       );
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.playlist(playlistId),
-      });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playlists() });
+      void invalidatePlaylistMetadata(queryClient, playlistId);
     },
     onError: (error) => reportError(error, "Could not rename playlist"),
   });
@@ -215,7 +208,7 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
     mutationFn: () => api.deletePlaylist(playlistId),
     onSuccess: () => {
       toast("success", "Playlist deleted");
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playlists() });
+      void invalidatePlaylistList(queryClient);
       navigate({ name: "home" });
     },
     onError: (error) => reportError(error, "Could not delete playlist"),

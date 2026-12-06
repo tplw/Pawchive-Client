@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "../../../shared/api";
-import { queryKeys } from "../../../shared/query/keys";
+import { invalidatePlaylistList } from "../../../shared/query/invalidation";
 import { useAppStore } from "../../../app/store";
 import { Button, Field, Modal, TextInput } from "../../../shared/ui";
 
@@ -31,7 +31,7 @@ export function PlaylistDialog({
     mutationFn: () => api.createPlaylist(name.trim(), description.trim()),
     onSuccess: (playlist) => {
       toast("success", "Playlist created", playlist.name);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playlists() });
+      void invalidatePlaylistList(queryClient);
       setName("");
       setDescription("");
       onClose();

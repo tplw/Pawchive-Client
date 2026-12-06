@@ -26,10 +26,8 @@ import { useMediaSession } from "../model/useMediaSession";
 import { usePlayerKeyboard } from "../model/usePlayerKeyboard";
 import { useSeekEvent } from "../model/useSeekEvent";
 import { useFullscreen } from "../model/useFullscreen";
-import {
-  isHlsUrl,
-  useMediaSource,
-} from "../model/useMediaSource";
+import { useMediaSource } from "../model/useMediaSource";
+import { isHlsUrl } from "../model/sourceRecovery";
 import { usePlaybackProgress } from "../model/usePlaybackProgress";
 import { useTranscode } from "../model/useTranscode";
 

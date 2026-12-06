@@ -61,54 +61,58 @@ impl MediaService {
     }
 
     async fn resolve_inner(&self, url: &str, refresh: bool) -> AppResult<ResolvedMediaInfo> {
-        if crate::infra::providers::mega::is_media_url(url) {
-            let decrypted = self.state.mega.decrypt_link(url).await?;
-            let source = decrypted.as_deref().unwrap_or(url);
-            let file = if refresh {
-                self.state.mega.resolve_fresh(url).await?
-            } else {
-                self.state.mega.resolve(url).await?
-            };
-            let stream = if crate::infra::providers::mega::parse_folder_file_link(source).is_some()
-            {
-                crate::infra::providers::mega::MegaStream::new_folder(
-                    self.state.mega.clone(),
-                    source.to_string(),
-                    file.clone(),
-                )?
-            } else {
-                let link = crate::infra::providers::mega::parse_file_link(source)
-                    .ok_or_else(|| AppError::Validation("not a MEGA file link".into()))?;
-                crate::infra::providers::mega::MegaStream::new(
-                    self.state.mega.client_clone(),
-                    link,
-                    file.clone(),
-                )
-            };
-            let local_url = self.state.media_server.register_mega(stream);
-            return Ok(ResolvedMediaInfo {
-                url: local_url,
-                name: file.name.clone(),
-                size: file.size,
-                kind: file.kind(),
-                provider: crate::infra::providers::MediaProvider::Mega,
-            });
-        }
-        if crate::infra::providers::proton::is_proton_url(url) {
-            let file = if refresh {
-                self.state.proton.resolve_fresh(url).await?
-            } else {
-                self.state.proton.resolve(url).await?
-            };
-            let stream = crate::infra::providers::proton::ProtonStream::new(file.clone());
-            let local_url = self.state.media_server.register_proton(stream);
-            return Ok(ResolvedMediaInfo {
-                url: local_url,
-                name: file.name.clone(),
-                size: file.size,
-                kind: file.kind,
-                provider: crate::infra::providers::MediaProvider::Proton,
-            });
+        match crate::infra::providers::resolution_kind(url) {
+            crate::infra::providers::ResolutionKind::Mega => {
+                let decrypted = self.state.mega.decrypt_link(url).await?;
+                let source = decrypted.as_deref().unwrap_or(url);
+                let file = if refresh {
+                    self.state.mega.resolve_fresh(url).await?
+                } else {
+                    self.state.mega.resolve(url).await?
+                };
+                let stream =
+                    if crate::infra::providers::mega::parse_folder_file_link(source).is_some() {
+                        crate::infra::providers::mega::MegaStream::new_folder(
+                            self.state.mega.clone(),
+                            source.to_string(),
+                            file.clone(),
+                        )?
+                    } else {
+                        let link = crate::infra::providers::mega::parse_file_link(source)
+                            .ok_or_else(|| AppError::Validation("not a MEGA file link".into()))?;
+                        crate::infra::providers::mega::MegaStream::new(
+                            self.state.mega.client_clone(),
+                            link,
+                            file.clone(),
+                        )
+                    };
+                let local_url = self.state.media_server.register_mega(stream);
+                return Ok(ResolvedMediaInfo {
+                    url: local_url,
+                    name: file.name.clone(),
+                    size: file.size,
+                    kind: file.kind(),
+                    provider: crate::infra::providers::MediaProvider::Mega,
+                });
+            }
+            crate::infra::providers::ResolutionKind::Proton => {
+                let file = if refresh {
+                    self.state.proton.resolve_fresh(url).await?
+                } else {
+                    self.state.proton.resolve(url).await?
+                };
+                let stream = crate::infra::providers::proton::ProtonStream::new(file.clone());
+                let local_url = self.state.media_server.register_proton(stream);
+                return Ok(ResolvedMediaInfo {
+                    url: local_url,
+                    name: file.name.clone(),
+                    size: file.size,
+                    kind: file.kind,
+                    provider: crate::infra::providers::MediaProvider::Proton,
+                });
+            }
+            crate::infra::providers::ResolutionKind::Remote
+            | crate::infra::providers::ResolutionKind::None => {}
         }
         let media = if refresh {
             self.state.remote.resolve_fresh(url).await?
@@ -129,32 +133,35 @@ impl MediaService {
     /// Best-effort media size, first from provider metadata and then a HEAD or
     /// one-byte range request for direct URLs.
     pub(crate) async fn size(&self, url: &str) -> AppResult<Option<u64>> {
-        if crate::infra::providers::mega::is_media_url(url) {
-            return Ok(self
-                .state
-                .mega
-                .resolve(url)
-                .await
-                .ok()
-                .map(|file| file.size));
-        }
-        if crate::infra::providers::proton::is_proton_url(url) {
-            return Ok(self
-                .state
-                .proton
-                .resolve(url)
-                .await
-                .ok()
-                .map(|file| file.size));
-        }
-        if crate::infra::providers::remote::needs_resolution(url) {
-            return Ok(self
-                .state
-                .remote
-                .resolve(url)
-                .await
-                .ok()
-                .map(|media| media.size));
+        match crate::infra::providers::resolution_kind(url) {
+            crate::infra::providers::ResolutionKind::Mega => {
+                return Ok(self
+                    .state
+                    .mega
+                    .resolve(url)
+                    .await
+                    .ok()
+                    .map(|file| file.size))
+            }
+            crate::infra::providers::ResolutionKind::Proton => {
+                return Ok(self
+                    .state
+                    .proton
+                    .resolve(url)
+                    .await
+                    .ok()
+                    .map(|file| file.size))
+            }
+            crate::infra::providers::ResolutionKind::Remote => {
+                return Ok(self
+                    .state
+                    .remote
+                    .resolve(url)
+                    .await
+                    .ok()
+                    .map(|media| media.size))
+            }
+            crate::infra::providers::ResolutionKind::None => {}
         }
         let url = crate::infra::media::validate_media_url(&self.state.cfg, url)?;
         if let Ok(Ok(response)) = tokio::time::timeout(
@@ -212,7 +219,8 @@ impl MediaService {
 
     /// Read just enough of an image to detect its dimensions.
     pub(crate) async fn image_dimensions(&self, url: &str) -> AppResult<Option<MediaDimensions>> {
-        if crate::infra::providers::proton::is_proton_url(url) {
+        let resolution = crate::infra::providers::resolution_kind(url);
+        if resolution == crate::infra::providers::ResolutionKind::Proton {
             let file = self.state.proton.resolve(url).await?;
             let bytes = self
                 .state
@@ -226,7 +234,8 @@ impl MediaService {
                     height: size.height,
                 }));
         }
-        let (url, extra_headers) = if crate::infra::providers::remote::needs_resolution(url) {
+        let (url, extra_headers) = if resolution == crate::infra::providers::ResolutionKind::Remote
+        {
             let media = self.state.remote.resolve(url).await?;
             (media.url, media.headers)
         } else {

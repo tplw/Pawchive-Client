@@ -6,6 +6,13 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Performance
+
+- Resolved post attachments are reused after starting playback from a card, so
+  opening the same post no longer resolves its provider links a second time.
+- Provider downloads reuse the metadata resolved while queueing when it is
+  still fresh, so the initial transfer does not resolve the same link twice.
+
 ## 1.0.9 - 2026-12-05
 
 ### Added

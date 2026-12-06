@@ -251,8 +251,16 @@ export const api = {
         requestId,
       }),
     ),
-  resolvePostAttachments: (attachments: Attachment[]) =>
-    call<Attachment[]>("resolve_post_attachments", { attachments }),
+  resolvePostAttachments: (
+    attachments: Attachment[],
+    post?: { service: string; creatorId: string; postId: string },
+  ) =>
+    call<Attachment[]>("resolve_post_attachments", {
+      attachments,
+      service: post?.service,
+      creatorId: post?.creatorId,
+      postId: post?.postId,
+    }),
   getPostComments: (params: {
     service: string;
     creatorId: string;

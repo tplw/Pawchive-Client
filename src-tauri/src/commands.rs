@@ -317,9 +317,25 @@ pub async fn get_post(
 pub async fn resolve_post_attachments(
     state: State<'_, AppState>,
     attachments: Vec<Attachment>,
+    service: Option<String>,
+    creator_id: Option<String>,
+    post_id: Option<String>,
 ) -> AppResult<Vec<Attachment>> {
+    let cache_key = match (service, creator_id, post_id) {
+        (Some(service), Some(creator_id), Some(post_id)) => Some((
+            crate::shared::security::validate_service(&service)?,
+            crate::shared::security::validate_id(&creator_id, "creator id")?,
+            crate::shared::security::validate_id(&post_id, "post id")?,
+        )),
+        _ => None,
+    };
     PostService::new(st(&state))
-        .resolve_attachments(attachments)
+        .resolve_attachments(
+            attachments,
+            cache_key.as_ref().map(|(service, creator_id, post_id)| {
+                (service.as_str(), creator_id.as_str(), post_id.as_str())
+            }),
+        )
         .await
 }
 
@@ -872,7 +888,7 @@ mod tests {
             local_path: None,
         };
         let resolved = PostService::new(state)
-            .resolve_attachments(vec![attachment])
+            .resolve_attachments(vec![attachment], None)
             .await
             .unwrap();
         assert_eq!(resolved.len(), 1);

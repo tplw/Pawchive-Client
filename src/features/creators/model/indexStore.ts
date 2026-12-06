@@ -1,7 +1,7 @@
 import { api } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib/constants";
 import { queryClient } from "../../../shared/lib/queryClient";
-import { queryKeys } from "../../../shared/query/keys";
+import { invalidateCreatorIndex } from "../../../shared/query/invalidation";
 import type { AppStore, AppStoreApi } from "../../../app/model/types";
 
 /** Refresh the downloaded creator index once a day in the background. */
@@ -27,22 +27,7 @@ export function createCreatorIndexActions({
         }
         const total = await api.syncCreators();
         set({ indexState: "ready", indexCount: total });
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: queryKeys.creators() }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.creatorAll() }),
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.creatorSimilarAll(),
-          }),
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.favoritesCreators(),
-          }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.postsAll() }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.searchAll() }),
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.creatorPostsAll(),
-          }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.postAll() }),
-        ]);
+        await invalidateCreatorIndex(queryClient);
       } catch (error) {
         const message = errorMessage(error);
         set({ indexState: "error", indexError: message });

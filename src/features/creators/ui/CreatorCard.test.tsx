@@ -284,7 +284,11 @@ describe("content cards", () => {
     fireEvent.click(screen.getByRole("button", { name: "Play Sample post" }));
 
     await waitFor(() => expect(usePlayerStore.getState().queue).toHaveLength(1));
-    expect(resolve).toHaveBeenCalledWith(fast.attachments);
+    expect(resolve).toHaveBeenCalledWith(fast.attachments, {
+      service: "fanbox",
+      creatorId: "7",
+      postId: "99",
+    });
     expect(usePlayerStore.getState().queue[0]).toMatchObject({
       fileName: "resolved.mp4",
       mediaKind: "video",

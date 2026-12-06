@@ -44,6 +44,11 @@ Media: `validate_media`, `resolve_media`, `get_media_size`,
 the short-lived provider metadata cache for that request. The player uses it
 once when a provider stream fails and a cached URL or token may be stale.
 
+`resolve_post_attachments` accepts optional `service`, `creatorId` and `postId`.
+When all three are present, a successful enrichment seeds the ten-minute post
+media cache so a later `get_post` reuses the resolved attachments. Callers that
+omit them keep the previous behavior.
+
 Command function names, parameter names, camelCase DTO fields and `AppError`
 codes/messages/retryability stay unchanged.
 
@@ -141,9 +146,10 @@ Changing any shape requires an explicit migration.
   metadata for feed cards. General feeds resolve visible cards in the
   background, and creator pages resolve pending posts off the render path, so
   known posts never wait for a provider. `get_post_summary` with
-  `resolveDriveInfo` caches the resolved attachment list for ten minutes and
-  `get_post` reuses it instead of resolving the same links again. Opening a
-  post or pressing Play resolves the real kinds when no cache exists. Dropbox
+  `resolveDriveInfo` and `resolve_post_attachments` with the post key cache the
+  resolved attachment list for ten minutes and `get_post` reuses it instead of
+  resolving the same links again. Opening a post or pressing Play resolves the
+  real kinds when no cache exists. Dropbox
   expands public `/scl/fo/` folder roots; nested Dropbox folders are skipped.
   GoFile folders are walked recursively with pagination. Nextcloud public
   shares use the modern `/public.php/dav/files/<token>` endpoint and fall back

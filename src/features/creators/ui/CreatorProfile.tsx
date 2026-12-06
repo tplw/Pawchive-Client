@@ -25,10 +25,14 @@ import { BlockedCreatorRedirect } from "./BlockedCreatorRedirect";
 import { nextOffset, uniqueBy } from "../../../shared/query/pagination";
 import { queryKeys } from "../../../shared/query/keys";
 import {
+  invalidateCreatorProfile,
+  invalidateEverything,
+} from "../../../shared/query/invalidation";
+import {
   creatorFilterActive,
   detectAsmrCreator,
-  effectiveMediaFilter,
   postMatchesCreatorFilter,
+  resolveCreatorFilter,
 } from "../../../shared/lib/creatorFilters";
 import { cn, formatRelative, shortNumber } from "../../../shared/lib/format";
 import { creatorGridMetrics, postGridMetrics } from "../../../shared/lib/layout";
@@ -96,16 +100,10 @@ function CreatorProfileContent({
   const [postSort, setPostSort] = useCreatorSort(service, creatorId);
   const debouncedPostSearch = useDebouncedValue(postSearch.trim(), 300);
   const postQuery = debouncedPostSearch.length >= 3 ? debouncedPostSearch : "";
-  const postCardSize = useAppStore((state) => state.settings.postCardSize);
-  const hideSourceTags = useAppStore((state) => state.settings.hideSourceTags);
-  const autoDetectAsmr = useAppStore((state) => state.settings.autoDetectAsmr);
-  const fetchDriveInfo = useAppStore((state) => state.settings.fetchDriveInfo);
-  const mediaFilterDefault = useAppStore((state) =>
-    effectiveMediaFilter(state.settings),
-  );
-  const globalKeywords = useAppStore(
-    (state) => state.settings.hiddenKeywords ?? [],
-  );
+  const settings = useAppStore((state) => state.settings);
+  const postCardSize = settings.postCardSize;
+  const hideSourceTags = settings.hideSourceTags;
+  const autoDetectAsmr = settings.autoDetectAsmr;
   const {
     filter,
     keywordText,
@@ -114,12 +112,6 @@ function CreatorProfileContent({
     clearFilter,
     changeKeywords,
   } = useCreatorFilterState({ service, creatorId });
-  const hideUnavailablePosts = useAppStore(
-    (state) => state.settings.hideUnavailablePosts,
-  );
-  const showFilteredPosts = useAppStore(
-    (state) => state.settings.showFilteredPosts,
-  );
   const postMetrics = postGridMetrics(postCardSize);
   const creatorMetrics = creatorGridMetrics(postCardSize);
   const queryClient = useQueryClient();
@@ -149,13 +141,7 @@ function CreatorProfileContent({
     const updated = profile.data?.updated;
     if (!updated || syncedProfileUpdated.current === updated) return;
     syncedProfileUpdated.current = updated;
-    void queryClient.invalidateQueries({
-      queryKey: queryKeys.favoritesCreators(),
-    });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.creators() });
-    void queryClient.invalidateQueries({
-      queryKey: queryKeys.creator(service, creatorId),
-    });
+    void invalidateCreatorProfile(queryClient, service, creatorId);
   }, [creatorId, profile.data?.updated, queryClient, service]);
   const links = useQuery({
     queryKey: queryKeys.creatorLinks(service, creatorId),
@@ -226,7 +212,7 @@ function CreatorProfileContent({
       }),
     })
       .then(() => {
-        void queryClient.invalidateQueries();
+        void invalidateEverything(queryClient);
         toast(
           "success",
           "Creator blocked",
@@ -247,46 +233,28 @@ function CreatorProfileContent({
   }, [detectedAsmr, markAutoAsmr]);
   const isAsmr = filter.asmr ?? detectedAsmr;
   const autoAudioOnly = isAsmr && autoDetectAsmr && filter.asmr !== false;
-  const effectiveFetchDriveInfo =
-    filter.fetchDriveInfo ?? fetchDriveInfo !== "off";
-  const shouldResolveDriveInfo =
-    effectiveFetchDriveInfo || filter.audioOnly || autoAudioOnly;
+  const effectiveFilter = useMemo(
+    () => resolveCreatorFilter({ filter, settings, autoAudioOnly }),
+    [filter, settings, autoAudioOnly],
+  );
   const resolvedPostItems = useResolvedPostSummaries(
     postItems,
-    shouldResolveDriveInfo,
+    effectiveFilter.resolveDriveInfo,
   );
-  const effectiveFilter = useMemo(
-    () => ({
-      ...filter,
-      audioOnly: filter.audioOnly || autoAudioOnly,
-      mediaFilter: filter.mediaFilterOverride
-        ? filter.mediaFilter
-        : mediaFilterDefault,
-      hideUnavailable: filter.hideUnavailableOverride
-        ? filter.hideUnavailable
-        : hideUnavailablePosts,
-    }),
-    [filter, autoAudioOnly, mediaFilterDefault, hideUnavailablePosts],
-  );
-  const creatorShowFiltered =
-    filter.showFilteredPosts ?? showFilteredPosts !== "off";
   const filteredPostItems = useMemo(
     () =>
       resolvedPostItems.flatMap((post) => {
         const matches = postMatchesCreatorFilter(
           post,
           effectiveFilter,
-          globalKeywords,
+          effectiveFilter.globalKeywords,
         );
         if (matches) return [{ ...post, filteredOut: false }];
-        return creatorShowFiltered ? [{ ...post, filteredOut: true }] : [];
+        return effectiveFilter.showFilteredPosts === true
+          ? [{ ...post, filteredOut: true }]
+          : [];
       }),
-    [
-      resolvedPostItems,
-      effectiveFilter,
-      globalKeywords,
-      creatorShowFiltered,
-    ],
+    [resolvedPostItems, effectiveFilter],
   );
   useEffect(() => {
     rememberPostFeed({
@@ -309,9 +277,9 @@ function CreatorProfileContent({
         (entry) => !(entry.service === service && entry.id === creatorId),
       ).filter(
         (entry) =>
-          !hideUnavailablePosts || entry.ever_imported !== false,
+          !settings.hideUnavailablePosts || entry.ever_imported !== false,
       ),
-    [similar.data, service, creatorId, hideUnavailablePosts],
+    [similar.data, service, creatorId, settings.hideUnavailablePosts],
   );
 
   const favorite = useFavoriteCreator({

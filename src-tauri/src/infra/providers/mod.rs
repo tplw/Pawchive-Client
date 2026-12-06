@@ -141,6 +141,28 @@ pub fn provider_for_host(host: &str) -> MediaProvider {
     }
 }
 
+/// Which backend path resolves a URL, if any. MEGA and Proton have dedicated
+/// resolvers; the remaining providers share the remote resolver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResolutionKind {
+    Mega,
+    Proton,
+    Remote,
+    None,
+}
+
+pub(crate) fn resolution_kind(raw: &str) -> ResolutionKind {
+    if mega::is_media_url(raw) {
+        ResolutionKind::Mega
+    } else if proton::is_proton_url(raw) {
+        ResolutionKind::Proton
+    } else if remote::needs_resolution(raw) {
+        ResolutionKind::Remote
+    } else {
+        ResolutionKind::None
+    }
+}
+
 /// Resolve a provider link far enough to know its real media type. Folder
 /// links must be expanded first; callers ignore errors so a broken provider
 /// link keeps its original classification instead of aborting the batch.
@@ -154,22 +176,27 @@ pub(crate) async fn resolve_attachment_kind(
         return Ok(());
     }
     let url = attachment.url.clone();
-    if mega::is_media_url(&url) {
-        let file = mega.resolve(&url).await?;
-        attachment.name = file.name.clone();
-        attachment.ext = crate::shared::security::file_extension(&file.name);
-        attachment.kind = file.kind();
-    } else if proton::is_proton_url(&url) {
-        let file = proton.resolve(&url).await?;
-        attachment.name = file.name.clone();
-        attachment.ext = crate::shared::security::file_extension(&file.name);
-        attachment.kind = file.kind;
-    } else if remote::needs_resolution(&url) {
-        let media = remote.resolve(&url).await?;
-        attachment.name = media.name.clone();
-        attachment.ext = crate::shared::security::file_extension(&media.name);
-        attachment.kind = media.kind;
-        attachment.provider = media.provider;
+    match resolution_kind(&url) {
+        ResolutionKind::Mega => {
+            let file = mega.resolve(&url).await?;
+            attachment.name = file.name.clone();
+            attachment.ext = crate::shared::security::file_extension(&file.name);
+            attachment.kind = file.kind();
+        }
+        ResolutionKind::Proton => {
+            let file = proton.resolve(&url).await?;
+            attachment.name = file.name.clone();
+            attachment.ext = crate::shared::security::file_extension(&file.name);
+            attachment.kind = file.kind;
+        }
+        ResolutionKind::Remote => {
+            let media = remote.resolve(&url).await?;
+            attachment.name = media.name.clone();
+            attachment.ext = crate::shared::security::file_extension(&media.name);
+            attachment.kind = media.kind;
+            attachment.provider = media.provider;
+        }
+        ResolutionKind::None => {}
     }
     attachment.resolving = false;
     Ok(())

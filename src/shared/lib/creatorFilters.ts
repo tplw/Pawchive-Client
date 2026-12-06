@@ -7,13 +7,15 @@ import type {
 
 export type { CreatorFilter } from "../types";
 
-const EMPTY_FILTER: CreatorFilter = {
-  audioOnly: false,
-  mediaFilter: "all",
-  hideUnavailable: false,
-  overrideGlobalKeywords: false,
-  keywords: [],
-};
+export function emptyCreatorFilter(): CreatorFilter {
+  return {
+    audioOnly: false,
+    mediaFilter: "all",
+    hideUnavailable: false,
+    overrideGlobalKeywords: false,
+    keywords: [],
+  };
+}
 
 const FILTER_PREFIX = "pawchive-creator-filter:";
 
@@ -22,6 +24,57 @@ export function effectiveMediaFilter(
 ): MediaFilter {
   if (settings.mediaFilter !== "all") return settings.mediaFilter;
   return settings.hideNoMedia ? "filesAndPictures" : "all";
+}
+
+export interface ResolvedCreatorFilter extends CreatorFilter {
+  /** Global keywords to apply, already emptied when the creator overrides them. */
+  globalKeywords: string[];
+  /** True when pending provider posts must be resolved before filtering. */
+  resolveDriveInfo: boolean;
+}
+
+/**
+ * Resolve the stored per-creator overrides against the main settings. This is
+ * the only place that decides whether a field follows the main setting or the
+ * creator override.
+ */
+export function resolveCreatorFilter({
+  filter,
+  settings,
+  autoAudioOnly = false,
+}: {
+  filter: CreatorFilter;
+  settings: Pick<
+    AppSettings,
+    | "mediaFilter"
+    | "hideNoMedia"
+    | "hideUnavailablePosts"
+    | "showFilteredPosts"
+    | "fetchDriveInfo"
+    | "hiddenKeywords"
+  >;
+  autoAudioOnly?: boolean;
+}): ResolvedCreatorFilter {
+  const audioOnly = filter.audioOnly || autoAudioOnly;
+  const fetchDriveInfo =
+    filter.fetchDriveInfo ?? settings.fetchDriveInfo !== "off";
+  return {
+    ...filter,
+    audioOnly,
+    mediaFilter: filter.mediaFilterOverride
+      ? filter.mediaFilter
+      : effectiveMediaFilter(settings),
+    hideUnavailable: filter.hideUnavailableOverride
+      ? filter.hideUnavailable
+      : settings.hideUnavailablePosts,
+    showFilteredPosts:
+      filter.showFilteredPosts ?? settings.showFilteredPosts !== "off",
+    fetchDriveInfo,
+    globalKeywords: filter.overrideGlobalKeywords
+      ? []
+      : settings.hiddenKeywords ?? [],
+    resolveDriveInfo: fetchDriveInfo || audioOnly,
+  };
 }
 
 function storedFilterKeys(): string[] {
@@ -118,11 +171,11 @@ export function loadCreatorFilter(
   try {
     const raw = window.localStorage.getItem(storageKey(service, creatorId));
     if (!raw) {
-      return { ...EMPTY_FILTER };
+      return emptyCreatorFilter();
     }
     return normalizeCreatorFilter(JSON.parse(raw));
   } catch {
-    return { ...EMPTY_FILTER };
+    return emptyCreatorFilter();
   }
 }
 

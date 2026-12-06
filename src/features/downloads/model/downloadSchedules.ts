@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
 import { queryClient } from "../../../shared/lib/queryClient";
-import { queryKeys } from "../../../shared/query/keys";
+import { invalidateDownloads } from "../../../shared/query/invalidation";
 import type { CreatorDownloadResult, MediaKind } from "../../../shared/types";
 import { isCreatorBlocked } from "../../../shared/lib/blockedCreators";
 import {
@@ -343,7 +343,7 @@ export async function runCreatorDownloadSchedule(
       mediaKinds: filters.mediaKinds,
       skipExisting: filters.skipExisting,
     });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
+    void invalidateDownloads(queryClient);
     useAppStore.getState().toast(
       result.queued > 0 ? "success" : "info",
       "Scheduled download",

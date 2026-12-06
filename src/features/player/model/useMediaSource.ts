@@ -4,17 +4,35 @@ import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
 import { playbackErrorMessage } from "../../../shared/lib/playbackErrors";
 import { isMegaFileUrl, needsMediaResolution, providerForUrl } from "./queue";
+import {
+  decideSourceRecovery,
+  isHlsUrl,
+  type TriedFallbacks,
+} from "./sourceRecovery";
 import { withProviderPassword } from "../../../shared/lib/providerPasswords";
 
-export function isHlsUrl(url: string): boolean {
-  return /\.m3u8(?:$|[?#])/i.test(url);
+interface FallbackLog {
+  hls: string | null;
+  local: string | null;
+  provider: string | null;
+  proxy: string | null;
 }
 
-const UNSUPPORTED_MEDIA =
-  "This media could not be played. The file may be temporarily unavailable, or its container or codec may not be supported by this device.";
-const INTERRUPTED_MEDIA =
-  "The stream was interrupted. Check the connection and retry.";
-const GENERIC_MEDIA_ERROR = "The media could not be played.";
+function emptyFallbackLog(): FallbackLog {
+  return { hls: null, local: null, provider: null, proxy: null };
+}
+
+function triedFallbacks(
+  current: FallbackLog,
+  itemId: string | undefined,
+): TriedFallbacks {
+  return {
+    hls: itemId !== undefined && current.hls === itemId,
+    local: itemId !== undefined && current.local === itemId,
+    provider: itemId !== undefined && current.provider === itemId,
+    proxy: itemId !== undefined && current.proxy === itemId,
+  };
+}
 
 /**
  * Resolve and load the current queue item into the persistent video element.
@@ -54,10 +72,7 @@ export function useMediaSource({
 }) {
   const toast = useAppStore((state) => state.toast);
   const settings = useAppStore((state) => state.settings);
-  const hlsFallbackRef = useRef<string | null>(null);
-  const proxyFallbackRef = useRef<string | null>(null);
-  const providerFallbackRef = useRef<string | null>(null);
-  const localFallbackRef = useRef<string | null>(null);
+  const fallbacksRef = useRef<FallbackLog>(emptyFallbackLog());
   const previousItemRef = useRef<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
 
@@ -66,10 +81,7 @@ export function useMediaSource({
   }, [item?.id, source, setVideoReady]);
 
   useEffect(() => {
-    hlsFallbackRef.current = null;
-    proxyFallbackRef.current = null;
-    providerFallbackRef.current = null;
-    localFallbackRef.current = null;
+    fallbacksRef.current = emptyFallbackLog();
   }, [item?.id]);
 
   useEffect(() => {
@@ -193,23 +205,11 @@ export function useMediaSource({
     if (video && Number.isFinite(video.currentTime) && video.currentTime > 0) {
       resumeRef.current = video.currentTime;
     }
-    hlsFallbackRef.current = null;
-    proxyFallbackRef.current = null;
-    providerFallbackRef.current = null;
-    localFallbackRef.current = null;
+    fallbacksRef.current = emptyFallbackLog();
     setError(null);
     setLoading(true);
     setReloadToken((value) => value + 1);
-  }, [
-    hlsFallbackRef,
-    localFallbackRef,
-    providerFallbackRef,
-    proxyFallbackRef,
-    resumeRef,
-    setError,
-    setLoading,
-    videoRef,
-  ]);
+  }, [fallbacksRef, resumeRef, setError, setLoading, videoRef]);
 
   const onLoadedMetadata = useCallback(() => {
     const video = videoRef.current;
@@ -248,12 +248,13 @@ export function useMediaSource({
   ]);
 
   const onError = useCallback(() => {
-    const code = videoRef.current?.error?.code;
-
-    // A queued item starts with no source while local or provider resolution
-    // is still in flight. A late error from the outgoing element must not
-    // fail the item that is still loading.
-    if (!source) return;
+    const action = decideSourceRecovery({
+      code: videoRef.current?.error?.code,
+      item,
+      source,
+      attempts: triedFallbacks(fallbacksRef.current, item?.id),
+      transcodeEnabled: settings.transcodeMedia,
+    });
 
     const fail = (finalMessage: string) => {
       setError(finalMessage);
@@ -269,143 +270,12 @@ export function useMediaSource({
       }
     };
 
-    // Some webviews (notably WebView2) have no native HLS support. When the
-    // archive gave us a direct download URL, retry once with that before
-    // surfacing an error.
-    if (
-      item &&
-      isHlsUrl(item.url) &&
-      item.downloadUrl &&
-      item.downloadUrl !== item.url &&
-      !isHlsUrl(item.downloadUrl) &&
-      hlsFallbackRef.current !== item.id
-    ) {
-      hlsFallbackRef.current = item.id;
-      loadedItemRef.current = null;
-      setSource(item.downloadUrl);
-      setError(null);
-      setLoading(true);
-      setPlaying(true);
+    if (action.type === "ignore") return;
+    if (action.type === "fail") {
+      fail(action.message);
       return;
     }
-
-    const recoverable =
-      code === undefined ||
-      code === 0 ||
-      code === MediaError.MEDIA_ERR_NETWORK ||
-      code === MediaError.MEDIA_ERR_DECODE ||
-      code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
-
-    // A downloaded item can fail once when the app resumes or reopens because
-    // the webview dropped its loopback connection. Mint a new loopback URL and
-    // reload once before treating the file as missing or unsupported.
-    if (
-      recoverable &&
-      item &&
-      item.localPath &&
-      source?.startsWith("http://127.0.0.1") &&
-      localFallbackRef.current !== item.id
-    ) {
-      const localPath = item.localPath;
-      localFallbackRef.current = item.id;
-      rememberPosition();
-      loadedItemRef.current = null;
-      setError(null);
-      setLoading(true);
-      setPlaying(true);
-      void api
-        .localMediaUrl(localPath, { fresh: true })
-        .then((url) => {
-          if (localFallbackRef.current !== item.id) return;
-          setSource(url);
-        })
-        .catch(() => {
-          if (localFallbackRef.current !== item.id) return;
-          fail("The downloaded file could not be opened. It may have been moved or deleted.");
-        });
-      return;
-    }
-
-    // A provider-backed loopback source can fail because a cached direct URL
-    // or token expired. Re-resolve once, bypassing the provider metadata
-    // cache, before treating the error as a codec problem.
-    if (
-      recoverable &&
-      item &&
-      source?.startsWith("http://127.0.0.1") &&
-      !item.localPath &&
-      needsMediaResolution(item.url) &&
-      providerFallbackRef.current !== item.id
-    ) {
-      providerFallbackRef.current = item.id;
-      rememberPosition();
-      loadedItemRef.current = null;
-      setError(null);
-      setLoading(true);
-      setPlaying(true);
-      void withProviderPassword(item.url, () => api.resolveMedia(item.url, true))
-        .then((media) => {
-          if (providerFallbackRef.current !== item.id) return;
-          setSource(media.url);
-        })
-        .catch((providerError) => {
-          if (providerFallbackRef.current !== item.id) return;
-          fail(playbackErrorMessage(providerError, providerForUrl(item.url)));
-        });
-      return;
-    }
-
-    const directUrl = item?.downloadUrl ?? item?.url;
-    const canProxy =
-      Boolean(item) &&
-      Boolean(directUrl?.startsWith("https://")) &&
-      !item?.localPath &&
-      !isHlsUrl(item?.url ?? "") &&
-      !source?.startsWith("http://127.0.0.1") &&
-      (code === undefined ||
-        code === 0 ||
-        code === MediaError.MEDIA_ERR_ABORTED ||
-        code === MediaError.MEDIA_ERR_NETWORK ||
-        code === MediaError.MEDIA_ERR_DECODE ||
-        code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED);
-
-    const message =
-      code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
-        ? UNSUPPORTED_MEDIA
-        : code === MediaError.MEDIA_ERR_NETWORK
-          ? INTERRUPTED_MEDIA
-          : code === MediaError.MEDIA_ERR_DECODE
-            ? "The media stream could not be decoded. Retrying may help if the file was interrupted."
-            : GENERIC_MEDIA_ERROR;
-
-    if (canProxy && item && directUrl) {
-      rememberPosition();
-      proxyFallbackRef.current = item.id;
-      loadedItemRef.current = null;
-      setError(null);
-      setLoading(true);
-      setPlaying(true);
-      void withProviderPassword(directUrl, () => api.resolveMedia(directUrl))
-        .then((media) => {
-          if (proxyFallbackRef.current !== item.id) return;
-          setSource(media.url);
-        })
-        .catch((proxyError) => {
-          if (proxyFallbackRef.current !== item.id) return;
-          fail(
-            playbackErrorMessage(proxyError, providerForUrl(item.url)),
-          );
-        });
-      return;
-    }
-
-    if (
-      settings.transcodeMedia &&
-      item &&
-      item.url.startsWith("https://") &&
-      (code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ||
-        code === MediaError.MEDIA_ERR_DECODE)
-    ) {
+    if (action.type === "transcode") {
       loadedItemRef.current = null;
       // Keep the position like the provider and proxy fallbacks do, so the
       // transcoded source resumes where playback failed.
@@ -414,19 +284,89 @@ export function useMediaSource({
         // A transcode was already attempted for this item and its output
         // failed the same way. Surface the error instead of leaving an
         // endless loading spinner with no retry.
-        if (!attempted) fail(message);
+        if (!attempted) fail(action.message);
       });
       return;
     }
 
-    fail(message);
+    if (!item) return;
+
+    if (action.type === "hls") {
+      fallbacksRef.current.hls = item.id;
+      loadedItemRef.current = null;
+      setSource(action.url);
+      setError(null);
+      setLoading(true);
+      setPlaying(true);
+      return;
+    }
+
+    // A downloaded item can fail once when the app resumes or reopens because
+    // the webview dropped its loopback connection. Mint a new loopback URL and
+    // reload once before treating the file as missing or unsupported.
+    if (action.type === "local") {
+      fallbacksRef.current.local = item.id;
+      rememberPosition();
+      loadedItemRef.current = null;
+      setError(null);
+      setLoading(true);
+      setPlaying(true);
+      void api
+        .localMediaUrl(action.localPath, { fresh: true })
+        .then((url) => {
+          if (fallbacksRef.current.local !== item.id) return;
+          setSource(url);
+        })
+        .catch(() => {
+          if (fallbacksRef.current.local !== item.id) return;
+          fail("The downloaded file could not be opened. It may have been moved or deleted.");
+        });
+      return;
+    }
+
+    // A provider-backed loopback source can fail because a cached direct URL
+    // or token expired. Re-resolve once, bypassing the provider metadata
+    // cache, before treating the error as a codec problem.
+    if (action.type === "provider") {
+      fallbacksRef.current.provider = item.id;
+      rememberPosition();
+      loadedItemRef.current = null;
+      setError(null);
+      setLoading(true);
+      setPlaying(true);
+      void withProviderPassword(action.url, () =>
+        api.resolveMedia(action.url, true),
+      )
+        .then((media) => {
+          if (fallbacksRef.current.provider !== item.id) return;
+          setSource(media.url);
+        })
+        .catch((providerError) => {
+          if (fallbacksRef.current.provider !== item.id) return;
+          fail(playbackErrorMessage(providerError, providerForUrl(action.url)));
+        });
+      return;
+    }
+
+    fallbacksRef.current.proxy = item.id;
+    rememberPosition();
+    loadedItemRef.current = null;
+    setError(null);
+    setLoading(true);
+    setPlaying(true);
+    void withProviderPassword(action.url, () => api.resolveMedia(action.url))
+      .then((media) => {
+        if (fallbacksRef.current.proxy !== item.id) return;
+        setSource(media.url);
+      })
+      .catch((proxyError) => {
+        if (fallbacksRef.current.proxy !== item.id) return;
+        fail(playbackErrorMessage(proxyError, providerForUrl(action.providerUrl)));
+      });
   }, [
-    hlsFallbackRef,
+    fallbacksRef,
     item,
-    localFallbackRef,
     loadedItemRef,
-    providerFallbackRef,
-    proxyFallbackRef,
     resumeRef,
     setError,
     setLoading,

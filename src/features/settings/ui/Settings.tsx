@@ -28,6 +28,10 @@ import {
 import { SPEEDS, serviceLabel } from "../../../shared/lib/constants";
 import { removeBlockedCreator } from "../../../shared/lib/blockedCreators";
 import { queryKeys } from "../../../shared/query/keys";
+import {
+  invalidateEverything,
+  invalidateFeedFilters,
+} from "../../../shared/query/invalidation";
 import { isAndroid, isIos, isMobile } from "../../../shared/lib/platform";
 import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
@@ -102,7 +106,7 @@ export function SettingsPage() {
         creator.id,
       ),
     });
-    await queryClient.invalidateQueries();
+    await invalidateEverything(queryClient);
   };
   const [volume, setVolume] = useState(settings.volume);
   const [speed, setSpeed] = useState(settings.playbackSpeed);
@@ -151,10 +155,7 @@ export function SettingsPage() {
   }, [settings.hiddenKeywords]);
 
   const invalidateFilters = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.postsAll() });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.searchAll() });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.creatorPostsAll() });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.creatorSimilarAll() });
+    void invalidateFeedFilters(queryClient);
   }, [queryClient]);
 
   const latest = useRef({
@@ -378,7 +379,7 @@ export function SettingsPage() {
         }
       }
 
-      await queryClient.invalidateQueries();
+      await invalidateEverything(queryClient);
       setPendingBundle(null);
       if (favoriteError || filterError) {
         reportError(

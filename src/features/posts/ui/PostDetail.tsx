@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -33,7 +33,14 @@ import {
   autoComicModeForCreator,
   firstImageOnlyForCreator,
 } from "../../../shared/lib/creatorFilters";
-import { queryKeys } from "../../../shared/query/keys";
+import {
+  availableImages,
+  imageMedia,
+  isArchiveAttachmentBlocked,
+  loadPostMedia,
+  playableMedia,
+} from "../model/postMedia";
+import { usePostMedia } from "../model/usePostMedia";
 import { PostAttachments } from "./PostAttachments";
 import { PostDiscussion } from "./PostDiscussion";
 import {
@@ -133,58 +140,22 @@ function PostDetailContent({
     setComicModeState(value);
   };
 
-  const post = useQuery({
-    queryKey: queryKeys.post(service, creatorId, postId),
-    queryFn: ({ signal }) =>
-      api.getPost({ service, creatorId, postId, signal }),
-    staleTime: 120_000,
-  });
-  const fastAttachments = post.data?.attachments;
-  const attachmentSignature = useMemo(
-    () =>
-      fastAttachments
-        ?.map((attachment) => `${attachment.url}:${attachment.resolving ? 1 : 0}`)
-        .join("|") ?? "",
-    [fastAttachments],
-  );
-  const needsAttachmentResolution = Boolean(
-    fastAttachments?.some((attachment) => attachment.resolving),
-  );
-  const attachmentQuery = useQuery({
-    queryKey: queryKeys.postAttachments(
-      service,
-      creatorId,
-      postId,
-      attachmentSignature,
-    ),
-    queryFn: () => api.resolvePostAttachments(fastAttachments ?? []),
-    enabled: needsAttachmentResolution,
-    staleTime: 120_000,
-    refetchOnWindowFocus: false,
-  });
-  const attachments = useMemo(() => {
-    const source = attachmentQuery.data ?? fastAttachments ?? [];
-    return attachmentQuery.isError
-      ? source.map((attachment) =>
-          attachment.resolving ? { ...attachment, resolving: false } : attachment,
-        )
-      : source;
-  }, [attachmentQuery.data, attachmentQuery.isError, fastAttachments]);
-  const detail = useMemo(
-    () => (post.data ? { ...post.data, attachments } : undefined),
-    [post.data, attachments],
-  );
+  const {
+    detail,
+    error: postError,
+    isLoading: postLoading,
+    isError: postIsError,
+    refetchPost,
+    refetchAttachments,
+  } = usePostMedia(service, creatorId, postId);
   const isNotImportedPost =
     detail?.post.origin?.trim().toLowerCase() === "kemono";
   const pawchiveAttachmentBlocked = useCallback(
-    (attachment: Attachment) =>
-      isNotImportedPost &&
-      attachment.provider === "pawchive" &&
-      attachment.kind !== "image",
-    [isNotImportedPost],
+    (attachment: Attachment) => isArchiveAttachmentBlocked(detail, attachment),
+    [detail],
   );
   const images = useMemo(
-    () => detail?.attachments.filter((attachment) => attachment.kind === "image") ?? [],
+    () => imageMedia(detail?.attachments ?? []),
     [detail],
   );
   const downloadable = useMemo(
@@ -198,11 +169,7 @@ function PostDetailContent({
     [detail, pawchiveAttachmentBlocked],
   );
   const playable = useMemo(
-    () =>
-      detail?.attachments.filter(
-        (attachment) =>
-          attachment.kind === "video" || attachment.kind === "audio",
-      ) ?? [],
+    () => playableMedia(detail?.attachments ?? []),
     [detail],
   );
   const actionPlayable = useMemo(
@@ -250,8 +217,7 @@ function PostDetailContent({
       await withProviderPassword(attachment.url, () =>
         api.unlockProviderLink(attachment.url),
       );
-      const refreshed = await attachmentQuery.refetch();
-      if (refreshed.isError) throw refreshed.error;
+      await refetchAttachments();
       toast(
         "success",
         "Link unlocked",
@@ -524,30 +490,14 @@ function PostDetailContent({
         if (comicRequest.current !== request) return;
         if (!postMayHaveImages(candidate)) continue;
         try {
-          const nextDetail = await queryClient.fetchQuery({
-            queryKey: queryKeys.post(
-              candidate.service,
-              candidate.user,
-              candidate.id,
-            ),
-            queryFn: ({ signal }) =>
-              api.getPost({
-                service: candidate.service,
-                creatorId: candidate.user,
-                postId: candidate.id,
-                signal,
-              }),
-            staleTime: 120_000,
+          const nextDetail = await loadPostMedia({
+            queryClient,
+            service: candidate.service,
+            creatorId: candidate.user,
+            postId: candidate.id,
           });
-          let nextAttachments = nextDetail.attachments;
-          if (nextAttachments.some((attachment) => attachment.resolving)) {
-            nextAttachments = await api.resolvePostAttachments(nextAttachments);
-          }
           if (comicRequest.current !== request) return;
-          const nextImages = nextAttachments.filter(
-            (attachment) =>
-              attachment.kind === "image" && !attachment.unavailable,
-          );
+          const nextImages = availableImages(nextDetail.attachments);
           const imagesToAppend = firstImageOnlyForCreator(
             candidate.service,
             candidate.user,
@@ -635,33 +585,14 @@ function PostDetailContent({
           if (comicRequest.current !== request) return;
           if (!postMayHaveImages(candidate)) continue;
           try {
-            const previousDetail = await queryClient.fetchQuery({
-              queryKey: queryKeys.post(
-                candidate.service,
-                candidate.user,
-                candidate.id,
-              ),
-              queryFn: ({ signal }) =>
-                api.getPost({
-                  service: candidate.service,
-                  creatorId: candidate.user,
-                  postId: candidate.id,
-                  signal,
-                }),
-              staleTime: 120_000,
+            const previousDetail = await loadPostMedia({
+              queryClient,
+              service: candidate.service,
+              creatorId: candidate.user,
+              postId: candidate.id,
             });
-            let previousAttachments = previousDetail.attachments;
-            if (
-              previousAttachments.some((attachment) => attachment.resolving)
-            ) {
-              previousAttachments =
-                await api.resolvePostAttachments(previousAttachments);
-            }
             if (comicRequest.current !== request) return;
-            const previousImages = previousAttachments.filter(
-              (attachment) =>
-                attachment.kind === "image" && !attachment.unavailable,
-            );
+            const previousImages = availableImages(previousDetail.attachments);
             const imagesToShow = firstImageOnlyForCreator(
               candidate.service,
               candidate.user,
@@ -752,12 +683,12 @@ function PostDetailContent({
     viewerIndex,
   ]);
 
-  const postNotFound = isAppError(post.error) && post.error.code === "not_found";
+  const postNotFound = isAppError(postError) && postError.code === "not_found";
   const exceedsLimit = Boolean(
     detail && !isNotImportedPost && detail.post.has_full === false,
   );
 
-  if (navigating || post.isLoading) {
+  if (navigating || postLoading) {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-muted">
         <Spinner />
@@ -766,7 +697,7 @@ function PostDetailContent({
     );
   }
 
-  if ((post.isError && !post.data) || !detail) {
+  if (postIsError || !detail) {
     if (postNotFound) {
       return (
         <div className="pb-10">
@@ -802,10 +733,10 @@ function PostDetailContent({
       <EmptyState
         icon={AlertTriangle}
         title="Could not open this post"
-        message={errorMessage(post.error)}
+        message={errorMessage(postError)}
         action={
           <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => void post.refetch()}>
+            <Button variant="secondary" onClick={() => void refetchPost()}>
               Try again
             </Button>
             <Button

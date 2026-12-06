@@ -10,8 +10,6 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-const CHUNK_TIMEOUT: Duration = Duration::from_secs(60);
-
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaCacheProgress {
@@ -98,15 +96,17 @@ fn remote_cache_path(
 pub fn cached_url(state: &AppState, raw: &str) -> AppResult<Option<String>> {
     // MEGA and Proton Drive files are decrypted while streaming and never
     // stored in the plain media cache. The player uses their range servers.
-    if crate::infra::providers::mega::is_media_url(raw)
-        || crate::infra::providers::proton::is_proton_url(raw)
-    {
-        return Ok(None);
+    match crate::infra::providers::resolution_kind(raw) {
+        crate::infra::providers::ResolutionKind::Mega
+        | crate::infra::providers::ResolutionKind::Proton => return Ok(None),
+        _ => {}
     }
     // Provider links are cached under the resolved filename's extension, but
     // the original URL does not reveal it. Find the hashed entry regardless of
     // extension so a cached video is served with the right content type.
-    if crate::infra::providers::remote::needs_resolution(raw) {
+    if crate::infra::providers::resolution_kind(raw)
+        == crate::infra::providers::ResolutionKind::Remote
+    {
         let prefix = format!("{}.", url_hash(raw)?);
         if let Ok(entries) = std::fs::read_dir(cache_dir(state)) {
             for entry in entries.flatten() {
@@ -138,17 +138,23 @@ pub async fn cache_media(
     request_id: Option<String>,
     token: Option<&CancellationToken>,
 ) -> AppResult<String> {
-    if crate::infra::providers::mega::is_media_url(raw) {
-        return Err(AppError::Validation(
-            "MEGA media is decrypted while streaming and cannot be cached directly".into(),
-        ));
+    match crate::infra::providers::resolution_kind(raw) {
+        crate::infra::providers::ResolutionKind::Mega => {
+            return Err(AppError::Validation(
+                "MEGA media is decrypted while streaming and cannot be cached directly".into(),
+            ))
+        }
+        crate::infra::providers::ResolutionKind::Proton => {
+            return Err(AppError::Validation(
+                "Proton Drive media is decrypted while streaming and cannot be cached directly"
+                    .into(),
+            ))
+        }
+        _ => {}
     }
-    if crate::infra::providers::proton::is_proton_url(raw) {
-        return Err(AppError::Validation(
-            "Proton Drive media is decrypted while streaming and cannot be cached directly".into(),
-        ));
-    }
-    let (url, extra_headers, remote) = if crate::infra::providers::remote::needs_resolution(raw) {
+    let (url, extra_headers, remote) = if crate::infra::providers::resolution_kind(raw)
+        == crate::infra::providers::ResolutionKind::Remote
+    {
         let media = state.remote.resolve(raw).await?;
         (media.url.clone(), media.headers.clone(), Some(media))
     } else {
@@ -241,88 +247,42 @@ pub async fn cache_media(
         .await
         .map_err(|error| AppError::Io(format!("could not create media cache file: {error}")))?;
     let mut file = BufWriter::with_capacity(1024 * 1024, file);
-    let mut downloaded = 0u64;
-    let mut last_emit = Instant::now();
-    let mut response = response;
-    loop {
-        let chunk = if let Some(token) = token {
-            tokio::select! {
-                _ = token.cancelled() => {
-                    drop(file);
-                    let _ = tokio::fs::remove_file(&temp_path).await;
-                    return Err(AppError::Cancelled);
-                }
-                chunk = tokio::time::timeout(CHUNK_TIMEOUT, response.chunk()) => {
-                    let chunk = match chunk {
-                        Ok(chunk) => chunk,
-                        Err(_) => {
-                            drop(file);
-                            let _ = tokio::fs::remove_file(&temp_path).await;
-                            return Err(AppError::Timeout);
-                        }
-                    };
-                    match chunk {
-                        Ok(chunk) => chunk,
-                        Err(error) => {
-                            drop(file);
-                            let _ = tokio::fs::remove_file(&temp_path).await;
-                            return Err(AppError::Network(
-                                crate::shared::security::network_error_message(&error),
-                            ));
-                        }
-                    }
-                }
-            }
-        } else {
-            match tokio::time::timeout(CHUNK_TIMEOUT, response.chunk()).await {
-                Ok(Ok(chunk)) => chunk,
-                Ok(Err(error)) => {
-                    drop(file);
-                    let _ = tokio::fs::remove_file(&temp_path).await;
-                    return Err(AppError::Network(
-                        crate::shared::security::network_error_message(&error),
-                    ));
-                }
-                Err(_) => {
-                    drop(file);
-                    let _ = tokio::fs::remove_file(&temp_path).await;
-                    return Err(AppError::Timeout);
-                }
-            }
+    let downloaded = {
+        let mut progress = crate::infra::transfer::TransferProgress::Cache {
+            app,
+            request_id: request_id.clone(),
+            url: raw.to_string(),
+            last_emit: Instant::now(),
         };
-        let Some(chunk) = chunk else {
-            break;
-        };
-        downloaded += chunk.len() as u64;
-        if downloaded > max_bytes {
-            drop(file);
-            let _ = tokio::fs::remove_file(&temp_path).await;
-            if let Some(media) = &remote {
-                let source = media.source(state.remote.client().clone());
-                return Ok(state.media_server.register_remote(source));
+        let mut response = response;
+        match crate::infra::transfer::copy_response(
+            &mut response,
+            &mut file,
+            token,
+            Some(max_bytes),
+            total,
+            "media cache",
+            Some(&mut progress),
+        )
+        .await
+        {
+            Ok(crate::infra::transfer::TransferOutcome::Complete(downloaded)) => downloaded,
+            Ok(crate::infra::transfer::TransferOutcome::Limit(_)) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(&temp_path).await;
+                if let Some(media) = &remote {
+                    let source = media.source(state.remote.client().clone());
+                    return Ok(state.media_server.register_remote(source));
+                }
+                return Ok(url);
             }
-            return Ok(url);
+            Err(error) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(&temp_path).await;
+                return Err(error);
+            }
         }
-        if let Err(error) = file.write_all(&chunk).await {
-            drop(file);
-            let _ = tokio::fs::remove_file(&temp_path).await;
-            return Err(AppError::Io(format!(
-                "could not write media cache: {error}"
-            )));
-        }
-        if last_emit.elapsed() >= Duration::from_millis(150) {
-            let _ = app.emit(
-                "media-cache://progress",
-                MediaCacheProgress {
-                    request_id: request_id.clone(),
-                    url: raw.to_string(),
-                    downloaded,
-                    total,
-                },
-            );
-            last_emit = Instant::now();
-        }
-    }
+    };
     if let Err(error) = file.flush().await {
         drop(file);
         let _ = tokio::fs::remove_file(&temp_path).await;

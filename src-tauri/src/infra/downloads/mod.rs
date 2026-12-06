@@ -1,25 +1,49 @@
 mod background;
 mod paths;
+mod planner;
 mod worker;
 
-pub(crate) use paths::{local_media_file, relocated_download_path};
-use paths::{remove_if_inside, reserve_unique_path};
+use paths::{download_folder, remove_if_inside, reserve_unique_path};
+pub(crate) use paths::{local_media_file, locate_download, locate_nonempty_download};
 use worker::{cancel_active, run};
 
 use crate::app::state::AppState;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{
-    now_ts, Attachment, CreatorDownloadRequest, CreatorDownloadResult, DownloadRecord,
-    DownloadRequest, MediaKind, Post,
+    now_ts, CreatorDownloadRequest, CreatorDownloadResult, DownloadRecord, DownloadRequest,
 };
+#[cfg(test)]
+use crate::shared::models::{Attachment, MediaKind, Post};
 use crate::shared::security::safe_filename;
 use crate::shared::task::blocking;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::AppHandle;
 use tokio_util::sync::CancellationToken;
+
+/// A provider lookup made while queueing. The worker may reuse it when it is
+/// still fresh instead of resolving the same link again.
+pub(super) struct ResolvedDownload {
+    pub source: ResolvedSource,
+    pub at: Instant,
+}
+
+pub(super) enum ResolvedSource {
+    Mega(crate::infra::providers::mega::MegaFile),
+    Proton(Box<crate::infra::providers::proton::ProtonFile>),
+    Remote(crate::infra::providers::remote::RemoteMedia),
+}
+
+const RESOLVED_SOURCE_TTL: Duration = Duration::from_secs(60);
+
+/// Drop a queued provider lookup when it may have expired before the worker
+/// reaches it. The worker resolves again in that case.
+fn fresh_resolved(resolved: Option<ResolvedDownload>) -> Option<ResolvedSource> {
+    resolved
+        .filter(|value| value.at.elapsed() < RESOLVED_SOURCE_TTL)
+        .map(|value| value.source)
+}
 
 pub(crate) fn request_notification_permission(app: &AppHandle) {
     background::request_notification_permission(app);
@@ -29,7 +53,12 @@ pub(crate) fn refresh_background(state: &AppState, app: &AppHandle) {
     background::downloads_changed(state, app);
 }
 
-fn spawn_download(state: &AppState, app: &AppHandle, record: &DownloadRecord) {
+fn spawn_download(
+    state: &AppState,
+    app: &AppHandle,
+    record: &DownloadRecord,
+    resolved: Option<ResolvedDownload>,
+) {
     let token = Arc::new(CancellationToken::new());
     if let Ok(mut map) = state.downloads.lock() {
         map.insert(record.id.clone(), Arc::clone(&token));
@@ -39,7 +68,7 @@ fn spawn_download(state: &AppState, app: &AppHandle, record: &DownloadRecord) {
     let task_app = app.clone();
     let task_record = record.clone();
     tauri::async_runtime::spawn(async move {
-        run(task_state, task_app, task_record, token).await;
+        run(task_state, task_app, task_record, token, resolved).await;
     });
 }
 
@@ -60,39 +89,39 @@ pub async fn enqueue(
         return Err(AppError::Blocked);
     }
     let url = crate::infra::media::validate_media_url(&state.cfg, &request.url)?;
-    // MEGA filenames only exist in the encrypted attributes. Resolve them
-    // before reserving the destination so the saved file has its real name
-    // and extension instead of the node handle.
-    let mega_file = if crate::infra::providers::mega::is_media_url(url.as_str()) {
-        Some(state.mega.resolve(url.as_str()).await?)
-    } else {
-        None
+    // Provider links hide their real filename or media kind behind encrypted
+    // attributes or a metadata lookup. Resolve them before reserving the
+    // destination so the saved file has its real name and extension.
+    let resolved = match crate::infra::providers::resolution_kind(url.as_str()) {
+        crate::infra::providers::ResolutionKind::Mega => {
+            let file = state.mega.resolve(url.as_str()).await?;
+            request.file_name = file.name.clone();
+            request.media_kind = file.kind().as_str().to_string();
+            Some(ResolvedDownload {
+                source: ResolvedSource::Mega(file),
+                at: Instant::now(),
+            })
+        }
+        crate::infra::providers::ResolutionKind::Proton => {
+            let file = state.proton.resolve(url.as_str()).await?;
+            request.file_name = file.name.clone();
+            request.media_kind = file.kind.as_str().to_string();
+            Some(ResolvedDownload {
+                source: ResolvedSource::Proton(Box::new(file)),
+                at: Instant::now(),
+            })
+        }
+        crate::infra::providers::ResolutionKind::Remote => {
+            let media = state.remote.resolve(url.as_str()).await?;
+            request.file_name = media.name.clone();
+            request.media_kind = media.kind.as_str().to_string();
+            Some(ResolvedDownload {
+                source: ResolvedSource::Remote(media),
+                at: Instant::now(),
+            })
+        }
+        crate::infra::providers::ResolutionKind::None => None,
     };
-    if let Some(file) = &mega_file {
-        // The archive/playlist only sees the node handle, so always use the
-        // real filename and media kind from the encrypted attributes.
-        request.file_name = file.name.clone();
-        request.media_kind = file.kind().as_str().to_string();
-    }
-    let proton_file = if !crate::infra::providers::mega::is_media_url(url.as_str())
-        && crate::infra::providers::proton::is_proton_url(url.as_str())
-    {
-        Some(state.proton.resolve(url.as_str()).await?)
-    } else {
-        None
-    };
-    if let Some(file) = &proton_file {
-        request.file_name = file.name.clone();
-        request.media_kind = file.kind.as_str().to_string();
-    }
-    if !crate::infra::providers::mega::is_media_url(url.as_str())
-        && proton_file.is_none()
-        && crate::infra::providers::remote::needs_resolution(url.as_str())
-    {
-        let media = state.remote.resolve(url.as_str()).await?;
-        request.file_name = media.name.clone();
-        request.media_kind = media.kind.as_str().to_string();
-    }
     let root = state.download_dir();
     let dir = download_target_dir(&root, request.folder.as_deref());
     tokio::fs::create_dir_all(&dir)
@@ -138,7 +167,7 @@ pub async fn enqueue(
         return Err(error);
     }
 
-    spawn_download(state, app, &record);
+    spawn_download(state, app, &record, resolved);
     Ok(record)
 }
 
@@ -160,7 +189,7 @@ pub async fn retry(state: &AppState, app: &AppHandle, id: &str) -> AppResult<Dow
     }
     let url = crate::infra::media::validate_media_url(&state.cfg, &record.url)?;
     let root = state.download_dir();
-    let dir = retry_target_dir(&root, Path::new(&record.file_path));
+    let dir = download_folder(&root, Path::new(&record.file_path));
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| AppError::Io(format!("could not create download folder: {e}")))?;
@@ -188,7 +217,7 @@ pub async fn retry(state: &AppState, app: &AppHandle, id: &str) -> AppResult<Dow
         }
     }
 
-    spawn_download(state, app, &record);
+    spawn_download(state, app, &record, None);
     Ok(record)
 }
 
@@ -272,23 +301,6 @@ fn download_target_dir(root: &Path, folder: Option<&str>) -> PathBuf {
         .unwrap_or_else(|| root.to_path_buf())
 }
 
-/// Names of files already present in a creator folder. Used when the download
-/// records were cleared but the media was deliberately kept on disk.
-async fn existing_creator_files(dir: &Path) -> HashSet<String> {
-    let mut names = HashSet::new();
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
-        return names;
-    };
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        if matches!(entry.file_type().await, Ok(kind) if kind.is_file()) {
-            if let Some(name) = entry.file_name().to_str() {
-                names.insert(name.to_string());
-            }
-        }
-    }
-    names
-}
-
 /// Remove the partial files of downloads that were interrupted by an app
 /// restart. `reset_stale_downloads` flipped those rows to failed; their files
 /// were mid-write, so they are incomplete and must not be mistaken for
@@ -301,131 +313,6 @@ pub async fn remove_interrupted_partials(state: &AppState, file_paths: Vec<Strin
     }
 }
 
-fn retry_target_dir(root: &Path, file_path: &Path) -> PathBuf {
-    let parent = file_path.parent().unwrap_or(root);
-    if parent != root && parent.starts_with(root) {
-        return parent.to_path_buf();
-    }
-    // The mobile app container can move. If the old path still names a creator
-    // folder that exists under the current root, keep using it.
-    if let Some(name) = parent.file_name() {
-        let nested = root.join(name);
-        if nested.is_dir() {
-            return nested;
-        }
-    }
-    root.to_path_buf()
-}
-
-/// Resolve provider metadata before the media-type filter runs. Without this,
-/// a Drive/Dropbox/MEGA link with no filename extension is classified as
-/// "other" and dropped before `enqueue` gets a chance to discover its real
-/// kind.
-async fn resolve_download_kinds(state: &AppState, attachments: Vec<Attachment>) -> Vec<Attachment> {
-    let mut attachments = attachments;
-    let gate = Arc::new(tokio::sync::Semaphore::new(4));
-    let mut jobs = tokio::task::JoinSet::new();
-    for (index, attachment) in attachments.iter().enumerate() {
-        if !attachment.needs_kind_resolution() {
-            continue;
-        }
-        let state = state.clone();
-        let mut attachment = attachment.clone();
-        let gate = gate.clone();
-        jobs.spawn(async move {
-            let _permit = gate.acquire_owned().await.ok();
-            let _ = crate::infra::providers::resolve_attachment_kind(
-                &state.mega,
-                &state.proton,
-                &state.remote,
-                &mut attachment,
-            )
-            .await;
-            (index, attachment)
-        });
-    }
-    while let Some(joined) = jobs.join_next().await {
-        if let Ok((index, attachment)) = joined {
-            if let Some(slot) = attachments.get_mut(index) {
-                *slot = attachment;
-            }
-        }
-    }
-    attachments
-}
-
-fn request_for_attachment(
-    attachment: &Attachment,
-    kind: MediaKind,
-    post: &Post,
-    title: &str,
-    creator_name: &str,
-    folder: Option<String>,
-    post_thumbnail: Option<String>,
-) -> DownloadRequest {
-    DownloadRequest {
-        url: attachment.download_url.clone(),
-        file_name: attachment.name.clone(),
-        title: title.to_string(),
-        creator_name: creator_name.to_string(),
-        service: post.service.clone(),
-        creator_id: post.user.clone(),
-        post_id: post.id.clone(),
-        playlist_id: None,
-        thumbnail_url: attachment
-            .thumbnail_url
-            .clone()
-            .or_else(|| post_thumbnail.clone()),
-        media_kind: kind.as_str().to_string(),
-        folder,
-    }
-}
-
-struct SelectedDownloadAttachments {
-    files: Vec<(Attachment, MediaKind)>,
-    skipped: u64,
-    locked: u64,
-}
-
-fn select_download_attachments(
-    attachments: Vec<Attachment>,
-    media_kinds: &HashSet<String>,
-    existing: &HashSet<String>,
-    existing_files: &HashSet<String>,
-    seen: &mut HashSet<String>,
-) -> SelectedDownloadAttachments {
-    let mut files = Vec::new();
-    let mut skipped = 0;
-    let mut locked = 0;
-    for attachment in attachments {
-        let kind = attachment.kind;
-        if !media_kinds.is_empty() && !media_kinds.contains(kind.as_str()) {
-            continue;
-        }
-        if attachment.locked {
-            locked += 1;
-            continue;
-        }
-        if attachment.preview_only || attachment.unavailable {
-            skipped += 1;
-            continue;
-        }
-        let url = attachment.download_url.clone();
-        let existing_file = !attachment.name.trim().is_empty()
-            && existing_files.contains(&safe_filename(&attachment.name));
-        if existing.contains(&url) || existing_file || !seen.insert(url) {
-            skipped += 1;
-            continue;
-        }
-        files.push((attachment, kind));
-    }
-    SelectedDownloadAttachments {
-        files,
-        skipped,
-        locked,
-    }
-}
-
 /// Queue the selected posts from one creator, filtered by media kind and
 /// optionally skipping URLs that already have a download record.
 pub async fn download_creator_posts(
@@ -433,114 +320,21 @@ pub async fn download_creator_posts(
     app: &AppHandle,
     request: CreatorDownloadRequest,
 ) -> AppResult<CreatorDownloadResult> {
-    let service = crate::shared::security::validate_service(&request.service)?;
-    let creator_id = crate::shared::security::validate_id(&request.creator_id, "creator id")?;
-    if crate::features::posts::filters::is_creator_blocked(&service, &creator_id, &state.settings())
-    {
-        return Err(AppError::Blocked);
-    }
-    let media_kinds: HashSet<String> = request
-        .media_kinds
-        .iter()
-        .map(|kind| kind.trim().to_ascii_lowercase())
-        .filter(|kind| !kind.is_empty())
-        .collect();
-    let existing = if request.skip_existing {
-        let db = Arc::clone(&state.db);
-        blocking(move || db.download_urls()).await?
-    } else {
-        HashSet::new()
-    };
-    let db = Arc::clone(&state.db);
-    let lookup_service = service.clone();
-    let lookup_creator = creator_id.clone();
-    let creator_name = blocking(move || db.get_creator(&lookup_service, &lookup_creator))
-        .await?
-        .map(|creator| creator.name)
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| creator_id.clone());
-    let folder = {
-        let sanitized = safe_filename(&creator_name);
-        if sanitized.trim().is_empty() {
-            creator_id.clone()
-        } else {
-            sanitized
-        }
-    };
-
-    let mut result = CreatorDownloadResult {
-        folder: folder.clone(),
-        ..Default::default()
-    };
-    let existing_files = if request.skip_existing {
-        existing_creator_files(&download_target_dir(&state.download_dir(), Some(&folder))).await
-    } else {
-        HashSet::new()
-    };
-    let mut seen_urls = HashSet::new();
-    let mut seen_posts = HashSet::new();
-    for post_id in request.post_ids {
-        if !seen_posts.insert(post_id.clone()) {
-            continue;
-        }
-        let post = match state.api.post(&service, &creator_id, &post_id, None).await {
-            Ok(post) => post,
-            Err(_) => {
-                result.failed += 1;
-                continue;
-            }
-        };
-        result.posts += 1;
-        let title = if post.title.trim().is_empty() {
-            "Untitled post".to_string()
-        } else {
-            post.title.clone()
-        };
-        let mut attachments: Vec<Attachment> = post
-            .all_files_including_direct()
-            .into_iter()
-            .filter_map(|file| Attachment::new(&state.cfg, &file))
-            .collect();
-        attachments = crate::infra::providers::remote::expand_folders(
-            &state.mega,
-            &state.proton,
-            &state.remote,
-            attachments,
-        )
-        .await;
-        if !media_kinds.is_empty() {
-            attachments = resolve_download_kinds(state, attachments).await;
-        }
-        let post_thumbnail = attachments
-            .iter()
-            .find_map(|attachment| attachment.thumbnail_url.clone());
-        let selection = select_download_attachments(
-            attachments,
-            &media_kinds,
-            &existing,
-            &existing_files,
-            &mut seen_urls,
-        );
-        result.skipped += selection.skipped;
-        result.locked += selection.locked;
-        for (attachment, kind) in selection.files {
-            let request = request_for_attachment(
-                &attachment,
-                kind,
-                &post,
-                &title,
-                &creator_name,
-                Some(folder.clone()),
-                post_thumbnail.clone(),
-            );
-            match enqueue(state, app, request).await {
-                Ok(_) => result.queued += 1,
-                Err(AppError::PasswordRequired { .. }) => result.locked += 1,
-                Err(_) => result.failed += 1,
-            }
-        }
-    }
-    Ok(result)
+    let plan = planner::plan_creator(state, request).await?;
+    let folder = plan.folder.clone().unwrap_or_default();
+    let posts = plan.posts;
+    let skipped = plan.skipped;
+    let locked = plan.locked;
+    let failed = plan.failed;
+    let outcome = planner::execute_plan(state, app, plan).await?;
+    Ok(CreatorDownloadResult {
+        posts,
+        queued: outcome.queued,
+        skipped,
+        locked: locked + outcome.locked,
+        failed: failed + outcome.failed,
+        folder,
+    })
 }
 
 pub async fn download_post(
@@ -550,88 +344,8 @@ pub async fn download_post(
     creator_id: &str,
     post_id: &str,
 ) -> AppResult<u64> {
-    let post = state.api.post(service, creator_id, post_id, None).await?;
-    if crate::features::posts::filters::is_creator_blocked(
-        &post.service,
-        &post.user,
-        &state.settings(),
-    ) {
-        return Err(AppError::Blocked);
-    }
-    let db = Arc::clone(&state.db);
-    let lookup_service = service.to_string();
-    let lookup_creator = creator_id.to_string();
-    let creator_name = blocking(move || db.get_creator(&lookup_service, &lookup_creator))
-        .await?
-        .map(|c| c.name)
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| creator_id.to_string());
-    let title = if post.title.trim().is_empty() {
-        "Untitled post".to_string()
-    } else {
-        post.title.clone()
-    };
-    let attachments: Vec<Attachment> = post
-        .all_files_including_direct()
-        .into_iter()
-        .filter_map(|file| Attachment::new(&state.cfg, &file))
-        .collect();
-    // A post may link a Drive, MEGA or Proton Drive folder instead of
-    // individual files. Expand it before queueing so every contained file is
-    // downloaded.
-    let attachments = crate::infra::providers::remote::expand_folders(
-        &state.mega,
-        &state.proton,
-        &state.remote,
-        attachments,
-    )
-    .await;
-    let db = Arc::clone(&state.db);
-    let post_service = post.service.clone();
-    let post_creator = post.user.clone();
-    let post_id_value = post.id.clone();
-    let completed =
-        blocking(move || db.downloads_for_post(&post_service, &post_creator, &post_id_value))
-            .await?;
-    let existing: HashSet<String> = completed.into_iter().map(|record| record.url).collect();
-    if let Some(locked) = attachments.iter().find(|attachment| attachment.locked) {
-        return Err(map_locked_attachment(locked));
-    }
-    let files: Vec<(Attachment, MediaKind)> = attachments
-        .into_iter()
-        .filter(|attachment| !attachment.preview_only)
-        .map(|attachment| {
-            let kind = attachment.kind;
-            (attachment, kind)
-        })
-        .collect();
-    let mut count = 0u64;
-    let post_thumbnail = files
-        .iter()
-        .find_map(|(attachment, _)| attachment.thumbnail_url.clone());
-    for (attachment, kind) in files {
-        if existing.contains(&attachment.download_url) {
-            continue;
-        }
-        let request = request_for_attachment(
-            &attachment,
-            kind,
-            &post,
-            &title,
-            &creator_name,
-            None,
-            post_thumbnail.clone(),
-        );
-        if let Err(error) = enqueue(state, app, request).await {
-            if matches!(error, AppError::PasswordRequired { .. }) {
-                return Err(error);
-            }
-            tracing::warn!(%error, "could not queue post attachment");
-        } else {
-            count += 1;
-        }
-    }
-    Ok(count)
+    let plan = planner::plan_post(state, service, creator_id, post_id).await?;
+    Ok(planner::execute_plan(state, app, plan).await?.queued)
 }
 
 pub async fn download_playlist(
@@ -639,72 +353,8 @@ pub async fn download_playlist(
     app: &AppHandle,
     playlist_id: i64,
 ) -> AppResult<u64> {
-    let db = Arc::clone(&state.db);
-    let items = blocking(move || db.list_playlist_items(playlist_id)).await?;
-    // Validate passwords before queueing anything, so a prompt cannot leave a
-    // partially queued playlist that duplicates items when the user retries.
-    for item in &items {
-        if crate::infra::providers::proton::is_proton_url(&item.media_url) {
-            state.proton.unlock(&item.media_url).await?;
-        } else if crate::infra::providers::mega::password_key(&item.media_url).is_some() {
-            state.mega.unlock(&item.media_url).await?;
-        } else if crate::infra::providers::remote::nextcloud::password_key(&item.media_url)
-            .is_some()
-        {
-            state.remote.unlock_nextcloud(&item.media_url).await?;
-        }
-    }
-    let db = Arc::clone(&state.db);
-    let existing = blocking(move || db.download_urls()).await?;
-    let mut count = 0u64;
-    for item in items {
-        // A playlist can contain the same deferred media as an earlier
-        // download. Never create a second record merely because the button
-        // was pressed again.
-        if item.local_path.is_some() || existing.contains(&item.media_url) {
-            continue;
-        }
-        let request = DownloadRequest {
-            url: item.media_url,
-            file_name: item
-                .media_path
-                .rsplit('/')
-                .next()
-                .unwrap_or("media")
-                .to_string(),
-            title: item.title,
-            creator_name: item.creator_name,
-            service: item.service,
-            creator_id: item.creator_id,
-            post_id: item.post_id,
-            playlist_id: Some(playlist_id),
-            thumbnail_url: item.thumbnail_url,
-            media_kind: item.media_kind,
-            folder: None,
-        };
-        if let Err(error) = enqueue(state, app, request).await {
-            if matches!(error, AppError::PasswordRequired { .. }) {
-                return Err(error);
-            }
-            tracing::warn!(%error, "could not queue playlist item");
-        } else {
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
-fn map_locked_attachment(attachment: &Attachment) -> AppError {
-    let provider = match attachment.provider {
-        crate::infra::providers::MediaProvider::Proton => "Proton Drive",
-        crate::infra::providers::MediaProvider::Nextcloud => "Nextcloud",
-        _ => "MEGA",
-    };
-    AppError::PasswordRequired {
-        provider,
-        url: attachment.url.clone(),
-        rejected: false,
-    }
+    let plan = planner::plan_playlist(state, playlist_id).await?;
+    Ok(planner::execute_plan(state, app, plan).await?.queued)
 }
 
 #[cfg(test)]
@@ -737,6 +387,34 @@ mod tests {
     use std::sync::{Arc, Mutex, RwLock};
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn resolved_sources_expire_before_the_worker_reads_them() {
+        let media = || crate::infra::providers::remote::RemoteMedia {
+            provider: crate::infra::providers::MediaProvider::GoogleDrive,
+            url: "https://drive.example/file".into(),
+            name: "clip.mp4".into(),
+            size: 1,
+            content_type: "video/mp4".into(),
+            kind: MediaKind::Video,
+            headers: Vec::new(),
+            etag: "\"x\"".into(),
+        };
+        let fresh = ResolvedDownload {
+            source: ResolvedSource::Remote(media()),
+            at: std::time::Instant::now(),
+        };
+        assert!(matches!(
+            fresh_resolved(Some(fresh)),
+            Some(ResolvedSource::Remote(_))
+        ));
+
+        let stale = ResolvedDownload {
+            source: ResolvedSource::Remote(media()),
+            at: std::time::Instant::now() - std::time::Duration::from_secs(61),
+        };
+        assert!(fresh_resolved(Some(stale)).is_none());
+    }
 
     #[tokio::test]
     async fn retries_rate_limited_downloads() {
@@ -909,20 +587,20 @@ mod tests {
         assert_eq!(download_target_dir(root, Some("Ada")), root.join("Ada"));
 
         let nested = root.join("Ada").join("clip.mp4");
-        assert_eq!(retry_target_dir(root, &nested), root.join("Ada"));
+        assert_eq!(download_folder(root, &nested), root.join("Ada"));
         assert_eq!(
-            retry_target_dir(root, &root.join("clip.mp4")),
+            download_folder(root, &root.join("clip.mp4")),
             root.to_path_buf()
         );
         assert_eq!(
-            retry_target_dir(root, Path::new("/tmp/elsewhere/clip.mp4")),
+            download_folder(root, Path::new("/tmp/elsewhere/clip.mp4")),
             root.to_path_buf()
         );
 
         let moved = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(moved.path().join("Ada")).unwrap();
         assert_eq!(
-            retry_target_dir(moved.path(), Path::new("/old/Downloads/Ada/clip.mp4"),),
+            download_folder(moved.path(), Path::new("/old/Downloads/Ada/clip.mp4"),),
             moved.path().join("Ada")
         );
     }
@@ -1006,72 +684,5 @@ mod tests {
         assert!(second_path.exists());
         assert!(!partial_path.exists());
         assert!(state.db.list_downloads().unwrap().is_empty());
-    }
-
-    fn downloadable(name: &str, kind: MediaKind, preview_only: bool, locked: bool) -> Attachment {
-        let url = format!("https://file.pawchive.pw/data/aa/{name}");
-        Attachment {
-            name: name.into(),
-            path: format!("/aa/{name}"),
-            url: url.clone(),
-            download_url: url,
-            thumbnail_url: None,
-            kind,
-            provider: crate::infra::providers::MediaProvider::Pawchive,
-            ext: "bin".into(),
-            preview_only,
-            locked,
-            resolving: false,
-            unavailable: false,
-            local_path: None,
-        }
-    }
-
-    #[test]
-    fn filters_creator_downloads_by_kind_and_existing_urls() {
-        let attachments = vec![
-            downloadable("image.jpg", MediaKind::Image, false, false),
-            downloadable("clip.mp4", MediaKind::Video, false, false),
-            downloadable("preview.jpg", MediaKind::Image, true, false),
-            downloadable("locked.jpg", MediaKind::Image, false, true),
-            downloadable("image.jpg", MediaKind::Image, false, false),
-            downloadable("track.mp3", MediaKind::Audio, false, false),
-        ];
-        let kinds: HashSet<String> = ["image", "audio"]
-            .iter()
-            .map(|kind| (*kind).to_string())
-            .collect();
-        let existing: HashSet<String> = ["https://file.pawchive.pw/data/aa/track.mp3".to_string()]
-            .into_iter()
-            .collect();
-        let mut seen = HashSet::new();
-
-        let existing_files: HashSet<String> = HashSet::new();
-        let selected =
-            select_download_attachments(attachments, &kinds, &existing, &existing_files, &mut seen);
-
-        assert_eq!(selected.files.len(), 1);
-        assert_eq!(selected.files[0].0.name, "image.jpg");
-        assert_eq!(selected.skipped, 3);
-        assert_eq!(selected.locked, 1);
-    }
-
-    #[test]
-    fn skips_creator_files_that_already_exist_on_disk() {
-        let attachments = vec![
-            downloadable("existing.jpg", MediaKind::Image, false, false),
-            downloadable("new.jpg", MediaKind::Image, false, false),
-        ];
-        let kinds: HashSet<String> = ["image".to_string()].into_iter().collect();
-        let existing: HashSet<String> = HashSet::new();
-        let existing_files: HashSet<String> = ["existing.jpg".to_string()].into_iter().collect();
-        let mut seen = HashSet::new();
-
-        let selected =
-            select_download_attachments(attachments, &kinds, &existing, &existing_files, &mut seen);
-
-        assert_eq!(selected.files.len(), 1);
-        assert_eq!(selected.files[0].0.name, "new.jpg");
-        assert_eq!(selected.skipped, 1);
     }
 }
