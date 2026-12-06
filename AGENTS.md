@@ -41,6 +41,7 @@ day old.
 | `src/shared/api.ts` | The only place that calls `invoke` for application commands |
 | `src/shared/types.ts` | Frontend mirror of the Rust DTOs |
 | `src/shared/query/keys.ts` | TanStack Query key factories |
+| `src/shared/query/invalidation.ts` | Event-to-cache-family invalidation policy |
 | `src/shared/ui.tsx` | Shared primitives such as `Button`, `Modal`, `Toggle`, `IconButton` |
 | `src/test/setup.ts` | Vitest environment setup and media/storage mocks |
 | `src-tauri/src/commands.rs` | Tauri command surface |
@@ -164,8 +165,9 @@ Frontend rules:
   Zustand. Do not copy server data into a second store.
 - Add API calls to `src/shared/api.ts` and types to `src/shared/types.ts`.
   Do not call `invoke` from a component.
-- Add or reuse a query key in `src/shared/query/keys.ts`. Invalidate the
-  smallest affected key.
+- Add or reuse a query key in `src/shared/query/keys.ts`. Dispatch cache
+  invalidation through `src/shared/query/invalidation.ts`; do not call
+  `invalidateQueries` directly from a screen or feature hook.
 - Keep feature UI in `ui/` and feature state/helpers in `model/`. Export only
   the public surface through the feature's `index.ts` when one exists.
 - Use the shared primitives and existing Tailwind tokens. Do not add a second
@@ -190,6 +192,13 @@ Frontend rules:
   `MIGRATIONS` in `src-tauri/src/infra/sqlite/mod.rs`, and add a round-trip
   test. Never edit an old migration.
 - New provider: follow the provider checklist under media and provider rules.
+  Use `providers::resolution_kind` for dispatch and the shared
+  `FolderExpansion` result for folder links; do not add another branch ladder.
+- New cache effect: add or reuse an event helper in
+  `src/shared/query/invalidation.ts`, then call it with the `QueryClient`.
+- New download source: add a plan builder in
+  `src-tauri/src/infra/downloads/planner.rs` and let the shared executor queue
+  it. Keep selection, lock and existing-file rules out of the command wrappers.
 
 ## Contracts that must not change casually
 
@@ -295,6 +304,10 @@ server. Do not give a provider page URL directly to `<video>`.
 - Direct HTTPS media links in post text or embeds are extracted and validated
   in Rust.
 - The loopback server supports GET, HEAD, Range, ETag and provider headers.
+- Provider dispatch goes through `providers::resolution_kind`; folder expansion
+  returns the shared `FolderExpansion` result. Download workers may reuse the
+  provider metadata resolved at queue time while it is under 60 seconds old;
+  retries and older queued items resolve again.
 
 MEGA password links use PBKDF2-HMAC-SHA512 and HMAC-SHA256. Tests cover legacy
 algorithm 1 and algorithm 2. Do not change the crypto without known test
@@ -490,7 +503,8 @@ fixed.
 
 - `docs/architecture/CONTRACTS.md`: command, route, storage, event and media
   contracts.
-- `docs/architecture/REBUILD.md`: why the feature-slice layout exists.
+- `GLOSSARY.md`: shared names for post media, source recovery, download
+  planning, the transfer loop and cache invalidation.
 - `docs/PACKAGING.md`: builds, signing and release automation.
 - `docs/ANDROID.md`: Android setup, signing and limitations.
 - `docs/IOS.md`: Xcode, signing, unsigned IPA and KSign.

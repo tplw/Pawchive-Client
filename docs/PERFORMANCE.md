@@ -87,6 +87,22 @@ The player relies on the system webview's media engine for the actual request.
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings` and the frontend
       quality suite pass.
 
+## Caching and reuse
+
+- Post detail keeps the fast pass: `get_post` returns immediately, then
+  `resolve_post_attachments` enriches attachment metadata. Resolved attachments
+  seed the ten-minute `PostMediaCache`; `get_post_summary` with
+  `resolveDriveInfo` and `resolve_post_attachments` with the post key both use
+  the same cache. Playing from a card therefore does not resolve the same post
+  again when detail opens.
+- Queueing a download keeps the provider metadata it just resolved. The worker
+  reuses it when it is under 60 seconds old; a queued item that waits longer, or
+  a retry, resolves again so an expiring provider token is not reused.
+- Downloads, media cache and transcode share `src-tauri/src/infra/transfer.rs`:
+  one copy loop owns cancellation, the 60-second idle read timeout, write
+  errors, the byte cap and progress throttling. Callers only own file naming,
+  temporary-file cleanup and short-body policy.
+
 ## Known trade-offs
 
 - Virtualized grids use fixed row heights so the scrollbar is stable. Cards use

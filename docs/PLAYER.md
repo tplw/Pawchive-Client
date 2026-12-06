@@ -73,6 +73,23 @@ password-protected shares on both the modern
 Folder listings seed the provider cache, so opening a post and starting
 playback do not make a second metadata request for every file in the folder.
 
+## Source recovery
+
+A media-element error goes through one ordered policy in
+`src/features/player/model/sourceRecovery.ts`:
+
+1. an HLS manifest retries its direct download once;
+2. a downloaded loopback source mints a fresh local URL once;
+3. a provider-backed loopback source re-resolves with the provider cache
+   bypassed once;
+4. a direct HTTPS source goes through the loopback proxy once;
+5. codec failures transcode when **Convert unsupported media** is enabled;
+6. otherwise the player reports the failure and offers Retry.
+
+Each fallback is tried at most once per item, and the current playback position
+is preserved across the switch. The hook executes the action; it does not decide
+the order.
+
 ## Consequences
 
 - Playback is streamed; the backend never downloads a whole media file into
@@ -83,9 +100,8 @@ playback do not make a second metadata request for every file in the folder.
   retry action.
 - Subtitles are limited to user-selected `.srt`/`.vtt` files, converted to
   WebVTT in Rust and attached as a local blob track.
-- A source error gets one recovery attempt before the player reports a codec
-  failure: direct URLs are retried through the loopback proxy, and provider
-  URLs are re-resolved with the provider metadata cache bypassed.
+- Source failures follow the ordered recovery policy above; each fallback is
+  tried once per item and the playback position is preserved.
 - Expand/collapse, speed, volume, mute, queue and previous/next attachment are
   implemented in the React player. The expanded view places the seek bar and
   controls along the bottom, like the site's Plyr player. Fullscreen uses the
