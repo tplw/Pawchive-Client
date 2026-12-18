@@ -46,7 +46,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   transcodeMedia: false,
   loadAheadPages: 1,
   showNewPostTags: true,
-  showCreatorUpdated: false,
+  showCreatorUpdated: true,
   showOfflineLibrary: false,
   hideFileTags: false,
   hideSourceTags: false,

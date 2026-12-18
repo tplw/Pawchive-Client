@@ -6,6 +6,10 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- Enable creator updated badges by default.
+
 ### Fixed
 
 - Show attachment file sizes while other media is playing and while video

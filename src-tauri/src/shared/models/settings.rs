@@ -129,7 +129,7 @@ impl Default for AppSettings {
             transcode_media: false,
             load_ahead_pages: 1,
             show_new_post_tags: true,
-            show_creator_updated: false,
+            show_creator_updated: true,
             show_offline_library: false,
             hide_file_tags: false,
             hide_source_tags: false,
