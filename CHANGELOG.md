@@ -8,6 +8,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Remove the Revisions tab from post discussions.
+
 - Enable Offline Library by default and default its grouping to No grouping.
 
 - Enable creator updated badges by default.
