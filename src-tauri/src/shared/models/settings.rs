@@ -130,7 +130,7 @@ impl Default for AppSettings {
             load_ahead_pages: 1,
             show_new_post_tags: true,
             show_creator_updated: true,
-            show_offline_library: false,
+            show_offline_library: true,
             hide_file_tags: false,
             hide_source_tags: false,
             hide_post_play_button: false,

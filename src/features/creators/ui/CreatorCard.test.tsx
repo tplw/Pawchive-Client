@@ -90,7 +90,7 @@ describe("content cards", () => {
 
   it("renders creator metadata and opens the profile", () => {
     useAppStore.setState({
-      settings: { ...DEFAULT_SETTINGS, postCardSize: "small" },
+      settings: { ...DEFAULT_SETTINGS, postCardSize: "small", showCreatorUpdated: false },
     });
     wrapper(<CreatorCard creator={creator} />);
     expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();

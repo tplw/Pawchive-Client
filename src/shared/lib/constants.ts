@@ -47,7 +47,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   loadAheadPages: 1,
   showNewPostTags: true,
   showCreatorUpdated: true,
-  showOfflineLibrary: false,
+  showOfflineLibrary: true,
   hideFileTags: false,
   hideSourceTags: false,
   hidePostPlayButton: false,

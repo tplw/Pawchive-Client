@@ -19,9 +19,9 @@ const GROUPING_KEY = "pawchive-offline-grouping";
 function savedGrouping(): Grouping {
   try {
     const value = localStorage.getItem(GROUPING_KEY);
-    return value === "creator" || value === "none" ? value : "post";
+    return value === "creator" || value === "post" ? value : "none";
   } catch {
-    return "post";
+    return "none";
   }
 }
 

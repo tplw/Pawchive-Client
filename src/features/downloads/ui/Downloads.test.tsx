@@ -156,7 +156,7 @@ describe("downloads page", () => {
       return screen.getByLabelText("Group by");
     };
     let select = await open();
-    expect(select).toHaveValue("post");
+    expect(select).toHaveValue("none");
     for (const value of ["creator", "none", "post"]) {
       fireEvent.change(select, { target: { value } });
       view.unmount();
@@ -202,8 +202,10 @@ describe("downloads page", () => {
     wrapper(<DownloadsPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Offline library" }));
     await screen.findByText("Song");
-    expect(document.querySelectorAll("summary")).toHaveLength(3);
     const grouping = screen.getByLabelText("Group by");
+    expect(grouping).toHaveValue("none");
+    fireEvent.change(grouping, { target: { value: "post" } });
+    expect(document.querySelectorAll("summary")).toHaveLength(3);
     fireEvent.change(grouping, { target: { value: "creator" } });
     expect(document.querySelectorAll("summary")).toHaveLength(2);
     fireEvent.click(screen.getByText(/patreon · 2 files/));

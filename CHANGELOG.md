@@ -8,6 +8,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Enable Offline Library by default and default its grouping to No grouping.
+
 - Enable creator updated badges by default.
 
 ### Fixed
