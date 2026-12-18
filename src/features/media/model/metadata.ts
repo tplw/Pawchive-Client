@@ -31,7 +31,7 @@ function drain() {
   }
 }
 
-// Each attachment runs its probes sequentially. Remove queued work immediately
+// Each attachment holds one slot for its probes. Remove queued work immediately
 // on navigation and keep the slot until any in-flight cancellation settles.
 export function scheduleMetadata(run: (signal: AbortSignal) => Promise<void>) {
   const controller = new AbortController();

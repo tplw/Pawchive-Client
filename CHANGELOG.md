@@ -8,6 +8,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Show attachment file sizes while other media is playing and while video
+  dimensions are still loading.
+
 - Ignore duplicate errors while refreshing cloud playback, restart playback
   with a fresh source on Retry and reuse overlapping video index reads on iOS.
 

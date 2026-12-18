@@ -6,7 +6,7 @@ import type { Attachment } from "../../../shared/types";
 import { AttachmentMeta } from "./AttachmentMeta";
 
 vi.mock("../../../shared/api", () => ({
-  api: { localMediaUrl: vi.fn(), getMediaSize: vi.fn().mockResolvedValue(null), getImageDimensions: vi.fn().mockResolvedValue(null) },
+  api: { resolveMedia: vi.fn(), localMediaUrl: vi.fn(), getMediaSize: vi.fn().mockResolvedValue(null), getImageDimensions: vi.fn().mockResolvedValue(null) },
 }));
 
 const attachment: Attachment = {
@@ -94,4 +94,46 @@ it("reads downloaded image dimensions and size locally", async () => {
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it.each([
+  ["pawchive", "https://file.pawchive.pw/data/751875697.mp4"],
+  ["googleDrive", "https://drive.google.com/file/d/video/view"],
+] as const)("shows %s video size during playback without starting a decoder", async (provider, url) => {
+  vi.clearAllMocks();
+  vi.mocked(api.getMediaSize).mockResolvedValueOnce(45313034);
+  usePlayerStore.getState().setPlaying(true);
+  const create = vi.spyOn(document, "createElement");
+  const view = render(<AttachmentMeta attachment={{ ...attachment, provider, url }} />);
+  try {
+    await waitFor(() => expect(view.container.textContent).toContain("43.2 MB"));
+    expect(api.getMediaSize).toHaveBeenCalledWith(url, expect.any(AbortSignal));
+    expect(api.resolveMedia).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalledWith("video");
+  } finally {
+    view.unmount();
+    create.mockRestore();
+    usePlayerStore.getState().setPlaying(false);
+    vi.mocked(api.getMediaSize).mockReset().mockResolvedValue(null);
+  }
+});
+
+it("shows the download size while video dimensions are still pending", async () => {
+  const downloadUrl = "https://file.pawchive.pw/data/original.mp4";
+  vi.mocked(api.getMediaSize).mockResolvedValueOnce(2048);
+  const view = render(<AttachmentMeta attachment={{ ...attachment, downloadUrl }} />);
+  await waitFor(() => expect(view.container.textContent).toContain("2.00 KB"));
+  expect(api.getMediaSize).toHaveBeenCalledWith(downloadUrl, expect.any(AbortSignal));
+});
+
+it("reuses the cloud file size from video resolution without a separate size request", async () => {
+  vi.clearAllMocks();
+  const url = "https://drive.google.com/file/d/another/view";
+  vi.mocked(api.resolveMedia).mockResolvedValueOnce({
+    url: "http://127.0.0.1/media/cloud", name: "clip.mp4", size: 4096,
+    provider: "googleDrive", kind: "video",
+  });
+  const view = render(<AttachmentMeta attachment={{ ...attachment, url, provider: "googleDrive" }} />);
+  await waitFor(() => expect(view.container.textContent).toContain("4.00 KB"));
+  expect(api.getMediaSize).not.toHaveBeenCalled();
 });

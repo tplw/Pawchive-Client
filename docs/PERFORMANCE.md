@@ -119,6 +119,8 @@ providers can have different startup costs.
 - On a large post, inspect metadata requests while scrolling. Rows within
   240 CSS pixels of the viewport can probe metadata. Up to four rows run
   concurrently on desktop and two on mobile. Leaving the area cancels work.
+  During playback, visible video rows still look up file sizes while
+  background video decoders wait for playback to pause.
   Downloaded media uses local metadata. The image viewer delegates uncached
   image loading to the webview and shows byte progress during cache fills.
 - With Cache viewed media enabled, play an eligible file smaller than the

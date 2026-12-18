@@ -52,7 +52,7 @@ export function AttachmentMeta({
   attachment: Attachment;
   className?: string;
 }) {
-  const deferProbe = usePlayerStore((state) => attachment.kind === "video" && state.playing);
+  const deferVideoDimensions = usePlayerStore((state) => attachment.kind === "video" && state.playing);
   const [size, setSize] = useState<number | null>(null);
   const [resolution, setResolution] = useState<{
     width: number;
@@ -66,39 +66,58 @@ export function AttachmentMeta({
     const sizeKey = localPath || downloadUrl || url;
     setSize(knownSize(sizeKey) ?? null);
     setResolution(knownDimensions(key) ?? null);
-    if (!inView || locked || resolving || unavailable || deferProbe) return;
+    if (!inView || locked || resolving || unavailable) return;
+
+    // Playback suppresses competing video decoders, but size only needs
+    // provider metadata or response headers.
+    const probeVideo = kind === "video" && !deferVideoDimensions && !knownDimensions(key);
+    const probeImage = kind === "image" && !knownDimensions(key);
+    if (!probeVideo && !probeImage && knownSize(sizeKey)) return;
 
     return scheduleMetadata(async (signal) => {
       let source = url;
       if (localPath) {
         source = await api.localMediaUrl(localPath);
-      } else if (kind === "video" && needsMediaResolution(url) && !knownDimensions(key)) {
-        const media = await api.resolveMedia(url, false, signal);
-        if (!media || signal.aborted) return;
-        source = media.url;
-        rememberSize(sizeKey, media.size);
+      } else if (probeVideo && needsMediaResolution(url)) {
+        const media = await api.resolveMedia(url, false, signal).catch(() => null);
+        if (signal.aborted) return;
+        source = media?.url ?? "";
+        if (media) rememberSize(sizeKey, media.size);
       }
       if (signal.aborted) return;
-      setSize(knownSize(sizeKey) ?? null);
-      if (!knownDimensions(key) && (kind === "image" || kind === "video")) {
-        const value = kind === "video"
-          ? await videoResolution(source, signal)
-          : await api.getImageDimensions(url, signal, localPath ?? undefined).catch(() => null);
-        if (signal.aborted) return;
-        if (value) rememberDimensions(key, value.width, value.height);
+
+      const readSize = async () => {
+        if (!knownSize(sizeKey)) {
+          const bytes = localPath
+            ? await fetch(source, { method: "HEAD", signal }).then((response) =>
+                response.ok ? Number(response.headers.get("content-length")) : null)
+            : await api.getMediaSize(sizeKey, signal);
+          if (signal.aborted) return;
+          if (bytes) rememberSize(sizeKey, bytes);
+        }
+        setSize(knownSize(sizeKey) ?? null);
+      };
+
+      const readDimensions = async () => {
+        if (!probeImage && !(probeVideo && source)) return;
+        const value = probeImage
+          ? await api.getImageDimensions(url, signal, localPath ?? undefined)
+          : await videoResolution(source, signal);
+        if (signal.aborted || !value) return;
+        rememberDimensions(key, value.width, value.height);
+        setResolution(value);
+      };
+
+      // Start the size lookup without waiting for the video decoder. Keep
+      // image probes sequential to limit network traffic in galleries.
+      if (probeVideo) {
+        await Promise.allSettled([readSize(), readDimensions()]);
+      } else {
+        await readSize().catch(() => undefined);
+        if (!signal.aborted) await readDimensions();
       }
-      setResolution(knownDimensions(key) ?? null);
-      if (!knownSize(sizeKey)) {
-        const bytes = localPath
-          ? await fetch(source, { method: "HEAD", signal }).then((response) =>
-              response.ok ? Number(response.headers.get("content-length")) : null)
-          : await api.getMediaSize(sizeKey, signal);
-        if (signal.aborted) return;
-        if (bytes) rememberSize(sizeKey, bytes);
-      }
-      setSize(knownSize(sizeKey) ?? null);
     });
-  }, [inView, url, kind, localPath, downloadUrl, locked, resolving, unavailable, deferProbe]);
+  }, [inView, url, kind, localPath, downloadUrl, locked, resolving, unavailable, deferVideoDimensions]);
 
   const parts: string[] = [MEDIA_PROVIDER_LABELS[attachment.provider]];
   if (resolution) parts.push(`${resolution.width}×${resolution.height}`);
