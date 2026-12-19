@@ -95,6 +95,15 @@ describe("post card media state", () => {
     expect(card).toHaveAttribute("data-filtered-out", "true");
     expect(card).toHaveClass("opacity-50");
     expect(card).toHaveClass("grayscale");
+
+    const previousHash = window.location.hash;
+    try {
+      window.location.hash = "#/home";
+      fireEvent.click(card);
+      expect(window.location.hash).toBe("#/post/patreon/7825680/176606992");
+    } finally {
+      window.location.hash = previousHash;
+    }
   });
 
   it("does not create an observer for ordinary cards", () => {

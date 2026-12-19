@@ -28,7 +28,6 @@ vi.mock("../../../shared/api", () => ({
     getPost: vi.fn(),
     resolvePostAttachments: vi.fn(),
     getPostComments: vi.fn(),
-    getPostRevisions: vi.fn(),
     getMediaSize: vi.fn(),
     getImageDimensions: vi.fn(),
     resolveMedia: vi.fn(),
@@ -55,7 +54,6 @@ describe("post detail", () => {
       buffered: 0,
     });
     vi.mocked(api.getPostComments).mockResolvedValue([]);
-    vi.mocked(api.getPostRevisions).mockResolvedValue([]);
     vi.mocked(api.getMediaSize).mockResolvedValue(null);
     vi.mocked(api.getImageDimensions).mockResolvedValue(null);
     vi.mocked(api.resolvePostAttachments).mockResolvedValue([]);

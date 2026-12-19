@@ -31,7 +31,6 @@ vi.mock("../../../shared/api", () => ({
     transcodeMedia: vi.fn(),
     resolveMedia: vi.fn(),
     localMediaUrl: vi.fn(),
-    readSubtitle: vi.fn(),
     openExternal: vi.fn(),
     setStatusBarHidden: vi.fn().mockResolvedValue(undefined),
   },

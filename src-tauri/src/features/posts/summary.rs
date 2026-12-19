@@ -7,15 +7,7 @@ use crate::shared::task::blocking;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
-#[cfg(test)]
-pub(crate) fn creator_lookup(st: &AppState, posts: &[Post]) -> HashMap<(String, String), String> {
-    lookup_creator_names(&st.db, distinct_creator_keys(posts))
-}
-
-/// Same creator-name batch as `creator_lookup`, but the whole run of
-/// per-creator queries executes once on the blocking pool instead of the
-/// Tokio worker thread. Like `creator_lookup`, lookup failures only leave
-/// the matching name unset.
+/// Batch creator lookups on the blocking pool. A failed lookup leaves the name unset.
 pub(crate) async fn creator_lookup_blocking(
     db: Arc<Db>,
     posts: &[Post],
@@ -167,29 +159,6 @@ fn filtered_post_page(
     }
 }
 
-/// Test-only sync twin; production callers use `build_post_page_blocking`
-/// so the creator-name batch runs on the blocking pool.
-#[cfg(test)]
-pub(crate) fn build_post_page(
-    st: &AppState,
-    posts: Vec<Post>,
-    offset: i64,
-    creator_feed: bool,
-) -> AppResult<PostPage> {
-    let has_more = posts.len() as i64 >= PAGE_SIZE;
-    let names = creator_lookup(st, &posts);
-    Ok(filtered_post_page(
-        st,
-        &posts,
-        offset,
-        has_more,
-        &names,
-        creator_feed,
-    ))
-}
-
-/// `build_post_page` with the creator-name batch on the blocking pool. Use
-/// from async contexts.
 pub(crate) async fn build_post_page_blocking(
     st: &AppState,
     posts: &[Post],

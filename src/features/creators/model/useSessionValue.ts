@@ -35,7 +35,7 @@ export function useSessionValue<T extends string>({
   return [value, update] as const;
 }
 
-export function loadSessionValue<T extends string>(
+function loadSessionValue<T extends string>(
   key: string,
   allowed: readonly T[],
   fallback: T,

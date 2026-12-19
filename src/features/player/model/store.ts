@@ -427,8 +427,3 @@ export const usePlayerStore = create<PlayerStore>()(
     },
   ),
 );
-
-export function currentQueueItem(): QueueItem | null {
-  const { queue, currentId } = usePlayerStore.getState();
-  return queue.find((item) => item.id === currentId) ?? null;
-}

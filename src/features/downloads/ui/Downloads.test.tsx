@@ -24,7 +24,6 @@ vi.mock("../../../shared/api", () => ({
     localMediaUrl: vi.fn(),
     setActiveMedia: vi.fn().mockResolvedValue(undefined),
     openDownloadsFolder: vi.fn(),
-    clearCompletedDownloads: vi.fn(),
     clearAllDownloads: vi.fn(),
     retryDownload: vi.fn(),
     listCreators: vi.fn(),
@@ -99,7 +98,6 @@ describe("downloads page", () => {
     ]);
     vi.mocked(api.localMediaUrl).mockResolvedValue("http://127.0.0.1/media");
     vi.mocked(api.openDownloadsFolder).mockResolvedValue(undefined);
-    vi.mocked(api.clearCompletedDownloads).mockResolvedValue(1);
     vi.mocked(api.clearAllDownloads).mockResolvedValue(3);
     vi.mocked(api.retryDownload).mockResolvedValue(record({}));
     vi.mocked(api.listCreators).mockResolvedValue({
@@ -313,30 +311,25 @@ describe("downloads page", () => {
     expect(within(dialog).getByText(/Daily at 09:00/)).toBeInTheDocument();
   });
 
-  it("leaves cancelled downloads alone when retrying failures", async () => {
+  it("retries every failed download exactly once and skips cancelled downloads", async () => {
     vi.mocked(api.listDownloads).mockResolvedValue([
+      record({ id: "first", status: "failed" }),
       record({ id: "cancel", status: "cancelled" }),
-      record({ id: "error", status: "failed" }),
+      record({ id: "second", status: "failed" }),
     ]);
     wrapper(<DownloadsPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Retry failed" }));
-    await waitFor(() => expect(api.retryDownload).toHaveBeenCalledWith("error"));
-    expect(api.retryDownload).not.toHaveBeenCalledWith("cancel");
+    await waitFor(() => expect(api.retryDownload).toHaveBeenCalledTimes(2));
+    expect(api.retryDownload).toHaveBeenCalledWith("first");
+    expect(api.retryDownload).toHaveBeenCalledWith("second");
   });
 
-  it("retries all failed downloads and no longer shows Clear completed", async () => {
+  it("hides Clear completed even when completed downloads exist", async () => {
     wrapper(<DownloadsPage />);
-    expect(await screen.findByText("Failed file")).toBeInTheDocument();
-
+    await screen.findByText("Done audio");
     expect(
       screen.queryByRole("button", { name: "Clear completed" }),
     ).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
-
-    await waitFor(() =>
-      expect(api.retryDownload).toHaveBeenCalledWith("failed"),
-    );
   });
 
   it("explains that clearing downloads keeps the media files", async () => {
@@ -409,12 +402,16 @@ describe("downloads page", () => {
     await screen.findByText("Active video");
     fireEvent.click(screen.getByRole("button", { name: "Choose creator" }));
     fireEvent.click(await screen.findByText("Ada"));
-    for (const days of [30, 90]) {
-      fireEvent.click(await screen.findByRole("button", { name: `Last ${days} days` }));
-      const start = screen.getByLabelText("From date") as HTMLInputElement;
-      const end = screen.getByLabelText("To date") as HTMLInputElement;
-      // Date inputs expose UTC midnight for each selected calendar date.
-      expect((end.valueAsNumber - start.valueAsNumber) / 86_400_000 + 1).toBe(days);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 2, 31, 12));
+      for (const [days, from] of [[30, "2026-03-02"], [90, "2026-01-01"]] as const) {
+        fireEvent.click(screen.getByRole("button", { name: `Last ${days} days` }));
+        expect(screen.getByLabelText("From date")).toHaveValue(from);
+        expect(screen.getByLabelText("To date")).toHaveValue("2026-03-31");
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 

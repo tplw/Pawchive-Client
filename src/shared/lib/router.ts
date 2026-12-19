@@ -188,12 +188,3 @@ export function routeTitle(route: Route): string {
       return "Pawchive";
   }
 }
-
-export const NAV_ITEMS: Array<{ name: PageName; label: string }> = [
-  { name: "home", label: "Home" },
-  { name: "discover", label: "Discover" },
-  { name: "creators", label: "Creators" },
-  { name: "search", label: "Search" },
-  { name: "downloads", label: "Downloads" },
-  { name: "settings", label: "Settings" },
-];

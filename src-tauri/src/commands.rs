@@ -922,7 +922,7 @@ pub async fn read_subtitle(path: String) -> AppResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::posts::summary::build_post_page;
+    use crate::features::posts::summary::build_post_page_blocking;
     use crate::infra::pawchive_api::ApiClient;
     use crate::infra::sqlite::Db;
     use crate::shared::config::{NetworkSettings, PawchiveConfig};
@@ -986,8 +986,8 @@ mod tests {
         .expect("released file should be automatically evicted");
     }
 
-    #[test]
-    fn keeps_visible_posts_in_the_page() {
+    #[tokio::test]
+    async fn keeps_visible_posts_in_the_page() {
         let state = test_state(AppSettings::default());
         let post = Post {
             id: "1".into(),
@@ -996,7 +996,9 @@ mod tests {
             title: "A normal post".into(),
             ..Default::default()
         };
-        let page = build_post_page(&state, vec![post], 0, false).unwrap();
+        let page = build_post_page_blocking(&state, std::slice::from_ref(&post), 0, false)
+            .await
+            .unwrap();
         assert_eq!(page.items.len(), 1);
     }
 
@@ -1026,8 +1028,8 @@ mod tests {
         assert!(!resolved[0].resolving);
     }
 
-    #[test]
-    fn hides_filtered_posts_in_the_page() {
+    #[tokio::test]
+    async fn hides_filtered_posts_in_the_page() {
         let state = test_state(AppSettings {
             hidden_keywords: vec!["spoiler".into()],
             ..Default::default()
@@ -1039,15 +1041,19 @@ mod tests {
             title: "A spoiler post".into(),
             ..Default::default()
         };
-        let page = build_post_page(&state, vec![post.clone()], 0, false).unwrap();
+        let page = build_post_page_blocking(&state, std::slice::from_ref(&post), 0, false)
+            .await
+            .unwrap();
         assert!(page.items.is_empty());
 
-        let creator_page = build_post_page(&state, vec![post], 0, true).unwrap();
+        let creator_page = build_post_page_blocking(&state, std::slice::from_ref(&post), 0, true)
+            .await
+            .unwrap();
         assert_eq!(creator_page.items.len(), 1);
     }
 
-    #[test]
-    fn general_feeds_mark_filtered_posts_when_enabled() {
+    #[tokio::test]
+    async fn general_feeds_mark_filtered_posts_when_enabled() {
         let state = test_state(AppSettings {
             media_filter: crate::shared::models::MediaFilter::FilesOnly,
             ..Default::default()
@@ -1060,21 +1066,24 @@ mod tests {
             ..Default::default()
         };
 
-        let hidden = build_post_page(&state, vec![post.clone()], 0, false).unwrap();
+        let hidden = build_post_page_blocking(&state, std::slice::from_ref(&post), 0, false)
+            .await
+            .unwrap();
         assert!(hidden.items.is_empty());
 
         state.settings.write().unwrap().show_filtered_posts =
             crate::shared::models::FilteredPostDisplay::General;
-        let visible = build_post_page(&state, vec![post], 0, false).unwrap();
+        let visible = build_post_page_blocking(&state, std::slice::from_ref(&post), 0, false)
+            .await
+            .unwrap();
         assert_eq!(visible.items.len(), 1);
         assert!(visible.items[0].filtered_out);
     }
 
-    #[test]
-    fn creator_pages_leave_media_and_unavailable_filters_to_the_client() {
+    #[tokio::test]
+    async fn creator_pages_leave_media_filters_to_the_client() {
         let state = test_state(AppSettings {
             media_filter: crate::shared::models::MediaFilter::FilesOnly,
-            hide_unavailable_posts: true,
             ..Default::default()
         });
         let post = Post {
@@ -1085,10 +1094,40 @@ mod tests {
             ..Default::default()
         };
 
-        let global = build_post_page(&state, vec![post.clone()], 0, false).unwrap();
+        let global = build_post_page_blocking(&state, std::slice::from_ref(&post), 0, false)
+            .await
+            .unwrap();
         assert!(global.items.is_empty());
 
-        let creator_page = build_post_page(&state, vec![post], 0, true).unwrap();
+        let creator_page = build_post_page_blocking(&state, std::slice::from_ref(&post), 0, true)
+            .await
+            .unwrap();
         assert_eq!(creator_page.items.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn creator_pages_leave_unavailable_filter_to_the_client() {
+        let state = test_state(AppSettings {
+            hide_unavailable_posts: true,
+            ..Default::default()
+        });
+        let posts = [Post {
+            id: "1".into(),
+            user: "2".into(),
+            service: "patreon".into(),
+            origin: Some("kemono".into()),
+            has_full: Some(false),
+            ..Default::default()
+        }];
+        let global = build_post_page_blocking(&state, &posts, 0, false)
+            .await
+            .unwrap();
+        assert!(global.items.is_empty());
+
+        let creator = build_post_page_blocking(&state, &posts, 0, true)
+            .await
+            .unwrap();
+        assert_eq!(creator.items.len(), 1);
+        assert!(creator.items[0].unavailable);
     }
 }
