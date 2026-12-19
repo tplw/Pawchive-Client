@@ -6,40 +6,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Changed
-
-- Remove the Revisions tab from post discussions.
-
-- Enable Offline Library by default and default its grouping to No grouping.
-
-- Enable creator updated badges by default.
-
-### Fixed
-
-- Show attachment file sizes while other media is playing and while video
-  dimensions are still loading.
-
-- Ignore duplicate errors while refreshing cloud playback, restart playback
-  with a fresh source on Retry and reuse overlapping video index reads on iOS.
-
-### Changed
-
-- Browse all matching images in sort order without leaving the offline
-  image viewer when No grouping is selected.
-
-- Start playlist playback while missing covers load in the background. Load
-  provider images near the viewport and cancel unused post lookups.
-- Speed up post lookups in large download libraries, check active transfers
-  separately and skip queue serialization during playback updates.
-
-- Load attachment details near the viewport, use downloaded files for metadata,
-  and let the webview stream uncached images directly.
-- Stop abandoned media requests on seek, adapt read-ahead to the player buffer,
-  and reuse recent bytes from providers that ignore range requests.
-- When Cache viewed media is on, save complete audio and video from playback
-  without downloading the file again when playback ends.
-
-## 1.1.0 - 2026-12-17
+## 1.1.0 - 2026-12-19
 
 ### Added
 
@@ -64,7 +31,36 @@ project follows [Semantic Versioning](https://semver.org/).
   paused schedules and completed download records without replacing local
   library entries. Copy media files separately.
 
+### Changed
+
+- Remove the Revisions tab from post discussions.
+
+- Enable Offline Library by default and default its grouping to No grouping.
+
+- Enable creator updated badges by default.
+
+- Browse all matching images in sort order without leaving the offline
+  image viewer when No grouping is selected.
+
+- Start playlist playback while missing covers load in the background. Load
+  provider images near the viewport and cancel unused post lookups.
+- Speed up post lookups in large download libraries, check active transfers
+  separately and skip queue serialization during playback updates.
+
+- Load attachment details near the viewport, use downloaded files for metadata,
+  and let the webview stream uncached images directly.
+- Stop abandoned media requests on seek, adapt read-ahead to the player buffer,
+  and reuse recent bytes from providers that ignore range requests.
+- When Cache viewed media is on, save complete audio and video from playback
+  without downloading the file again when playback ends.
+
 ### Fixed
+
+- Show attachment file sizes while other media is playing and while video
+  dimensions are still loading.
+
+- Ignore duplicate errors while refreshing cloud playback, restart playback
+  with a fresh source on Retry and reuse overlapping video index reads on iOS.
 
 - Request media data when playback starts and reuse the first Proton Drive
   block across overlapping player requests to avoid duplicate downloads.
