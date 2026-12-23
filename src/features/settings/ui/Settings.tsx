@@ -33,7 +33,8 @@ import {
   invalidateEverything,
   invalidateFeedFilters,
 } from "../../../shared/query/invalidation";
-import { isAndroid, isIos, isMobile } from "../../../shared/lib/platform";
+import type { PlaybackEngine } from "../../../shared/types";
+import { isAndroid, isIos, isMobile, supportsNativePlayback } from "../../../shared/lib/platform";
 import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
 import { AccountPanel } from "../../account/ui/AccountPanel";
@@ -502,6 +503,23 @@ export function SettingsPage() {
                 ))}
               </select>
             </label>
+            <label className="flex items-center justify-between gap-3 py-1.5 text-xs font-medium text-ink">
+              Playback engine
+              <select
+                value={settings.playbackEngine ?? "webView"}
+                onChange={(event) => void saveSettings({ playbackEngine: event.target.value as PlaybackEngine })}
+                className="h-8 rounded-lg border border-line bg-base px-2 text-xs text-ink outline-none focus:border-accent/70"
+              >
+                <option value="automatic">Automatic</option>
+                <option value="native" disabled={!supportsNativePlayback}>Native (Experimental)</option>
+                <option value="webView">WebView</option>
+              </select>
+            </label>
+            <p className="pb-1 text-[10px] text-muted">
+              {supportsNativePlayback
+                ? "Native opens Apple’s player. Automatic uses WebView if native playback fails."
+                : "Automatic uses WebView on this platform. Native playback is available on macOS and iOS."}
+            </p>
             <Toggle
               compact
               checked={settings.autoplayNext}

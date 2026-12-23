@@ -289,7 +289,7 @@ impl LocalMediaServer {
     }
 
     /// Only a current registry entry can authorize a local stream handoff.
-    #[cfg(any(mobile, test))]
+    #[cfg(any(mobile, target_os = "macos", test))]
     pub(crate) fn owns_url(&self, url: &str) -> bool {
         let Ok(base) = self.base_url.read() else {
             return false;

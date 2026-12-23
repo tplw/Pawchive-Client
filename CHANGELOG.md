@@ -6,6 +6,10 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- Choose Automatic, Native (Experimental), or WebView in Player settings. Native playback uses AVPlayer on macOS and iOS.
+
 ### Changed
 
 - Long creator and post feeds use less memory and defer new thumbnails during fast scrolling.

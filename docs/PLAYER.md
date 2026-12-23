@@ -3,6 +3,19 @@
 The player is a core feature. This note records why the implementation uses the
 platform webview's media engine instead of bundling a native engine.
 
+## Choosing a playback engine
+
+Choose **Settings → Player → Playback engine**. WebView is the default.
+On macOS and iOS, Native (Experimental) opens a separate AVPlayer
+window or full-screen view with Apple’s transport controls. Automatic
+tries AVPlayer and falls back to WebView if it fails. On other platforms,
+Automatic uses WebView.
+
+The native view returns the current position when it closes or playback
+ends. Pawchive can continue to the next queue item after playback ends.
+Pawchive’s WebView controls, subtitle overlay and picture-in-picture
+controls are available in WebView mode.
+
 ## Options considered
 
 ### Platform webview (selected)

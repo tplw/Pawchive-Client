@@ -84,6 +84,16 @@ describe("settings", () => {
     vi.mocked(save).mockResolvedValue("/tmp/pawchive-settings.json");
   });
 
+  it("persists the selected playback engine", async () => {
+    wrapper(<SettingsPage />);
+    const engine = screen.getByLabelText("Playback engine");
+    expect(engine).toHaveValue("webView");
+    fireEvent.change(engine, { target: { value: "automatic" } });
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ playbackEngine: "automatic" }),
+    ));
+  });
+
   it("changes the download limit and persists the skip interval", async () => {
     wrapper(<SettingsPage />);
     const limit = screen.getByLabelText("Simultaneous downloads");

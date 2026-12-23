@@ -54,6 +54,7 @@ export function useMediaSource({
   item,
   videoRef,
   pendingSeek,
+  preferNative = false,
   resumeRef,
   loadedItemRef,
   source,
@@ -69,6 +70,7 @@ export function useMediaSource({
 }: {
   item: QueueItem | null;
   videoRef: RefObject<HTMLVideoElement | null>;
+  preferNative?: boolean;
   pendingSeek: RefObject<{ id: string; time: number } | null>;
   resumeRef: RefObject<number>;
   loadedItemRef: RefObject<string | null>;
@@ -136,7 +138,7 @@ export function useMediaSource({
       const video = videoRef.current;
       // Avoid loading the whole file to probe a container WebKit rejects.
       // An explicit retry still lets WebKit try mislabeled downloads.
-      if (isIos && video && forceNative.current !== item.id &&
+      if (!preferNative && isIos && video && forceNative.current !== item.id &&
           /\.mkv$/i.test(item.fileName) && !isHlsUrl(item.url) && !isHlsUrl(url) &&
           !video.canPlayType("video/x-matroska") && !video.canPlayType("video/matroska")) {
         setCodecFailure({ id: item.id, url });
@@ -253,6 +255,7 @@ export function useMediaSource({
   }, [
     item,
     loadedItemRef,
+    preferNative,
     resumeRef,
     setError,
     setLoading,

@@ -1,4 +1,5 @@
 import { canFloat, togglePicture } from "../model/picture";
+import { useNativePlayback, wantsNativePlayback } from "../model/useNativePlayback";
 import { useNextMetadata } from "../model/useNextMetadata";
 import { useMediaLease } from "../../../shared/lib/useMediaLease";
 import { Music2, X } from "lucide-react";
@@ -6,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentWindow } from "../../../shared/lib/window";
 import { api } from "../../../shared/api";
 import { useIsLandscape } from "../../../shared/lib/orientation";
-import { isIos, isMobile } from "../../../shared/lib/platform";
+import { isIos, isMobile, supportsNativePlayback } from "../../../shared/lib/platform";
 import { navigate } from "../../../shared/lib/router";
 import { useAppStore } from "../../../app/store";
 import {
@@ -105,6 +106,9 @@ export function Player() {
       ),
     [item?.filePath, item?.localPath, progressKey],
   );
+  const nativePlayback = useNativePlayback(itemId, source, progressKey, settings.playbackEngine, playing, resumeRef);
+  const useNative = nativePlayback.native;
+  const retryNative = nativePlayback.retry;
   const isAudio = item?.mediaKind === "audio";
   const { fullscreen, setFullscreen, toggleFullscreen } = useFullscreen();
   const { startTranscode, resetTranscode, transcodeText } = useTranscode({
@@ -119,6 +123,7 @@ export function Player() {
     item,
     videoRef,
     pendingSeek,
+    preferNative: wantsNativePlayback(settings.playbackEngine, supportsNativePlayback),
     resumeRef,
     loadedItemRef,
     source,
@@ -162,7 +167,7 @@ export function Player() {
     const index = queue.findIndex(entry => entry.id === itemId);
     return index >= 0 ? queue[index+1] : undefined;
   }, [queue,itemId]);
-  useNextMetadata(videoRef.current, source, following, settings.autoplayNext && playing);
+  useNextMetadata(videoRef.current, source, following, settings.autoplayNext && playing && !useNative);
   useMediaLease(source ?? codecFailure?.url ?? null);
   const playVlc = useVlc(
     codecFailure?.url ?? null, item, settings.showVlcButton, () => dismissVlc(codecFailure),
@@ -261,7 +266,7 @@ export function Player() {
   const playAttempt = useRef(0);
   const requestPlayback = useCallback(() => {
     const video = videoRef.current;
-    if (!video || !source || !itemId || !usePlayerStore.getState().playing) return;
+    if (useNative || !video || !source || !itemId || !usePlayerStore.getState().playing) return;
     const attempt = ++playAttempt.current;
     void video.play().catch((reason: unknown) => {
       const state = usePlayerStore.getState();
@@ -277,15 +282,15 @@ export function Player() {
         useAppStore.getState().toast("info", "Playback paused", "Press Play to retry.");
       }
     });
-  }, [itemId, source, setPlaying]);
+  }, [itemId, source, setPlaying, useNative]);
 
   useEffect(() => {
-    if (playing) requestPlayback();
+    if (playing && !useNative) requestPlayback();
     else {
       playAttempt.current++;
       videoRef.current?.pause();
     }
-  }, [playing, requestPlayback]);
+  }, [playing, requestPlayback, useNative]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -317,6 +322,11 @@ export function Player() {
   }, [requestPlayback]);
 
   const togglePlayback = useCallback(() => {
+    if (useNative) {
+      retryNative();
+      usePlayerStore.getState().toggle();
+      return;
+    }
     const video = videoRef.current;
     if (!video) {
       usePlayerStore.getState().toggle();
@@ -331,7 +341,7 @@ export function Player() {
       setPlaying(false);
       video.pause();
     }
-  }, [forcePlayback, setPlaying]);
+  }, [forcePlayback, retryNative, setPlaying, useNative]);
 
   const collapse = useCallback(() => {
     saveProgress();
@@ -450,8 +460,8 @@ export function Player() {
       isAudio={isAudio}
       item={item}
       videoRef={videoRef}
-      source={source}
-      error={error}
+      source={useNative ? null : source}
+      error={nativePlayback.error ?? error}
       videoReady={videoReady}
       videoStageStyle={videoStageStyle}
       onLoadedMetadata={onLoadedMetadata}
@@ -484,6 +494,7 @@ export function Player() {
         if (loadedItemRef.current === item.id) setPlaying(true);
       }}
       onPause={() => {
+        if (useNative) return;
         if (loadedItemRef.current !== item.id) return;
         setPlaying(false);
         saveProgress();
@@ -505,12 +516,17 @@ export function Player() {
           state.setPlaying(false);
         }
       }}
-      onError={onError}
+      onError={useNative ? () => undefined : onError}
       onClick={onVideoClick}
       onVlc={playVlc}
       onRetry={() => {
-        resetTranscode();
-        retry();
+        if (nativePlayback.error) {
+          retryNative();
+          setPlaying(true);
+        } else {
+          resetTranscode();
+          retry();
+        }
       }}
     />
   );
@@ -538,8 +554,8 @@ export function Player() {
       onTogglePlayback={togglePlayback}
       onPrevious={previous}
       onNext={() => next()}
-      loading={loading}
-      error={error}
+      loading={useNative && source ? false : loading}
+      error={nativePlayback.error ?? error}
       speed={speed}
       onSpeedChange={setSpeed}
       showQueue={showQueue}
@@ -560,8 +576,8 @@ export function Player() {
       onPrevious={previous}
       onNext={() => next()}
       onTogglePlayback={togglePlayback}
-      loading={loading}
-      error={error}
+      loading={useNative && source ? false : loading}
+      error={nativePlayback.error ?? error}
       transcodeText={transcodeText}
       queueLength={queue.length}
       showQueue={showQueue}

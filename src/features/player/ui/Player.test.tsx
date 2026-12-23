@@ -11,15 +11,17 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn().mockResolvedValue(() => undefined),
 }));
 
-const device = vi.hoisted(() => ({ mobile: false, ios: false }));
+const device = vi.hoisted(() => ({ mobile: false, ios: false, native: false }));
 vi.mock("../../../shared/lib/platform", async (original) => ({
   ...await original<typeof import("../../../shared/lib/platform")>(),
+  get supportsNativePlayback() { return device.native; },
   get isIos() { return device.ios; },
   get isMobile() { return device.mobile; },
 }));
 
 vi.mock("../../../shared/api", () => ({
   api: {
+    playNative: vi.fn(),
     getMediaSize: vi.fn().mockResolvedValue(null),
     cacheMedia: vi.fn().mockResolvedValue(""),
     validateMedia: vi.fn(),
@@ -76,6 +78,7 @@ describe("player", () => {
     vi.clearAllMocks();
     device.mobile = false;
     device.ios = false;
+    device.native = false;
     clearProgressCache();
     useAppStore.setState({
       toasts: [],
@@ -103,6 +106,29 @@ describe("player", () => {
     });
     vi.mocked(api.saveProgress).mockResolvedValue(undefined);
     vi.mocked(api.transcodeMedia).mockReset();
+  });
+
+  it.each(["automatic", "native"] as const)("%s starts native playback and applies its failure policy", async (engine) => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    useAppStore.setState({ settings: { ...settings, playbackEngine: engine, resumePlayback: true } });
+    vi.mocked(api.playNative).mockResolvedValueOnce({ reason: "failed", position: 30, duration: 120 });
+    try {
+      render(<Player />);
+      await waitFor(() => expect(api.playNative).toHaveBeenCalledWith(
+        item.url, 30, expect.any(Number), expect.any(Number), expect.any(AbortSignal),
+      ));
+      const video = document.querySelector("video")!;
+      if (engine === "automatic") {
+        await waitFor(() => expect(video.src).toBe(item.url));
+        expect(usePlayerStore.getState().playing).toBe(true);
+      } else {
+        await waitFor(() => expect(usePlayerStore.getState().playing).toBe(false));
+        expect(video).not.toHaveAttribute("src");
+      }
+    } finally {
+      useAppStore.setState({ settings });
+    }
   });
 
   it("reuses the same media element over 50 consecutive video selections", async () => {

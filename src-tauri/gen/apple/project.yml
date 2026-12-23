@@ -78,6 +78,9 @@ targets:
     dependencies:
       - framework: libapp.a
         embed: false
+      - sdk: AVKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreMedia.framework
       - sdk: CoreGraphics.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework

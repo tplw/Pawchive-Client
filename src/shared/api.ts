@@ -399,6 +399,10 @@ export const api = {
     call<void>("forget_provider_password", { url }),
   unlockProviderLink: (url: string) =>
     call<void>("unlock_provider_link", { url }),
+  playNative: (source: string, position: number, volume: number, speed: number, signal: AbortSignal) =>
+    cancellable(signal, requestId => call<{ reason: "closed" | "ended" | "failed"; position: number; duration: number }>(
+      "play_native", { source, position, volume, speed, requestId },
+    )),
   resolveMedia: (url: string, refresh = false, signal?: AbortSignal, cachePlayback = false) =>
     cancellable(signal, (requestId) => call<ResolvedMedia>("resolve_media", { url, refresh, requestId, cachePlayback })),
   getMediaSize: (url: string, signal?: AbortSignal) =>

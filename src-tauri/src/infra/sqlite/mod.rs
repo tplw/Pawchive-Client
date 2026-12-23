@@ -311,6 +311,7 @@ mod tests {
         let changed = AppSettings {
             sidebar_visible: false,
             show_vlc_button: false,
+            playback_engine: crate::shared::models::PlaybackEngine::Native,
             show_new_post_tags: false,
             volume: 0.4,
             playback_speed: 1.25,
@@ -325,6 +326,10 @@ mod tests {
         let loaded = db.load_settings().unwrap();
         assert!(!loaded.sidebar_visible);
         assert!(!loaded.show_vlc_button);
+        assert_eq!(
+            loaded.playback_engine,
+            crate::shared::models::PlaybackEngine::Native
+        );
         assert!(!loaded.show_new_post_tags);
         assert_eq!(loaded.volume, 0.4);
         assert_eq!(loaded.playback_speed, 1.25);

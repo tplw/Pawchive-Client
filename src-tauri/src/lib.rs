@@ -268,6 +268,8 @@ pub fn run() {
             commands::unlock_provider_link,
             #[cfg(mobile)]
             commands::open_in_vlc,
+            #[cfg(target_vendor = "apple")]
+            commands::play_native,
             commands::resolve_media,
             commands::get_media_size,
             commands::get_card_artwork,

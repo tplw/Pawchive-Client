@@ -75,7 +75,17 @@ pub(crate) fn parse(contents: &str) -> AppResult<SettingsBundle> {
                 .entry("showOfflineLibrary")
                 .or_insert_with(|| AppSettings::default().show_offline_library.into());
         }
-        value["version"] = 3.into();
+    }
+    if matches!(version, Some(1..=3)) {
+        if let Some(settings) = value
+            .get_mut("settings")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            settings
+                .entry("playbackEngine")
+                .or_insert_with(|| "webView".into());
+        }
+        value["version"] = 4.into();
     }
     validate_settings_shape(&value)?;
     let bundle = serde_json::from_value::<SettingsBundle>(value).map_err(|error| {
@@ -219,15 +229,23 @@ mod tests {
         assert!(parse(&backup.to_string()).is_err());
         backup["version"] = 1.into();
         let migrated = parse(&backup.to_string()).unwrap();
-        assert_eq!(migrated.version, 3);
+        assert_eq!(migrated.version, 4);
         assert_eq!(migrated.settings.skip_seconds, 10);
         backup["settings"]["skipSeconds"] = 10.into();
         backup["version"] = 2.into();
         backup["settings"]["showOfflineLibrary"] = true.into();
         let migrated = parse(&backup.to_string()).unwrap();
-        assert_eq!(migrated.version, 3);
+        assert_eq!(migrated.version, 4);
         assert!(migrated.settings.show_offline_library);
         backup["version"] = 3.into();
+        backup["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("playbackEngine");
+        assert_eq!(
+            parse(&backup.to_string()).unwrap().settings.playback_engine,
+            crate::shared::models::PlaybackEngine::WebView
+        );
         backup["settings"]["skipSeconds"] = 30.into();
         assert_eq!(
             parse(&backup.to_string()).unwrap().settings.skip_seconds,

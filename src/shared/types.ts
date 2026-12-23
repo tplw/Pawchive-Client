@@ -239,6 +239,8 @@ export interface CreatorFilter {
   asmr?: boolean;
 }
 
+export type PlaybackEngine = "automatic" | "native" | "webView";
+
 export interface AppSettings {
   sidebarVisible: boolean;
   volume: number;
@@ -251,6 +253,7 @@ export interface AppSettings {
   hideAiPosts: boolean;
   postCardSize: PostCardSize;
   autoplayNext: boolean;
+  playbackEngine: PlaybackEngine;
   resumePlayback: boolean;
   reduceMotion: boolean;
   accentColor: string;

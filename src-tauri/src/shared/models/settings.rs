@@ -32,6 +32,15 @@ pub enum FilteredPostDisplay {
     CreatorOnly,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaybackEngine {
+    Automatic,
+    Native,
+    #[default]
+    WebView,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -48,6 +57,7 @@ pub struct AppSettings {
     pub hide_ai_posts: bool,
     pub post_card_size: String,
     pub autoplay_next: bool,
+    pub playback_engine: PlaybackEngine,
     pub resume_playback: bool,
     pub reduce_motion: bool,
     pub accent_color: String,
@@ -112,6 +122,7 @@ impl Default for AppSettings {
             }
             .into(),
             autoplay_next: true,
+            playback_engine: PlaybackEngine::default(),
             resume_playback: true,
             reduce_motion: false,
             accent_color: "#d6aea8".into(),

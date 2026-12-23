@@ -3,7 +3,7 @@
 Preserve these interfaces during refactors. Coordinate changes across Rust,
 TypeScript, persisted data and tests.
 
-## Tauri commands (81)
+## Tauri commands
 
 Settings/system: `get_settings`, `save_settings`, `get_config`,
 `check_for_update`, `open_external`, `set_status_bar_hidden`,
@@ -33,7 +33,12 @@ Downloads: `pause_download`, `prioritize_download`, `download_concurrency`,
 
 Account: `login`, `get_account_state`, `logout`, `sync_account_favorites`.
 
-Playback/progress: `save_progress`, `get_progress`, `open_in_vlc`.
+Playback/progress: `save_progress`, `get_progress`, `open_in_vlc`, `play_native`.
+
+On macOS and iOS, `play_native` takes a resolved `source`, `position`,
+`volume`, `speed` and a cancellable `requestId`. AVPlayer only opens
+registered loopback streams. The result contains `reason` (`closed`,
+`ended` or `failed`), `position` and `duration`.
 
 `open_in_vlc` takes `url`, nullable `localPath` and `audio`. On mobile it
 validates the source and returns unit after launching VLC or presenting the
@@ -105,7 +110,7 @@ current device's `downloadDir`. `restore_favorite_creators` replaces the local
 account. Importing still goes through `save_settings` and the frontend filter
 helpers.
 
-The JSON envelope is `format: "pawchive-settings"`, `version: 2`, `exportedAt`,
+The JSON envelope is `format: "pawchive-settings"`, `version: 4`, `exportedAt`,
 `appVersion`, `settings`, `creatorFilters` keyed by `<service>:<creatorId>`,
 and `favorites` as a newest-first list of
 `{ service, creatorId, name, publicId, addedAt }`. Backups never contain
@@ -114,7 +119,8 @@ folder path. Reject unknown formats, newer versions and files over 5 MB. The
 default limits are 5,000 creator filters, 5,000 favorite creators and 100
 keywords per filter. Duplicate favorite creators are rejected. Version 2 adds
 `skipSeconds`. The importer fills in 10 seconds for a missing interval in
-version 1. After migration, every `AppSettings` field is required. Adding a field to
+version 1. Version 3 adds `showOfflineLibrary`. Version 4 adds
+`playbackEngine` and migrates older backups to WebView. After migration, every `AppSettings` field is required. Adding a field to
 `AppSettings` requires a bundle version bump and a migration. The optional
 `favorites` list keeps older v1 backups compatible.
 

@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D118835993174F97BE5A7D94 /* CoreMedia.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BBEA824445F04503AA410BB6 /* CoreMedia.framework */; };
+		C883EC7440254F75917B4EA8 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5C3BC2B8FA034FBAB19A1ECD /* AVFoundation.framework */; };
+		3A73141E90DD49D19A05475F /* AVKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BF110D6E674442C6991576A7 /* AVKit.framework */; };
 		0DF12CFBA90E0AF8F2606569 /* libPods-pawchive-client_iOS.a in Frameworks */ = {isa = PBXBuildFile; fileRef = B6EA980DC400FBDB9C37E9DE /* libPods-pawchive-client_iOS.a */; };
 		1B39105F660B8676FD6C6798 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A24411F4AE2532A116DEA6C7 /* MetalKit.framework */; };
 		43E978ADAB7DD692EACC4335 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3783D2159071FE8A726E4349 /* UIKit.framework */; };
@@ -23,6 +26,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		BBEA824445F04503AA410BB6 /* CoreMedia.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMedia.framework; path = System/Library/Frameworks/CoreMedia.framework; sourceTree = SDKROOT; };
+		5C3BC2B8FA034FBAB19A1ECD /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
+		BF110D6E674442C6991576A7 /* AVKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVKit.framework; path = System/Library/Frameworks/AVKit.framework; sourceTree = SDKROOT; };
 		1388A07F8214204BE9C43E8E /* pawchive-client_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "pawchive-client_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		173F7CB87A49B04BFFDD7D74 /* error.rs */ = {isa = PBXFileReference; path = error.rs; sourceTree = "<group>"; };
 		183D7CFE04279918936732E6 /* state.rs */ = {isa = PBXFileReference; path = state.rs; sourceTree = "<group>"; };
@@ -70,6 +76,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				591CAA461A14320DB84FEDD7 /* libapp.a in Frameworks */,
+				3A73141E90DD49D19A05475F /* AVKit.framework in Frameworks */,
+				C883EC7440254F75917B4EA8 /* AVFoundation.framework in Frameworks */,
+				D118835993174F97BE5A7D94 /* CoreMedia.framework in Frameworks */,
 				D92C9675954892C69947B674 /* CoreGraphics.framework in Frameworks */,
 				5336CCD74ADD0513A941330D /* Metal.framework in Frameworks */,
 				1B39105F660B8676FD6C6798 /* MetalKit.framework in Frameworks */,
@@ -173,6 +182,9 @@
 		BC7F139EC6032A075972D943 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				BF110D6E674442C6991576A7 /* AVKit.framework */,
+				5C3BC2B8FA034FBAB19A1ECD /* AVFoundation.framework */,
+				BBEA824445F04503AA410BB6 /* CoreMedia.framework */,
 				1B3C31C36513635DC4D16DA5 /* CoreGraphics.framework */,
 				37BE05D10319BAB03F713224 /* libapp.a */,
 				F0CA73D743489588AC55CE59 /* Metal.framework */,

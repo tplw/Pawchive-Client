@@ -730,6 +730,25 @@ pub async fn open_in_vlc(
         .await
 }
 
+#[cfg(target_vendor = "apple")]
+#[tauri::command]
+pub async fn play_native(
+    state: State<'_, AppState>,
+    request_id: String,
+    source: String,
+    position: f64,
+    volume: f64,
+    speed: f64,
+) -> AppResult<crate::infra::native_playback::PlaybackResult> {
+    let service = MediaService::new(st(&state));
+    state
+        .cancellable(
+            Some(request_id.clone()),
+            service.play_native(&request_id, &source, position, volume, speed),
+        )
+        .await
+}
+
 #[tauri::command]
 pub async fn resolve_media(
     state: State<'_, AppState>,
