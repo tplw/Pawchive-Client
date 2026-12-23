@@ -33,38 +33,91 @@ Record the following on each platform before a release.
 | Startup | Time from process launch to the first `frontend requested configuration` debug log | Should remain under ~2 s on an SSD; the creator index sync runs in the background and must not block the UI. |
 | Navigation | Record input to the next painted frame in the Performance panel. | Aim for under 100 ms excluding network. Navigation logs include time spent on the previous screen. |
 | Search | `[pawchive:perf] search results` marks | Debounce is 350 ms; measure the network + IPC portion after the debounce. |
-| Scrolling | DevTools Performance panel while scrolling Discover/Creators | Cards stay in document flow. Compare frame times and heap growth with identical page counts. |
+| Scrolling | DevTools Performance panel while scrolling Discover/Creators | Only visible rows and a buffer stay mounted. Compare frame times and heap growth with identical page counts. |
 | Thumbnail rendering | DevTools Network + Performance | Check lazy loading and inspect cache headers on repeat visits. Caching depends on the host and source. |
 | Memory | DevTools Memory → heap snapshot after browsing 20+ posts and playing media | Memory should plateau rather than grow with every page. Media is streamed, not buffered in the backend. |
 | Media playback | Play an MP4 and an MP3, seek repeatedly, toggle fullscreen and expand | No long stalls; Range requests return `206`; unsupported containers show a clear error. |
 
-## Large directory benchmark
+## Grid benchmarks
 
-Run `npm run build` and then `node scripts/benchmark-creators.mjs` with
-Playwright and its Chromium browser available to Node. For an installation
-outside the checkout, point `NODE_PATH` to that installation's `node_modules`.
-The script starts a local preview on port 15443, supplies synthetic creator
-data, substitutes external images and closes the preview after both runs.
-Run on an idle machine for more consistent results.
+Build with `npm run build`. Install Playwright and its Chromium and WebKit
+browsers outside the project and set `NODE_PATH` to that installation's
+`node_modules`. Run the commands separately on an idle machine.
 
-On December 14, 2026 a production frontend build ran in headless Chromium on
-macOS using synthetic IPC responses and placeholder images. Each run loaded
-20 pages of 60 creators, collected the JavaScript heap after garbage collection
-and scrolled from bottom to top in 100 animation frames.
+```bash
+node scripts/benchmark-creators.mjs
+node scripts/benchmark-creators.mjs --webkit
+node scripts/benchmark-creators.mjs --posts
+node scripts/benchmark-creators.mjs --posts --webkit
+```
 
-| Viewport | First grid (ms) | Heap at 60 / 1,200 cards (MiB) | Median frame (ms) | 95th percentile (ms) |
-| --- | ---: | ---: | ---: | ---: |
-| Desktop 1280 × 800, baseline | 528 | 4.9 / 27.8 | 16.7 | 19.9 |
-| Desktop 1280 × 800, final | 488 | 4.9 / 27.8 | 16.7 | 18.7 |
-| Mobile 390 × 844, baseline | 858 | 4.7 / 24.8 | 104.8 | 118.2 |
-| Mobile 390 × 844, final | 870 | 4.7 / 23.6 | 56.2 | 105.9 |
+Pass `small` or `large` for other card sizes. The script starts a production
+preview on port 15443, supplies synthetic IPC responses and replaces remote
+images. It loads 20 pages (1,200 creators or 1,000 posts), checks both ends
+of the grid, scrolls from bottom to top over 100 animation frames and
+checks scroll restoration after a round trip to Settings. The
+card count is the maximum observed during that scroll. Chromium reports JS
+heap after garbage collection. WebKit has no equivalent CDP measurement.
 
-These single-run results measure the frontend. Native startup, real network
-latency, device GPU memory and WebKit behavior require separate checks.
-Using CSS content visibility for all large grids slowed the desktop median
-to 110.2 ms during the experiment. The final version applies it on mobile
-only after 120 items. Both sizes retained 1,200 card elements. Scrolling on
-long mobile lists remains an area for improvement.
+The following single runs on macOS used medium creator cards. The baseline
+used the same 100-frame scroll with the original grid at 34344ba.
+
+| Engine and viewport | Median frame before → after (ms) | p95 before → after (ms) | Final JS heap before → after (MiB) |
+| --- | ---: | ---: | ---: |
+| Chromium 1280 × 800 | 16.7 → 16.6 | 18.0 → 18.7 | 28.3 → 5.0 |
+| Chromium 390 × 844 | 59.6 → 16.7 | 110.2 → 18.6 | 24.4 → 4.6 |
+| WebKit 1280 × 800 | 211 → 17 | 449 → 29 | — |
+| WebKit 390 × 844 | 24 → 17 | 26 → 18 | — |
+
+The final creator runs peaked at 30 mounted cards on desktop and 10 on
+mobile. Medium post grids peaked at 27 and 9 respectively. The small post
+grid in a separate desktop Chromium run took 21.9 ms per frame at the
+median, above the 16.7 ms budget for 60 Hz.
+
+These are synthetic viewport tests. Fast jumps can defer new thumbnails
+until scrolling settles. Frame timings exclude the final image load and do
+not establish physical device frame rates, GPU memory or native startup.
+Check slow scrolling, resizing, back navigation, text clipping and thumbnail
+loading separately on device.
+
+## SQLite and media benchmarks
+
+From `src-tauri`, run the manual benchmarks separately.
+
+```bash
+cargo test --lib benchmark_directory -- --ignored --nocapture
+cargo test --lib benchmark_playback_and_download -- --ignored --nocapture
+```
+
+The directory test uses a temporary database with 100,000 synthetic
+creators and 60-row pages. These debug-build samples include Rust row
+mapping. The later-page median covers offsets 60 through 360.
+
+| Directory operation | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| Recently updated, first page | 15.95 | 0.33 |
+| Recently indexed, first page | 116.88 | 0.22 |
+| Most popular, first page | 0.81 | 1.12 |
+| Search for 123, first page | 82.46 | 32.33 |
+| Same search, later pages | 110.90 | 0.21 |
+| Unchanged refresh | 1,008 | 328 |
+
+Migration 0009 builds two date indexes. They cost space and add work on
+first import and when dates change. Initial import varied from 0.97 to
+1.68 seconds in development runs. An unchanged sync skips updates. A
+separate reader sees the previous committed directory during a WAL write.
+The latest substring search stores ordered row IDs in a temporary table.
+Changing filters, sort or the database version invalidates those results.
+Broad searches still scan and sort matches on the first page.
+
+The media test checks the first 512 KiB and a 512 KiB seek at 5 MiB
+through the loopback server, alone and alongside an 8 MiB transfer through
+the shared download copy loop. It verifies the returned bytes and file
+contents. Five local runs gave median startup/seek times of 1.7/1.2 ms
+alone and 4.4/1.3 ms with a download. Median download time rose from
+4.8 to 46.6 ms with playback priority. The synthetic origin has no WAN
+delay. This measures local delivery, excluding provider resolution, video
+decoding, the download queue and time to first displayed frame.
 
 ## How to measure
 
@@ -181,8 +234,10 @@ The player relies on the system webview's media engine for the actual request.
 
 ## Known trade-offs
 
-- Virtualized grids use fixed row heights so the scrollbar is stable. Cards use
-  line clamps; unusually long titles are truncated rather than expanding a row.
+- Grids keep three extra rows on either side and use padding for skipped
+  rows. Post heights follow column width and card size. Long titles and
+  excerpts use line clamps. During jumps over half a viewport, new images
+  wait 80 ms after the last large jump.
 - The creator directory uses a SQLite index. Startup refreshes an empty or
   undated index, or one at least 24 hours old. Users can also refresh it
   manually. Post search still queries the archive.

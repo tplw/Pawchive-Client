@@ -6,6 +6,11 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- Long creator and post feeds use less memory and defer new thumbnails during fast scrolling.
+- Speed up date sorting, repeated creator search pages and refreshes of unchanged creators. Keep directory browsing available during background sync.
+
 ## 1.1.0 - 2026-12-19
 
 ### Added

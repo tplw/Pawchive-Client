@@ -7,8 +7,9 @@ import {
   LoaderCircle,
   Play,
 } from "lucide-react";
-import { memo, useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { queryKeys } from "../../../shared/query/keys";
+import { DeferGridImages } from "../../../shared/CardGrid";
 import { cn, formatDate } from "../../../shared/lib/format";
 import { activate } from "../../../shared/lib/a11y";
 import { useInView } from "../../../shared/lib/useInView";
@@ -109,6 +110,7 @@ function PostCardBody({
   post: PostSummary;
   cardRef?: RefObject<HTMLElement | null>;
 }) {
+  const defer = useContext(DeferGridImages);
   const [imageFailed, setImageFailed] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -137,7 +139,7 @@ function PostCardBody({
   useEffect(() => {
     // A cached image can finish before React attaches onLoad.
     if (imageRef.current?.complete) setImageLoaded(true);
-  }, [post.thumbnailUrl]);
+  }, [post.thumbnailUrl, defer]);
   const open = () =>
     navigate({
       name: "post",
@@ -148,7 +150,7 @@ function PostCardBody({
 
   const thumbnail = (
     <>
-      {post.thumbnailUrl && !imageFailed ? (
+      {post.thumbnailUrl && !imageFailed && (!defer || imageLoaded) ? (
         <img
           ref={imageRef}
           src={post.thumbnailUrl}

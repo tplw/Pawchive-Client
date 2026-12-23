@@ -2485,6 +2485,89 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    #[ignore = "manual loopback and transfer performance benchmark"]
+    async fn benchmark_playback_and_download() {
+        use crate::infra::transfer::{copy_response, TransferOutcome};
+        use std::time::Instant;
+        use tokio::io::{AsyncWriteExt, BufWriter};
+        use wiremock::{matchers::method, Mock, MockServer};
+
+        let body = Arc::new(
+            (0..8 * 1024 * 1024)
+                .map(|i| (i % 251) as u8)
+                .collect::<Vec<_>>(),
+        );
+        let origin = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(RangedResponder {
+                body: body.clone(),
+                content_type: "video/mp4",
+            })
+            .mount(&origin)
+            .await;
+        let server = LocalMediaServer::start().unwrap();
+        let client = reqwest::Client::new();
+        let url = server.register_remote(RemoteSource {
+            client: client.clone(),
+            url: origin.uri(),
+            headers: Vec::new(),
+            size: body.len() as u64,
+            content_type: "video/mp4".into(),
+            etag: "\"bench\"".into(),
+        });
+        let priority = server.priority();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("download.bin");
+        let download = || async {
+            let start = Instant::now();
+            let mut response = client.get(origin.uri()).send().await.unwrap();
+            let mut file = BufWriter::new(tokio::fs::File::create(&path).await.unwrap());
+            let outcome = copy_response(
+                &mut response,
+                &mut file,
+                None,
+                None,
+                Some(body.len() as u64),
+                "benchmark",
+                None,
+                Some(&priority),
+            )
+            .await
+            .unwrap();
+            file.flush().await.unwrap();
+            assert!(matches!(outcome, TransferOutcome::Complete(_)));
+            start.elapsed()
+        };
+        let playback = || async {
+            for offset in [0, 5 * 1024 * 1024] {
+                let end = offset + 512 * 1024;
+                let start = Instant::now();
+                let bytes = client
+                    .get(&url)
+                    .header(
+                        reqwest::header::RANGE,
+                        format!("bytes={offset}-{}", end - 1),
+                    )
+                    .send()
+                    .await
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap();
+                eprintln!("512 KiB at {offset}: {:?}", start.elapsed());
+                assert_eq!(bytes.as_ref(), &body[offset..end]);
+            }
+        };
+        for _ in 0..5 {
+            playback().await;
+            eprintln!("8 MiB download {:?}", download().await);
+            let (_, elapsed) = tokio::join!(playback(), download());
+            eprintln!("8 MiB concurrent download {elapsed:?}");
+            assert_eq!(std::fs::read(&path).unwrap(), *body);
+        }
+    }
+
     /// A playback stream holds the priority lease while its bytes are still
     /// being delivered, and releases it once the client has the whole range.
     /// Image streams (thumbnails) never mark playback active.

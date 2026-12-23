@@ -1,10 +1,11 @@
 import { AlertTriangle, Radio } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import {
   creatorAvatar,
   creatorBanner,
   serviceLabel,
 } from "../../../shared/lib/constants";
+import { DeferGridImages } from "../../../shared/CardGrid";
 import { cn } from "../../../shared/lib/format";
 import { useAppStore } from "../../../app/store";
 import type { Service } from "../../../shared/types";
@@ -29,6 +30,7 @@ export function CreatorAvatar({
   className?: string;
 }) {
   const config = useAppStore((state) => state.config);
+  const defer = useContext(DeferGridImages);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -53,7 +55,7 @@ export function CreatorAvatar({
 
   useEffect(() => {
     if (imageRef.current?.complete) setLoaded(true);
-  }, [id, service]);
+  }, [id, service, defer]);
 
   return (
     <div
@@ -71,7 +73,7 @@ export function CreatorAvatar({
       >
         {initials || <Radio className="h-4 w-4" />}
       </span>
-      {!failed ? (
+      {!failed && (!defer || loaded) ? (
         <img
           ref={imageRef}
           src={creatorAvatar(config, service, id)}
@@ -100,6 +102,7 @@ export function CreatorBanner({
   name: string;
 }) {
   const config = useAppStore((state) => state.config);
+  const defer = useContext(DeferGridImages);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const bannerRef = useRef<HTMLImageElement>(null);
@@ -109,8 +112,8 @@ export function CreatorBanner({
   }, [id, service]);
   useEffect(() => {
     if (bannerRef.current?.complete) setLoaded(true);
-  }, [id, service]);
-  if (failed) {
+  }, [id, service, defer]);
+  if (failed || (defer && !loaded)) {
     return (
       <div className="h-full w-full bg-[radial-gradient(circle_at_20%_20%,rgb(var(--accent)/0.22),transparent_45%),radial-gradient(circle_at_80%_70%,rgb(var(--accent)/0.1),transparent_40%)]" />
     );

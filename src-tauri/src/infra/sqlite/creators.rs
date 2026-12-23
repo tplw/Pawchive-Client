@@ -3,6 +3,30 @@ use crate::shared::error::AppResult;
 use crate::shared::models::{now_ts, CreatorSummary, FavoriteCreatorSnapshot};
 use rusqlite::{params, params_from_iter, OptionalExtension};
 
+struct DirectoryPageIndex {
+    version: i64,
+    filter: String,
+    order: &'static str,
+    values: Vec<SqlValue>,
+    total: i64,
+}
+
+pub(super) struct DirectoryReader {
+    conn: rusqlite::Connection,
+    index: Option<DirectoryPageIndex>,
+}
+
+impl DirectoryReader {
+    pub(super) fn open(path: &std::path::Path) -> AppResult<Self> {
+        let conn = rusqlite::Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self { conn, index: None })
+    }
+}
+
 impl Db {
     pub fn sync_creators(&self, items: &[CreatorSummary]) -> AppResult<usize> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -17,7 +41,10 @@ impl Db {
                     indexed = excluded.indexed,
                     updated = excluded.updated,
                     favorited = excluded.favorited,
-                    ever_imported = excluded.ever_imported",
+                    ever_imported = excluded.ever_imported
+                 WHERE (name, public_id, indexed, updated, favorited, ever_imported)
+                    IS NOT (excluded.name, excluded.public_id, excluded.indexed,
+                            excluded.updated, excluded.favorited, excluded.ever_imported)",
             )?;
             for item in items {
                 stmt.execute(params![
@@ -94,27 +121,88 @@ impl Db {
             _ => "COALESCE(updated, 0) DESC, name COLLATE NOCASE ASC",
         };
 
-        self.with_conn(|conn| {
-            let total: i64 = conn.query_row(
-                &format!("SELECT COUNT(*) FROM creators {where_sql}"),
-                params_from_iter(values.iter()),
-                |r| r.get(0),
-            )?;
-
-            let mut page_values = values.clone();
+        let read = |conn: &rusqlite::Connection, cache: &mut Option<DirectoryPageIndex>| {
+            // Only the current substring search needs a full scan. Keep its
+            // ordered rowids in a connection-local table so subsequent pages
+            // can seek directly, without scanning or counting matches again.
+            let tx = conn.unchecked_transaction()?;
+            let mut replacement = None;
+            let (source, mut page_values, total) = if trimmed.is_empty() {
+                let total = tx.query_row(
+                    &format!("SELECT COUNT(*) FROM creators {where_sql}"),
+                    params_from_iter(values.iter()),
+                    |r| r.get(0),
+                )?;
+                (
+                    format!("creators {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?"),
+                    values,
+                    total,
+                )
+            } else {
+                // The reader never writes to main. Any commit by the writer
+                // invalidates the cached search, including sync and imports.
+                let version: i64 = tx.query_row("PRAGMA main.data_version", [], |r| r.get(0))?;
+                let total = if let Some(hit) = cache.as_ref().filter(|c| {
+                    c.version == version
+                        && c.filter == where_sql
+                        && c.values == values
+                        && c.order == order_sql
+                }) {
+                    hit.total
+                } else {
+                    *cache = None;
+                    tx.execute_batch(
+                        "CREATE TEMP TABLE IF NOT EXISTS directory_matches(
+                        position INTEGER PRIMARY KEY, creator_row INTEGER NOT NULL);
+                        DELETE FROM temp.directory_matches;",
+                    )?;
+                    let total = tx.execute(
+                        &format!("INSERT INTO temp.directory_matches(creator_row)
+                            SELECT rowid FROM creators NOT INDEXED {where_sql} ORDER BY {order_sql}"),
+                        params_from_iter(values.iter()),
+                    )? as i64;
+                    replacement = Some(DirectoryPageIndex {
+                        version,
+                        filter: where_sql,
+                        order: order_sql,
+                        values,
+                        total,
+                    });
+                    total
+                };
+                (
+                    "temp.directory_matches m JOIN creators ON creators.rowid=m.creator_row
+                    WHERE m.position > ?2 ORDER BY m.position LIMIT ?1"
+                        .to_string(),
+                    Vec::new(),
+                    total,
+                )
+            };
             page_values.push(SqlValue::Integer(limit.max(1)));
             page_values.push(SqlValue::Integer(offset.max(0)));
-            let mut stmt = conn.prepare(&format!(
+            let mut stmt = tx.prepare(&format!(
                 "SELECT service, id, name, public_id, indexed, updated, favorited, ever_imported,
                         EXISTS(SELECT 1 FROM favorite_creators f
                                WHERE f.service = creators.service AND f.creator_id = creators.id)
-                 FROM creators {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?"
+                 FROM {source}"
             ))?;
             let rows = stmt
                 .query_map(params_from_iter(page_values.iter()), map_creator)?
                 .collect::<Result<Vec<_>, _>>()?;
+            drop(stmt);
+            tx.commit()?;
+            if replacement.is_some() {
+                *cache = replacement;
+            }
             Ok((rows, total))
-        })
+        };
+        if let Some(reader) = &self.directory {
+            let mut guard = reader.lock().unwrap_or_else(|e| e.into_inner());
+            let DirectoryReader { conn, index } = &mut *guard;
+            read(conn, index)
+        } else {
+            self.with_conn(|conn| read(conn, &mut None))
+        }
     }
 
     pub fn get_creator(&self, service: &str, id: &str) -> AppResult<Option<CreatorSummary>> {

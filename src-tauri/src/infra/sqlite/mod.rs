@@ -22,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0006_playlist_position.sql"),
     include_str!("../../../migrations/0007_media_lookups.sql"),
     include_str!("../../../migrations/0008_download_indexes.sql"),
+    include_str!("../../../migrations/0009_creator_date_order.sql"),
 ];
 
 /// Preserve the raw corrupt settings row before the app falls back to defaults.
@@ -47,10 +48,10 @@ pub(crate) struct Artwork {
     pub thumbnail_url: String,
 }
 
-/// SQLite persistence layer. A single connection guarded by a mutex is plenty
-/// for a desktop app; all calls run on a blocking worker thread.
+/// Give directory pagination a WAL snapshot independent of the sync writer.
 pub struct Db {
     conn: Mutex<Connection>,
+    directory: Option<Mutex<creators::DirectoryReader>>,
 }
 
 impl Db {
@@ -60,10 +61,14 @@ impl Db {
         }
         let conn = Connection::open(path)?;
         Self::configure(&conn)?;
-        let db = Self {
+        let mut db = Self {
+            directory: None,
             conn: Mutex::new(conn),
         };
         db.migrate()?;
+        if path.is_file() {
+            db.directory = Some(Mutex::new(creators::DirectoryReader::open(path)?));
+        }
         Ok(db)
     }
 
@@ -72,6 +77,7 @@ impl Db {
         let conn = Connection::open_in_memory()?;
         Self::configure(&conn)?;
         let db = Self {
+            directory: None,
             conn: Mutex::new(conn),
         };
         db.migrate()?;
@@ -341,6 +347,150 @@ mod tests {
             ..Default::default()
         };
         assert!(db.save_settings(&too_fast).is_err());
+    }
+
+    #[test]
+    fn directory_upgrade_preserves_rows_and_uses_date_indexes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..8] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(
+                "PRAGMA user_version=8;
+                INSERT INTO creators(service,id,name) VALUES('patreon','1','Alpha');",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.creator_count().unwrap(), 1);
+        db.with_conn(|conn| {
+            for field in ["updated", "indexed"] {
+                let sql = format!(
+                    "EXPLAIN QUERY PLAN SELECT * FROM creators
+                    ORDER BY COALESCE({field},0) DESC,name COLLATE NOCASE ASC LIMIT 60"
+                );
+                let plan: String = conn.query_row(&sql, [], |row| row.get(3))?;
+                assert!(
+                    plan.contains(&format!("idx_creators_{field}_name")),
+                    "{plan}"
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+        let count = || {
+            db.query_creators("alp", None, "updated", 0, 60, &[])
+                .unwrap()
+                .1
+        };
+        assert_eq!(count(), 1);
+        db.sync_creators(&[sample_creator("2", "Alpine", 1, 4)])
+            .unwrap();
+        assert_eq!(count(), 2);
+        assert_eq!(
+            db.query_creators("alp", Some("other"), "name", 0, 60, &[])
+                .unwrap()
+                .1,
+            0
+        );
+    }
+
+    #[test]
+    fn directory_search_pages_use_committed_rows_and_current_sort_and_filters() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("search.sqlite3")).unwrap();
+        db.sync_creators(&[
+            sample_creator("1", "Apple", 1, 5),
+            sample_creator("2", "Apricot", 2, 10),
+            sample_creator("3", "APEX", 3, 15),
+        ])
+        .unwrap();
+        let page = |sort, offset, blocked: &[(String, String)]| {
+            let (rows, total) = db
+                .query_creators("ap", None, sort, offset, 1, blocked)
+                .unwrap();
+            (rows.first().map(|c| c.id.clone()), total)
+        };
+        assert_eq!(page("popular", 0, &[]), (Some("3".into()), 3));
+        assert_eq!(page("popular", 1, &[]), (Some("2".into()), 3));
+        assert_eq!(page("popular", 3, &[]), (None, 3));
+        assert_eq!(page("name", 1, &[]), (Some("1".into()), 3));
+        assert_eq!(
+            page("name", 0, &[("Fanbox".into(), "3".into())]),
+            (Some("1".into()), 2)
+        );
+        let mut writer = db.conn.lock().unwrap();
+        let tx = writer.transaction().unwrap();
+        tx.execute(
+            "UPDATE creators SET name='Pear', public_id=NULL WHERE id='3'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(page("popular", 0, &[]), (Some("3".into()), 3));
+        tx.commit().unwrap();
+        drop(writer);
+        assert_eq!(page("popular", 0, &[]), (Some("2".into()), 2));
+    }
+
+    #[test]
+    fn directory_sync_skips_unchanged_rows() {
+        let db = Db::open_in_memory().unwrap();
+        let items = [sample_creator("1", "Alpha", 10, 5)];
+        db.sync_creators(&items).unwrap();
+        assert_eq!(db.sync_creators(&items).unwrap(), 1);
+        db.with_conn(|conn| {
+            assert_eq!(conn.changes(), 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    #[ignore = "manual directory performance benchmark"]
+    fn benchmark_directory() {
+        use std::time::Instant;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("bench.sqlite3")).unwrap();
+        let items: Vec<_> = (1..=100_000)
+            .map(|i| {
+                let mut c = sample_creator(
+                    &i.to_string(),
+                    &format!("Creator {i}"),
+                    i * 271 % 100000,
+                    i % 10000,
+                );
+                c.indexed = Some(i);
+                c
+            })
+            .collect();
+        for phase in ["initial", "unchanged"] {
+            let start = Instant::now();
+            db.sync_creators(&items).unwrap();
+            eprintln!("{phase} sync {:?}", start.elapsed());
+        }
+        for (sort, q) in [
+            ("popular", ""),
+            ("updated", ""),
+            ("indexed", ""),
+            ("popular", "123"),
+        ] {
+            let mut samples = Vec::new();
+            for offset in (0..420).step_by(60) {
+                let start = Instant::now();
+                let (_, total) = db.query_creators(q, None, sort, offset, 60, &[]).unwrap();
+                samples.push(start.elapsed());
+                assert!(total > 0);
+            }
+            let first = samples.remove(0);
+            samples.sort();
+            eprintln!(
+                "{sort} {q} first {first:?}, subsequent median {:?}",
+                (samples[2] + samples[3]) / 2
+            );
+        }
     }
 
     #[test]

@@ -1,5 +1,11 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { isMobile } from "./lib/platform";
+import {
+  createContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { cn } from "./lib/format";
 import { useAppStore } from "../app/store";
 
@@ -9,16 +15,16 @@ interface CardGridProps<T> {
   getKey?: (item: T) => string;
   minColumnWidth?: number;
   gap?: number;
-  itemHeight?: number;
+  itemHeight?: number | ((columnWidth: number) => number);
   className?: string;
   onEndReached?: () => void;
 }
 
-/**
- * CSS grid used for post and creator collections. Unlike a windowed grid it
- * keeps every card in normal document flow, which avoids row-height jumps and
- * overlap artifacts while scrolling on WKWebView.
- */
+// Keep whole rows in document flow. Padding represents the skipped rows so
+// pagination and route scroll restoration see the full height on every frame.
+const overscan = 3;
+export const DeferGridImages = createContext(false);
+
 export function CardGrid<T>({
   items,
   renderItem,
@@ -29,10 +35,79 @@ export function CardGrid<T>({
   className,
   onEndReached,
 }: CardGridProps<T>) {
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [range, setRange] = useState({ first: 0, end: 0, columns: 0, height: 0 });
+  const count = items.length;
+  const [jumping, setJumping] = useState(false);
+
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    const root = document.getElementById("main-scroll");
+    if (!grid || !root || !itemHeight) {
+      setRange({ first: 0, end: count, columns: 1, height: 0 });
+      return;
+    }
+    let previous = root.scrollTop;
+    let timer: number | undefined;
+    const measure = () => {
+      const width = grid.clientWidth;
+      if (!width || !root.clientHeight) {
+        setRange((prev) =>
+          prev.height || prev.end !== count
+            ? { first: 0, end: count, columns: 1, height: 0 }
+            : prev,
+        );
+        return;
+      }
+      const columns = Math.max(1, Math.floor((width + gap) / (minColumnWidth + gap)));
+      const columnWidth = (width - gap * (columns - 1)) / columns;
+      const height = typeof itemHeight === "function" ? itemHeight(columnWidth) : itemHeight;
+      const stride = height + gap;
+      const offset = root.getBoundingClientRect().top - grid.getBoundingClientRect().top;
+      const rows = Math.ceil(count / columns);
+      const first = Math.max(0, Math.min(rows - 1, Math.floor(offset / stride)) - overscan);
+      const end = Math.min(
+        rows,
+        Math.max(1, Math.ceil((offset + root.clientHeight) / stride)) + overscan,
+      );
+      setRange((prev) =>
+        prev.first === first &&
+        prev.end === end &&
+        prev.columns === columns &&
+        prev.height === height
+          ? prev
+          : { first, end, columns, height },
+      );
+    };
+    // During scrollbar drags whole screens can pass between frames. Avoid
+    // starting requests for images that disappear before they can decode.
+    const scroll = () => {
+      if (Math.abs(root.scrollTop - previous) > root.clientHeight / 2) {
+        setJumping(true);
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => setJumping(false), 80);
+      }
+      previous = root.scrollTop;
+      measure();
+    };
+    setJumping(false);
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(root);
+    observer?.observe(grid);
+    if (root.firstElementChild) observer?.observe(root.firstElementChild);
+    root.addEventListener("scroll", scroll, { passive: true });
+    window.addEventListener("resize", measure);
+    return () => {
+      window.clearTimeout(timer);
+      observer?.disconnect();
+      root.removeEventListener("scroll", scroll);
+      window.removeEventListener("resize", measure);
+    };
+  }, [count, gap, itemHeight, minColumnWidth]);
+
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const loadAheadPages = useAppStore(
-    (state) => state.settings.loadAheadPages ?? 1,
-  );
+  const loadAheadPages = useAppStore((state) => state.settings.loadAheadPages ?? 1);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -49,31 +124,35 @@ export function CardGrid<T>({
     return () => observer.disconnect();
   }, [items.length, loadAheadPages, onEndReached]);
 
+  const { first, end, columns, height } = range;
+  const start = columns ? first * columns : 0;
+  // Avoid mounting an entire restored feed before the first layout pass.
+  const stop = columns ? end * columns : Math.min(count, 24);
+  const rows = columns ? Math.ceil(count / columns) : 0;
   return (
     <div
-      className={cn("grid", className)}
+      ref={gridRef}
+      data-grid-count={count}
+      className={cn("relative grid", className)}
       style={{
-        gridTemplateColumns: `repeat(auto-fill, minmax(${minColumnWidth}px, 1fr))`,
+        gridTemplateColumns: height
+          ? `repeat(${columns}, minmax(0, 1fr))`
+          : `repeat(auto-fill, minmax(min(100%, ${minColumnWidth}px), 1fr))`,
+        gridAutoRows: height || undefined,
+        paddingTop: first * (height + gap),
+        paddingBottom: Math.max(0, rows - end) * (height + gap),
+        overflowAnchor: "none",
         gap,
       }}
     >
-      {items.map((item, index) => (
-        <div
-          key={getKey ? getKey(item) : index}
-          className="card-grid-item min-w-0"
-          style={
-            itemHeight
-              ? {
-                  containIntrinsicBlockSize: `auto ${itemHeight}px`,
-                  contentVisibility: isMobile && items.length > 120 ? "auto" : undefined,
-                }
-              : undefined
-          }
-        >
-          {renderItem(item)}
-        </div>
-      ))}
-      <div ref={sentinelRef} className="col-span-full h-px" aria-hidden="true" />
+      <DeferGridImages value={jumping}>
+        {items.slice(start, stop).map((item, index) => (
+          <div key={getKey ? getKey(item) : start + index} className="card-grid-item min-w-0">
+            {renderItem(item)}
+          </div>
+        ))}
+      </DeferGridImages>
+      <div ref={sentinelRef} className="absolute bottom-0 h-px w-px" aria-hidden="true" />
     </div>
   );
 }

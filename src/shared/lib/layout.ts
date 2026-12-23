@@ -1,16 +1,21 @@
 import type { PostCardSize } from "../types";
 
+// Reserve the thumbnail aspect ratio and space for clamped text and badges.
+const square = (width: number) => Math.ceil(width);
+const medium = (width: number) => Math.ceil(width * 10 / 16) + 180;
+const large = (width: number) => Math.ceil(width * 9 / 16) + 216;
+
 export function postGridMetrics(size: PostCardSize): {
-  rowHeight: number;
+  rowHeight: (width: number) => number;
   minColumnWidth: number;
 } {
   switch (size) {
     case "small":
-      return { rowHeight: 290, minColumnWidth: 150 };
+      return { rowHeight: square, minColumnWidth: 150 };
     case "large":
-      return { rowHeight: 400, minColumnWidth: 320 };
+      return { rowHeight: large, minColumnWidth: 320 };
     default:
-      return { rowHeight: 340, minColumnWidth: 280 };
+      return { rowHeight: medium, minColumnWidth: 280 };
   }
 }
 
@@ -20,9 +25,9 @@ export function creatorGridMetrics(size: PostCardSize): {
 } {
   switch (size) {
     case "small":
-      return { rowHeight: 104, minColumnWidth: 280 };
+      return { rowHeight: 76, minColumnWidth: 280 };
     case "large":
-      return { rowHeight: 280, minColumnWidth: 280 };
+      return { rowHeight: 250, minColumnWidth: 280 };
     default:
       return { rowHeight: 250, minColumnWidth: 250 };
   }
