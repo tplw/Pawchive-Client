@@ -502,3 +502,18 @@ export interface LibraryArtwork {
   postId: string;
   thumbnailUrl: string;
 }
+
+export interface NativeControls {
+  rate: number;
+  volume: number;
+  seek: number | null;
+  rect: [number, number, number, number];
+}
+
+export interface NativeSnapshot {
+  waiting: boolean;
+  position: number;
+  duration: number;
+  buffered: number;
+  aspect: number;
+}

@@ -22,6 +22,7 @@ vi.mock("../../../shared/lib/platform", async (original) => ({
 vi.mock("../../../shared/api", () => ({
   api: {
     playNative: vi.fn(),
+    syncNative: vi.fn(),
     getMediaSize: vi.fn().mockResolvedValue(null),
     cacheMedia: vi.fn().mockResolvedValue(""),
     validateMedia: vi.fn(),
@@ -116,17 +117,87 @@ describe("player", () => {
     try {
       render(<Player />);
       await waitFor(() => expect(api.playNative).toHaveBeenCalledWith(
-        item.url, 30, expect.any(Number), expect.any(Number), expect.any(AbortSignal),
+        item.url, 30, expect.any(Number), expect.any(Number), expect.any(AbortSignal), expect.any(Function),
       ));
       const video = document.querySelector("video")!;
       if (engine === "automatic") {
         await waitFor(() => expect(video.src).toBe(item.url));
+        fireEvent.loadedMetadata(video);
+        expect(video.currentTime).toBe(30);
         expect(usePlayerStore.getState().playing).toBe(true);
       } else {
         await waitFor(() => expect(usePlayerStore.getState().playing).toBe(false));
         expect(video).not.toHaveAttribute("src");
       }
     } finally {
+      useAppStore.setState({ settings });
+    }
+  });
+
+  it("uses the same native session for the compact and expanded controls", async () => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "native" } });
+    vi.mocked(api.playNative).mockImplementationOnce((_url, _time, _vol, _rate, _signal, start) => {
+      start("session");
+      return new Promise(() => {});
+    });
+    vi.mocked(api.syncNative).mockImplementation(async (_, controls) => ({
+      waiting: false, position: controls.seek ?? 42, duration: 120, buffered: 80, aspect: 1.5,
+    }));
+    const view = render(<Player />);
+    try {
+      await waitFor(() => expect(usePlayerStore.getState().currentTime).toBe(42));
+      expect(usePlayerStore.getState().buffered).toBe(80);
+      expect(document.querySelector("video")).not.toHaveAttribute("src");
+      fireEvent.click(screen.getByLabelText("Expand video player"));
+      fireEvent.click(screen.getByLabelText("Minimize player"));
+      act(() => usePlayerStore.getState().setPlaying(false));
+      await waitFor(() => expect(api.syncNative).toHaveBeenCalledWith("session", expect.objectContaining({ rate: 0 })));
+      act(() => usePlayerStore.getState().seek(64));
+      await waitFor(() => expect(api.syncNative).toHaveBeenCalledWith("session", expect.objectContaining({ seek: 64 })));
+      act(() => {
+        usePlayerStore.getState().setVolume(0.3);
+        usePlayerStore.getState().setSpeed(1.5);
+        usePlayerStore.getState().setPlaying(true);
+      });
+      await waitFor(() => expect(api.syncNative).toHaveBeenCalledWith("session", expect.objectContaining({ rate: 1.5, volume: 0.3 })));
+      expect(api.playNative).toHaveBeenCalledTimes(1);
+      expect(api.saveProgress).toHaveBeenCalledWith(expect.objectContaining({ position: 42 }));
+    } finally {
+      view.unmount();
+      expect(vi.mocked(api.playNative).mock.calls[0][4].aborted).toBe(true);
+      useAppStore.setState({ settings });
+    }
+  });
+
+  it("keeps native audio on the artwork and advances the queue on completion", async () => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "native", autoplayNext: true } });
+    const song = { ...item, id: "song", mediaKind: "audio" as const };
+    usePlayerStore.setState({ queue: [song, item], currentId: song.id });
+    let finish!: () => void;
+    vi.mocked(api.playNative).mockImplementationOnce((_url, _time, _vol, _rate, _signal, start) => {
+      start("audio");
+      return new Promise(resolve => {
+        finish = () => resolve({ reason: "ended", position: 120, duration: 120 });
+      });
+    }).mockImplementationOnce(() => new Promise(() => {}));
+    vi.mocked(api.syncNative).mockResolvedValue({
+      waiting: false, position: 60, duration: 120, buffered: 80, aspect: 0,
+    });
+    const view = render(<Player />);
+    try {
+      await waitFor(() => expect(usePlayerStore.getState().currentTime).toBe(60));
+      expect(api.syncNative).toHaveBeenCalledWith("audio", expect.objectContaining({ rect: [0, 0, 0, 0] }));
+      expect(document.documentElement.dataset.nativeVideo).toBeUndefined();
+      await act(async () => finish());
+      await waitFor(() => expect(api.playNative).toHaveBeenCalledTimes(2));
+      expect(usePlayerStore.getState().currentId).toBe(item.id);
+      expect(usePlayerStore.getState().playing).toBe(true);
+    } finally {
+      view.unmount();
       useAppStore.setState({ settings });
     }
   });

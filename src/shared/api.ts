@@ -2,6 +2,8 @@ import { clearArtwork } from "./lib/artworkCache";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   Announcement,
+  NativeControls,
+  NativeSnapshot,
   AccountState,
   Attachment,
   AppSettings,
@@ -399,10 +401,16 @@ export const api = {
     call<void>("forget_provider_password", { url }),
   unlockProviderLink: (url: string) =>
     call<void>("unlock_provider_link", { url }),
-  playNative: (source: string, position: number, volume: number, speed: number, signal: AbortSignal) =>
-    cancellable(signal, requestId => call<{ reason: "closed" | "ended" | "failed"; position: number; duration: number }>(
-      "play_native", { source, position, volume, speed, requestId },
-    )),
+  playNative: (source: string, position: number, volume: number, speed: number, signal: AbortSignal, onStart: (id: string) => void) =>
+    cancellable(signal, requestId => {
+      const result = call<{ reason: "closed" | "ended" | "failed"; position: number; duration: number }>(
+        "play_native", { source, position, volume, speed, requestId },
+      );
+      onStart(requestId);
+      return result;
+    }),
+  syncNative: (requestId: string, controls: NativeControls) =>
+    call<NativeSnapshot | null>("sync_native", { requestId, controls }),
   resolveMedia: (url: string, refresh = false, signal?: AbortSignal, cachePlayback = false) =>
     cancellable(signal, (requestId) => call<ResolvedMedia>("resolve_media", { url, refresh, requestId, cachePlayback })),
   getMediaSize: (url: string, signal?: AbortSignal) =>

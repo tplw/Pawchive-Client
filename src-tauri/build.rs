@@ -5,6 +5,8 @@ fn main() {
         println!("cargo:rerun-if-changed=native/NativePlayback.m");
         for framework in [
             "AVKit",
+            "WebKit",
+            "QuartzCore",
             "AVFoundation",
             "CoreMedia",
             if os == "ios" { "UIKit" } else { "AppKit" },

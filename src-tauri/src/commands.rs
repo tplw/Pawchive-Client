@@ -749,6 +749,18 @@ pub async fn play_native(
         .await
 }
 
+#[cfg(target_vendor = "apple")]
+#[tauri::command]
+pub async fn sync_native(
+    state: State<'_, AppState>,
+    request_id: String,
+    controls: crate::infra::native_playback::Controls,
+) -> AppResult<Option<crate::infra::native_playback::Snapshot>> {
+    MediaService::new(st(&state))
+        .sync_native(&request_id, controls)
+        .await
+}
+
 #[tauri::command]
 pub async fn resolve_media(
     state: State<'_, AppState>,

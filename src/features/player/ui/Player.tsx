@@ -106,10 +106,13 @@ export function Player() {
       ),
     [item?.filePath, item?.localPath, progressKey],
   );
-  const nativePlayback = useNativePlayback(itemId, source, progressKey, settings.playbackEngine, playing, resumeRef);
+  const isAudio = item?.mediaKind === "audio";
+  const pendingSeek = useSeekEvent(videoRef, loadedItemRef);
+  const nativePlayback = useNativePlayback({
+    itemId, source, progressKey, engine: settings.playbackEngine, resumeRef, pendingSeek, videoRef, audio: isAudio,
+  });
   const useNative = nativePlayback.native;
   const retryNative = nativePlayback.retry;
-  const isAudio = item?.mediaKind === "audio";
   const { fullscreen, setFullscreen, toggleFullscreen } = useFullscreen();
   const { startTranscode, resetTranscode, transcodeText } = useTranscode({
     item,
@@ -118,7 +121,6 @@ export function Player() {
     setError,
     setPlaying,
   });
-  const pendingSeek = useSeekEvent(videoRef, loadedItemRef);
   const { onLoadedMetadata, onLoadedData, onError, retry, codecFailure, dismissVlc } = useMediaSource({
     item,
     videoRef,
@@ -232,14 +234,15 @@ export function Player() {
   useEffect(() => {
     // The buffering indicator lives in the controls, so keep them visible
     // while the stream is stalled.
-    if (loading) setControlsVisible(true);
-  }, [loading]);
+    if (useNative ? nativePlayback.waiting : loading) setControlsVisible(true);
+  }, [loading, useNative, nativePlayback.waiting]);
 
+  const buffering = useNative && source ? nativePlayback.waiting : loading;
   useEffect(() => {
-    if (!autoHideControls || !controlsVisible || showQueue || loading) return;
+    if (!autoHideControls || !controlsVisible || showQueue || buffering) return;
     const timer = window.setTimeout(() => setControlsVisible(false), 4000);
     return () => window.clearTimeout(timer);
-  }, [autoHideControls, controlsVisible, showQueue, item?.id, loading]);
+  }, [autoHideControls, controlsVisible, showQueue, item?.id, buffering]);
 
   useEffect(() => {
     const closeQueue = () => setShowQueue(false);
@@ -421,7 +424,7 @@ export function Player() {
     });
   };
 
-  const stageAspect = videoAspect ?? 16 / 9;
+  const stageAspect = useNative ? nativePlayback.aspect || 16 / 9 : videoAspect ?? 16 / 9;
   let stageWidth = stageBounds.width;
   let stageHeight = stageWidth / stageAspect;
   if (stageBounds.height > 0 && stageHeight > stageBounds.height) {
@@ -462,7 +465,7 @@ export function Player() {
       videoRef={videoRef}
       source={useNative ? null : source}
       error={nativePlayback.error ?? error}
-      videoReady={videoReady}
+      videoReady={useNative ? nativePlayback.aspect > 0 : videoReady}
       videoStageStyle={videoStageStyle}
       onLoadedMetadata={onLoadedMetadata}
       onLoadedData={onLoadedData}
@@ -554,7 +557,7 @@ export function Player() {
       onTogglePlayback={togglePlayback}
       onPrevious={previous}
       onNext={() => next()}
-      loading={useNative && source ? false : loading}
+      loading={buffering}
       error={nativePlayback.error ?? error}
       speed={speed}
       onSpeedChange={setSpeed}
@@ -576,7 +579,7 @@ export function Player() {
       onPrevious={previous}
       onNext={() => next()}
       onTogglePlayback={togglePlayback}
-      loading={useNative && source ? false : loading}
+      loading={buffering}
       error={nativePlayback.error ?? error}
       transcodeText={transcodeText}
       queueLength={queue.length}
@@ -584,7 +587,7 @@ export function Player() {
       onToggleQueue={() => setShowQueue((value) => !value)}
       onAddToPlaylist={openPlaylistPicker}
       fullscreen={fullscreen}
-      onTogglePicture={!isAudio && videoReady && canFloat(videoRef.current) ? () => {
+      onTogglePicture={!useNative && !isAudio && videoReady && canFloat(videoRef.current) ? () => {
         const video = videoRef.current;
         if (video) void togglePicture(video).catch(() =>
           useAppStore.getState().toast("error", "Could not open picture-in-picture"));
@@ -597,6 +600,7 @@ export function Player() {
 
   return (
     <div
+      data-player={expanded ? "expanded" : "compact"}
       className={
         expanded
           ? "fixed inset-0 z-[80] bg-[#0d0f10] text-white animate-fade-in"

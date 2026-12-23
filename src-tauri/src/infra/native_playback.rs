@@ -19,6 +19,18 @@ extern "C" {
         done: extern "C" fn(*mut c_void, i32, f64, f64),
         context: *mut c_void,
     );
+    fn pawchive_native_sync(
+        id: *const c_char,
+        rate: f64,
+        volume: f64,
+        seek: f64,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        reply: extern "C" fn(*mut c_void, i32, f64, f64, f64, f64),
+        context: *mut c_void,
+    );
     fn pawchive_native_stop(id: *const c_char);
 }
 
@@ -72,4 +84,69 @@ pub(crate) async fn play(
     receiver
         .await
         .map_err(|_| AppError::Playback("native playback closed unexpectedly".into()))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Controls {
+    rate: f64,
+    volume: f64,
+    seek: Option<f64>,
+    rect: [f64; 4],
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct Snapshot {
+    waiting: bool,
+    position: f64,
+    duration: f64,
+    buffered: f64,
+    aspect: f64,
+}
+
+type Reply = oneshot::Sender<Option<Snapshot>>;
+
+extern "C" fn snapshot(
+    context: *mut c_void,
+    status: i32,
+    position: f64,
+    duration: f64,
+    buffered: f64,
+    aspect: f64,
+) {
+    // SAFETY: every sync request has exactly one reply on the main queue.
+    let sender = unsafe { Box::from_raw(context.cast::<Reply>()) };
+    let _ = sender.send((status != 0).then_some(Snapshot {
+        waiting: status == 1,
+        position,
+        duration,
+        buffered,
+        aspect,
+    }));
+}
+
+pub(crate) async fn sync(id: &str, controls: Controls) -> AppResult<Option<Snapshot>> {
+    let id = CString::new(id).map_err(|_| AppError::Validation("invalid session".into()))?;
+    let [x, y, w, h] = controls.rect;
+    if controls.rect.iter().any(|v| v.abs() > 65536.) || w < 0. || h < 0. {
+        return Err(AppError::Validation("invalid player bounds".into()));
+    }
+    let (sender, receiver) = oneshot::channel::<Option<Snapshot>>();
+    // SAFETY: the bridge copies the id synchronously and owns the reply.
+    unsafe {
+        pawchive_native_sync(
+            id.as_ptr(),
+            controls.rate.clamp(0., 4.),
+            controls.volume.clamp(0., 1.),
+            controls.seek.map_or(-1., |v| v.clamp(0., 1e10)),
+            x,
+            y,
+            w,
+            h,
+            snapshot,
+            Box::into_raw(Box::new(sender)).cast(),
+        );
+    }
+    receiver
+        .await
+        .map_err(|_| AppError::Playback("native controls disconnected".into()))
 }

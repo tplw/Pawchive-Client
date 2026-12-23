@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useAppStore } from "../../../app/store";
 import { api } from "../../../shared/api";
 import { supportsNativePlayback } from "../../../shared/lib/platform";
-import type { PlaybackEngine } from "../../../shared/types";
+import type { NativeControls, PlaybackEngine } from "../../../shared/types";
 import { cachedProgress, rememberProgress } from "./progress";
 import { usePlayerStore } from "./store";
 
@@ -10,64 +10,215 @@ export function wantsNativePlayback(engine: PlaybackEngine | undefined, supporte
   return supported && (engine === "native" || engine === "automatic");
 }
 
-export function useNativePlayback(
-  itemId: string | undefined,
-  source: string | null,
-  progressKey: string | null,
-  engine: PlaybackEngine | undefined,
-  playing: boolean,
-  resumeRef: RefObject<number>,
-) {
+interface SessionOptions {
+  itemId: string | undefined;
+  source: string | null;
+  progressKey: string | null;
+  engine: PlaybackEngine | undefined;
+  resumeRef: RefObject<number>;
+  pendingSeek: RefObject<{ id: string; time: number } | null>;
+  videoRef: RefObject<HTMLVideoElement | null>;
+  audio: boolean;
+}
+
+// The WebView and the native surface share the same viewport. Keep the
+// transparent part of the shell exactly aligned with the native video.
+function bounds(stage: HTMLElement): NativeControls["rect"] {
+  const { left, top, width, height } = stage.getBoundingClientRect();
+  const scale = window.visualViewport?.scale || 1;
+  const bar = stage.closest(".player-bar");
+  const root = document.documentElement;
+  if (bar) {
+    const frame = bar.getBoundingClientRect();
+    root.style.setProperty("--bar-top", frame.top + "px");
+    root.style.setProperty("--bar-bottom", frame.bottom + "px");
+    stage.style.clipPath = `inset(${frame.top-top}px ${left+width-frame.right}px ${top+height-frame.bottom}px ${frame.left-left}px)`;
+  } else {
+    stage.style.removeProperty("clip-path");
+  }
+  return [left * scale, top * scale, width * scale, height * scale];
+}
+
+export function useNativePlayback({
+  itemId, source, progressKey, engine, resumeRef, pendingSeek, videoRef, audio,
+}: SessionOptions) {
   const [failure, setFailure] = useState<{ itemId: string; source: string }>();
   const retry = useCallback(() => setFailure(undefined), []);
   useEffect(() => retry(), [itemId, source, engine, retry]);
   const failed = Boolean(failure && failure.itemId === itemId && failure.source === source);
   const native = wantsNativePlayback(engine, supportsNativePlayback) && !(engine === "automatic" && failed);
+  const [waiting, setWaiting] = useState(false);
+  const [aspect, setAspect] = useState(0);
+  const refresh = useRef<() => void>(() => {});
+  const expanded = usePlayerStore(state => state.expanded);
+  useEffect(() => { refresh.current(); }, [expanded]);
 
   useEffect(() => {
-    if (!native || failed || !playing || !source || !itemId) return;
-    const controller = new AbortController();
-    const signal = controller.signal;
-    const run = async () => {
-      const player = usePlayerStore.getState();
-      const settings = useAppStore.getState().settings;
-      let position = player.currentTime;
-      if (!position && settings.resumePlayback && progressKey) {
-        const progress = cachedProgress(progressKey) ?? await api.getProgress(progressKey).catch(() => null);
-        if (progress && progress.position > 5 &&
-            (!progress.duration || progress.position < progress.duration - 8)) {
-          position = progress.position;
-        }
-      }
-      signal.throwIfAborted();
-      const result = await api.playNative(source, position, player.muted ? 0 : player.volume, player.speed, signal);
-      if (signal.aborted || usePlayerStore.getState().currentId !== itemId) return;
-      if (progressKey && result.position > 3) {
-        const progress = {
-          filePath: progressKey,
-          position: result.position,
-          duration: result.duration,
-          updatedAt: Math.floor(Date.now() / 1000),
-        };
-        rememberProgress(progress);
-        void api.saveProgress(progress).catch(() => undefined);
-      }
-      player.setPosition(result.position, result.duration);
-      if (result.reason === "failed") {
-        resumeRef.current = result.position;
-        throw new Error("Native playback failed");
-      }
-      if (result.reason === "ended" && useAppStore.getState().settings.autoplayNext) player.next(true);
-      else player.setPlaying(false);
+    setAspect(0);
+    setWaiting(false);
+    if (!native || failed || !source || !itemId) return;
+    const stage = videoRef.current?.parentElement;
+    let disposed = false;
+    const active = () => usePlayerStore.getState().currentId === itemId && !disposed;
+    const restoreStage = () => {
+      stage?.style.removeProperty("clip-path");
+      const root = document.documentElement;
+      delete root.dataset.nativeVideo;
+      root.style.removeProperty("--bar-top");
+      root.style.removeProperty("--bar-bottom");
     };
-    void run().catch(() => {
-      if (signal.aborted || usePlayerStore.getState().currentId !== itemId) return;
+    let controller: AbortController | undefined;
+    let requestId: string | undefined;
+    let syncing = false;
+    let queued = false;
+    let ended = false;
+    let latest: { position: number; duration: number } | undefined;
+    let lastSaved: { position: number; duration: number } | undefined;
+    let lastSave = Date.now();
+    let lastBand = -1;
+    let awaitingReady = false;
+
+    const save = () => {
+      if (!progressKey || !latest || latest.position < 3 || lastSaved === latest) return;
+      lastSaved = latest;
+      lastSave = Date.now();
+      const progress = {
+        filePath: progressKey, position: latest.position, duration: latest.duration,
+        updatedAt: Math.floor(lastSave / 1000),
+      };
+      rememberProgress(progress);
+      void api.saveProgress(progress).catch(() => undefined);
+    };
+
+    const fail = () => {
+      if (!active()) return;
+      controller?.abort();
+      requestId = undefined;
+      resumeRef.current = latest?.position ?? usePlayerStore.getState().currentTime;
+      if (engine === "automatic" && !pendingSeek.current && resumeRef.current > 0) {
+        pendingSeek.current = { id: itemId, time: resumeRef.current };
+      }
       setFailure({ itemId, source });
       if (engine === "native") usePlayerStore.getState().setPlaying(false);
-    });
-    return () => controller.abort();
-  }, [engine, failed, itemId, native, playing, progressKey, resumeRef, source]);
+    };
 
-  return { native, error: native && failed ? "The native player could not play this item." : null,
-    retry };
+    // Serialize IPC so rapid scrubs cannot apply an older response after a
+    // newer one. The pending seek survives until AVPlayer owns this session.
+    const sync = async () => {
+      if (!requestId || !active()) return;
+      if (syncing) { queued = true; return; }
+      syncing = true;
+      const id = requestId;
+      const player = usePlayerStore.getState();
+      const pending = pendingSeek.current;
+      try {
+        const snapshot = await api.syncNative(id, {
+          rate: player.playing ? player.speed : 0,
+          volume: player.muted ? 0 : player.volume,
+          seek: pending?.id === itemId ? pending.time : null,
+          rect: stage && !audio ? bounds(stage) : [0, 0, 0, 0],
+        });
+        if (!snapshot || !active() || requestId !== id || pendingSeek.current !== pending) return;
+        // Revealing the page before WebKit applies native transparency can
+        // leave its opaque backing over the video until the next navigation.
+        if (stage && !audio) {
+          const mode = stage.closest(".player-bar") ? "compact" : "expanded";
+          const root = document.documentElement;
+          if (root.dataset.nativeVideo !== mode) root.dataset.nativeVideo = mode;
+        }
+        pendingSeek.current = null;
+        latest = snapshot;
+        setAspect(snapshot.aspect);
+        awaitingReady = snapshot.waiting;
+        setWaiting(snapshot.waiting && player.playing);
+        player.setPosition(snapshot.position, snapshot.duration);
+        player.setBuffered(snapshot.buffered);
+        if (player.playing && Date.now() - lastSave >= 5000) save();
+        const ahead = player.playing
+          ? Math.max(0, Math.floor((snapshot.buffered - snapshot.position) / player.speed)) : 20;
+        const band = ahead >= 20 ? 2 : ahead >= 4 ? 1 : 0;
+        if (lastBand !== band && source.startsWith("http://127.0.0.1:")) {
+          lastBand = band;
+          void api.reportMediaBuffer(source, Math.min(254, ahead)).catch(() => { lastBand = -1; });
+        }
+      } catch {
+        if (requestId === id) fail();
+      } finally {
+        syncing = false;
+        if (queued) { queued = false; void sync(); }
+      }
+    };
+
+    const run = async () => {
+      if (controller || !active()) return;
+      const player = usePlayerStore.getState();
+      if (!player.playing) return;
+      controller = new AbortController();
+      const { signal } = controller;
+      setWaiting(true);
+      let position = ended ? 0 : player.currentTime;
+      if (!ended && !position && useAppStore.getState().settings.resumePlayback && progressKey) {
+        const progress = cachedProgress(progressKey) ?? await api.getProgress(progressKey).catch(() => null);
+        if (progress && progress.position > 5 &&
+            (!progress.duration || progress.position < progress.duration - 8)) position = progress.position;
+      }
+      if (signal.aborted || !active()) return;
+      if (pendingSeek.current?.id === itemId) position = pendingSeek.current.time;
+      const state = usePlayerStore.getState();
+      const result = await api.playNative(source, position, state.muted ? 0 : state.volume, state.speed, signal, id => {
+        requestId = id;
+        void sync();
+      });
+      if (signal.aborted || !active()) return;
+      requestId = undefined;
+      restoreStage();
+      setAspect(0);
+      latest = result;
+      setWaiting(false);
+      player.setPosition(result.position, result.duration);
+      if (result.reason === "failed") return fail();
+      ended = result.reason === "ended";
+      save();
+      if (ended && useAppStore.getState().settings.autoplayNext) player.next(true);
+      else player.setPlaying(false);
+      controller = undefined;
+    };
+
+    const unsubscribe = usePlayerStore.subscribe((state, previous) => {
+      if (!active()) return;
+      if (state.playing !== previous.playing) {
+        if (!state.playing) save();
+        else if (!controller) void run().catch(fail);
+      }
+      if (state.playing !== previous.playing || state.speed !== previous.speed ||
+          state.muted !== previous.muted || state.volume !== previous.volume) void sync();
+    });
+    refresh.current = sync;
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    if (stage) observer?.observe(stage);
+    window.addEventListener("resize", sync);
+    window.addEventListener("pawchive:seek", sync);
+    window.addEventListener("pawchive:save-progress", save);
+    window.addEventListener("pagehide", save);
+    const timer = window.setInterval(() => {
+      if (requestId && (usePlayerStore.getState().playing || awaitingReady || !latest || pendingSeek.current)) void sync();
+    }, 250);
+    void run().catch(fail);
+    return () => {
+      disposed = true;
+      unsubscribe();
+      refresh.current = () => {};
+      observer?.disconnect();
+      window.clearInterval(timer);
+      window.removeEventListener("resize", sync);
+      window.removeEventListener("pawchive:seek", sync);
+      window.removeEventListener("pawchive:save-progress", save);
+      window.removeEventListener("pagehide", save);
+      controller?.abort();
+      save();
+      restoreStage();
+    };
+  }, [audio, engine, failed, itemId, native, pendingSeek, progressKey, resumeRef, source, videoRef]);
+
+  return { native, waiting, aspect, error: native && failed ? "The native player could not play this item." : null, retry };
 }

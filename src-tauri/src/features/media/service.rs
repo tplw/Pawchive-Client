@@ -158,6 +158,15 @@ impl MediaService {
         crate::infra::native_playback::play(request_id, &url, position, volume, speed).await
     }
 
+    #[cfg(target_vendor = "apple")]
+    pub(crate) async fn sync_native(
+        &self,
+        request_id: &str,
+        controls: crate::infra::native_playback::Controls,
+    ) -> AppResult<Option<crate::infra::native_playback::Snapshot>> {
+        crate::infra::native_playback::sync(request_id, controls).await
+    }
+
     pub(crate) async fn resolve(
         &self,
         url: &str,

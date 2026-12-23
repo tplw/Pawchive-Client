@@ -490,3 +490,52 @@ button,
     transform: scale(0.97);
   }
 }
+
+/* Only the stage exposes the AVPlayerLayer underneath WebKit. Preserve the
+   shell around the compact player, including the mobile tab bar. */
+html[data-native-video],
+html[data-native-video] body,
+html[data-native-video] .app-shell,
+html[data-native-video] [data-player],
+html[data-native-video] [data-player] > :first-child,
+html[data-native-video] .player-stage {
+  background: transparent;
+}
+
+html[data-native-video] .player-stage video {
+  visibility: hidden;
+}
+
+html[data-native-video="compact"] .app-shell {
+  isolation: isolate;
+}
+
+html[data-native-video="compact"] .app-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(to bottom, rgb(var(--base)) var(--bar-top),
+    transparent var(--bar-top) var(--bar-bottom), rgb(var(--base)) var(--bar-bottom));
+}
+
+/* The compact stage clips its shadow at the bar edges. */
+html[data-native-video="compact"] .player-stage {
+  box-shadow: 0 0 0 100vmax rgb(var(--surface));
+}
+
+html[data-native-video="expanded"] .app-shell {
+  visibility: hidden;
+}
+
+html[data-native-video="expanded"] [data-player="expanded"] {
+  visibility: visible;
+}
+
+html[data-native-video="expanded"] .player-stage {
+  box-shadow: 0 0 0 100vmax black;
+}
+
+html[data-native-video="compact"] .player-stage + div {
+  z-index: 1;
+}

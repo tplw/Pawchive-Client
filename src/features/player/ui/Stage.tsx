@@ -85,7 +85,7 @@ export function PlayerStage({
           : undefined
       }
       className={cn(
-        "relative flex shrink-0 items-center justify-center overflow-hidden bg-black",
+        "player-stage relative flex shrink-0 items-center justify-center overflow-hidden bg-black",
         expanded
           ? isAudio
             ? "absolute inset-0"

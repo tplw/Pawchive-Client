@@ -40,6 +40,12 @@ On macOS and iOS, `play_native` takes a resolved `source`, `position`,
 registered loopback streams. The result contains `reason` (`closed`,
 `ended` or `failed`), `position` and `duration`.
 
+`sync_native` takes the same `requestId` and a `controls` object with `rate`
+(zero pauses), `volume`, nullable `seek` in seconds and `rect` as [left, top,
+width, height] in WebView points. Audio uses a zero rectangle. It returns
+null for an inactive request or `waiting`, `position`, `duration`, `buffered`
+and `aspect` for the matching session.
+
 `open_in_vlc` takes `url`, nullable `localPath` and `audio`. On mobile it
 validates the source and returns unit after launching VLC or presenting the
 iOS share sheet. Pawchive pauses its own player and receives no progress

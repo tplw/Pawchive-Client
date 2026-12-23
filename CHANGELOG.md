@@ -12,6 +12,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Play native video directly in Pawchive’s compact and expanded players on macOS and iOS.
 - Long creator and post feeds use less memory and defer new thumbnails during fast scrolling.
 - Speed up date sorting, repeated creator search pages and refreshes of unchanged creators. Keep directory browsing available during background sync.
 - Load the player on demand, limit session memory and speed up matching creator names and IDs.

@@ -270,6 +270,8 @@ pub fn run() {
             commands::open_in_vlc,
             #[cfg(target_vendor = "apple")]
             commands::play_native,
+            #[cfg(target_vendor = "apple")]
+            commands::sync_native,
             commands::resolve_media,
             commands::get_media_size,
             commands::get_card_artwork,

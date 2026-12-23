@@ -517,7 +517,7 @@ export function SettingsPage() {
             </label>
             <p className="pb-1 text-[10px] text-muted">
               {supportsNativePlayback
-                ? "Native opens Apple’s player. Automatic uses WebView if native playback fails."
+                ? "Native uses AVPlayer inside Pawchive. Automatic uses WebView if native playback fails."
                 : "Automatic uses WebView on this platform. Native playback is available on macOS and iOS."}
             </p>
             <Toggle
