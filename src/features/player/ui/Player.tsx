@@ -1,4 +1,5 @@
 import { canFloat, togglePicture } from "../model/picture";
+import { useNextMetadata } from "../model/useNextMetadata";
 import { useMediaLease } from "../../../shared/lib/useMediaLease";
 import { Music2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -157,6 +158,11 @@ export function Player() {
     return () => events.forEach((name) => video.removeEventListener(name, report));
   }, [source, videoRef]);
 
+  const following = useMemo(() => {
+    const index = queue.findIndex(entry => entry.id === itemId);
+    return index >= 0 ? queue[index+1] : undefined;
+  }, [queue,itemId]);
+  useNextMetadata(videoRef.current, source, following, settings.autoplayNext && playing);
   useMediaLease(source ?? codecFailure?.url ?? null);
   const playVlc = useVlc(
     codecFailure?.url ?? null, item, settings.showVlcButton, () => dismissVlc(codecFailure),

@@ -31,6 +31,13 @@ impl Db {
     pub fn sync_creators(&self, items: &[CreatorSummary]) -> AppResult<usize> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction()?;
+        let bulk = items.len() >= 1000
+            && !tx.query_row("SELECT EXISTS(SELECT 1 FROM creators)", [], |r| {
+                r.get::<_, bool>(0)
+            })?;
+        if bulk {
+            tx.execute("INSERT INTO creator_bulk_import VALUES(1)", [])?;
+        }
         {
             let mut stmt = tx.prepare(
                 "INSERT INTO creators(service, id, name, public_id, indexed, updated, favorited, ever_imported)
@@ -58,6 +65,12 @@ impl Db {
                     item.ever_imported.unwrap_or(true),
                 ])?;
             }
+        }
+        if bulk {
+            tx.execute_batch(
+                "INSERT INTO creator_search(creator_search) VALUES('rebuild');
+                DELETE FROM creator_bulk_import;",
+            )?;
         }
         tx.commit()?;
         Ok(items.len())
@@ -156,10 +169,27 @@ impl Db {
                         position INTEGER PRIMARY KEY, creator_row INTEGER NOT NULL);
                         DELETE FROM temp.directory_matches;",
                     )?;
+                    // Keep LIKE as the final authority for escaping and case.
+                    // Skip materializing a large posting list for common terms.
+                    let mut bindings = values.clone();
+                    let mut candidates = "";
+                    if trimmed.is_ascii()
+                        && (3..=128).contains(&trimmed.len())
+                        && !trimmed.contains('\0')
+                    {
+                        let phrase = format!("\"{}\"", trimmed.replace('"', "\"\""));
+                        let broad:bool = tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM creator_search WHERE creator_search MATCH ? LIMIT 1 OFFSET 4096)",
+                            [&phrase], |r| r.get(0))?;
+                        if !broad {
+                            candidates = "AND rowid IN (SELECT rowid FROM creator_search WHERE creator_search MATCH ?)";
+                            bindings.push(SqlValue::Text(phrase));
+                        }
+                    }
                     let total = tx.execute(
                         &format!("INSERT INTO temp.directory_matches(creator_row)
-                            SELECT rowid FROM creators NOT INDEXED {where_sql} ORDER BY {order_sql}"),
-                        params_from_iter(values.iter()),
+                            SELECT rowid FROM creators NOT INDEXED {where_sql} {candidates} ORDER BY {order_sql}"),
+                        params_from_iter(bindings.iter()),
                     )? as i64;
                     replacement = Some(DirectoryPageIndex {
                         version,

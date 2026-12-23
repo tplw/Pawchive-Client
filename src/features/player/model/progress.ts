@@ -8,7 +8,9 @@ import type { PlaybackProgress } from "../../../shared/types";
 const progressCache = new Map<string, PlaybackProgress>();
 
 export function rememberProgress(progress: PlaybackProgress): void {
+  progressCache.delete(progress.filePath);
   progressCache.set(progress.filePath, progress);
+  if (progressCache.size > 512) progressCache.delete(progressCache.keys().next().value!);
 }
 
 export function cachedProgress(key: string): PlaybackProgress | null {

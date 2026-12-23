@@ -20,10 +20,10 @@ interface CardGridProps<T> {
   onEndReached?: () => void;
 }
 
+export const DeferGridImages = createContext(false);
+
 // Keep whole rows in document flow. Padding represents the skipped rows so
 // pagination and route scroll restoration see the full height on every frame.
-const overscan = 3;
-export const DeferGridImages = createContext(false);
 
 export function CardGrid<T>({
   items,
@@ -48,6 +48,7 @@ export function CardGrid<T>({
       return;
     }
     let previous = root.scrollTop;
+    let jumpThreshold = root.clientHeight / 2;
     let timer: number | undefined;
     const measure = () => {
       const width = grid.clientWidth;
@@ -63,6 +64,9 @@ export function CardGrid<T>({
       const columnWidth = (width - gap * (columns - 1)) / columns;
       const height = typeof itemHeight === "function" ? itemHeight(columnWidth) : itemHeight;
       const stride = height + gap;
+      const overscan = columns >= 5 ? 2 : 3;
+      // Dense grids replace several images with every row crossed.
+      jumpThreshold = Math.min(root.clientHeight / 2, columns >= 5 ? stride : Infinity);
       const offset = root.getBoundingClientRect().top - grid.getBoundingClientRect().top;
       const rows = Math.ceil(count / columns);
       const first = Math.max(0, Math.min(rows - 1, Math.floor(offset / stride)) - overscan);
@@ -82,7 +86,7 @@ export function CardGrid<T>({
     // During scrollbar drags whole screens can pass between frames. Avoid
     // starting requests for images that disappear before they can decode.
     const scroll = () => {
-      if (Math.abs(root.scrollTop - previous) > root.clientHeight / 2) {
+      if (Math.abs(root.scrollTop - previous) > jumpThreshold) {
         setJumping(true);
         window.clearTimeout(timer);
         timer = window.setTimeout(() => setJumping(false), 80);

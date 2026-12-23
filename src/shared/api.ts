@@ -1,3 +1,4 @@
+import { clearArtwork } from "./lib/artworkCache";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   Announcement,
@@ -402,6 +403,11 @@ export const api = {
     cancellable(signal, (requestId) => call<ResolvedMedia>("resolve_media", { url, refresh, requestId, cachePlayback })),
   getMediaSize: (url: string, signal?: AbortSignal) =>
     cancellable(signal, (requestId) => call<number | null>("get_media_size", { url, requestId })),
+  getCardArtwork: (url: string, signal: AbortSignal) =>
+    cancellable(signal, async requestId => {
+      const bytes = await call<ArrayBuffer | number[]>("get_card_artwork", { url, requestId });
+      return Array.isArray(bytes) ? new Uint8Array(bytes).buffer : bytes;
+    }),
   getImageDimensions: (url: string, signal?: AbortSignal, localPath?: string) =>
     cancellable(signal, (requestId) => call<{ width: number; height: number } | null>(
       "get_image_dimensions", { url, requestId, localPath },
@@ -412,7 +418,10 @@ export const api = {
     call<string>("cache_media", { url, requestId }),
   reportMediaBuffer: (url: string, seconds: number) => call<void>("report_media_buffer", { url, seconds }),
   setActiveMedia: (urls: string[]) => call<void>("set_active_media", { urls }),
-  clearMediaCache: () => call<number>("clear_media_cache"),
+  clearMediaCache: async () => {
+    const [removed] = await Promise.all([call<number>("clear_media_cache"), clearArtwork()]);
+    return removed;
+  },
   canTranscode: () => call<boolean>("can_transcode"),
   transcodeMedia: (url: string, requestId?: string) =>
     call<string>("transcode_media", { url, requestId }),

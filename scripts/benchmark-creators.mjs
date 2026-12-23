@@ -6,10 +6,13 @@ import { preview } from "vite";
 const engine = process.argv.includes("--webkit") ? "webkit" : "chromium";
 const browserType = createRequire(import.meta.url)("playwright")[engine];
 const posts = process.argv.includes("--posts");
-const origin = "http://127.0.0.1:15443";
+const pages = process.argv.includes("--long") ? 200 : 20;
+const artwork = process.argv.includes("--artwork");
+const port = Number(process.env.PAWCHIVE_BENCH_PORT ?? 15443);
+const origin = `http://127.0.0.1:${port}`;
 
 /* global window, document, requestAnimationFrame, performance */
-function archiveFixture(size) {
+function archiveFixture({size, pages, artwork}) {
   window.__TAURI_INTERNALS__ = {
     transformCallback: () => 1,
     unregisterCallback() {},
@@ -17,24 +20,36 @@ function archiveFixture(size) {
       switch (command) {
         case "get_settings":
           return {
-            sidebarVisible: true, postCardSize: size, resumePlayback: true, loadAheadPages: 1,
+            cacheMedia: artwork, sidebarVisible: true, postCardSize: size, resumePlayback: true, loadAheadPages: 1,
             autoCheckUpdates: false, hiddenKeywords: [], blockedCreators: [], accentColor: "#d6aea8",
             mediaFilter: "all", volume: 1, playbackSpeed: 1,
           };
         case "get_config":
           return {
-            apiBase: "https://example.org", staticBase: "https://example.org",
+            apiBase: "https://example.org", staticBase: artwork ? "https://pawchive.pw" : "https://example.org",
             imageBase: "https://example.org", fileBase: "https://example.org", appVersion: "1.0.9",
           };
         case "get_creator_index_status":
           return { count: 100000, syncedAt: Date.now() / 1000 };
+        case "get_card_artwork": {
+          window.artworkRequests ??= {};
+          window.artworkRequests[args.url] = (window.artworkRequests[args.url] ?? 0) + 1;
+          const canvas = document.createElement("canvas");
+          canvas.width = 1024;
+          canvas.height = 512;
+          return (await new Promise(resolve => canvas.toBlob(resolve))).arrayBuffer();
+        }
+        case "get_creator":
+          return { id: args.creatorId, name: "Profile " + args.creatorId, service: "patreon" };
+        case "get_creator_profile": return null;
+        case "get_creator_posts": return { items: [], offset: 0, hasMore: false };
         case "list_creators":
           return {
             items: Array.from({ length: 60 }, (_, i) => ({
               id: String(args.offset + i + 1), name: "Test " + (args.offset + i),
               service: "patreon", is_favorite: false, updated: 1763039000, favorited: 132,
             })),
-            offset: args.offset, hasMore: args.offset < 1140, total: 1200, synced: true,
+            offset: args.offset, hasMore: args.offset < (pages-1)*60, total: pages*60, synced: true,
           };
         case "get_account_state": return { loggedIn: false };
         case "get_popular_posts":
@@ -46,7 +61,7 @@ function archiveFixture(size) {
               thumbnailUrl: "https://example.org/" + (args.offset + i),
               mediaKinds: ["video"], attachmentCount: 1, imported: true,
             })),
-            offset: args.offset, hasMore: args.offset < 950,
+            offset: args.offset, hasMore: args.offset < (pages-1)*50,
           };
         case "can_transcode": return false;
         default: return [];
@@ -67,7 +82,7 @@ async function measure(browser, width, height) {
     const { usedSize } = await session.send("Runtime.getHeapUsage");
     return Number((usedSize / 1048576).toFixed(1));
   }
-  await page.route("**/*", route => route.request().url().startsWith(origin + "/")
+  await page.route("**/*", route => route.request().url().startsWith(origin + "/") || route.request().url().startsWith("blob:")
     ? route.continue()
     : route.fulfill({
         contentType: "image/svg+xml",
@@ -75,18 +90,38 @@ async function measure(browser, width, height) {
       }));
   const size = process.argv.find(arg => ["small", "large"].includes(arg)) ?? "medium";
   const pageSize = posts ? 50 : 60;
-  await page.addInitScript(archiveFixture, size);
+  await page.addInitScript(archiveFixture, {size, pages, artwork});
   await page.goto(origin + (posts ? "/#/discover" : "/#/creators"));
   await page.waitForSelector(".card-grid-item");
+  if (artwork && !posts) {
+    const avatar = '.card-grid-item [aria-label="Open Test 0"] img[alt=""]:not(.site-icon)';
+    await page.waitForFunction(selector => document.querySelector(selector)?.naturalWidth === 160, avatar);
+    // Image display and the asynchronous cache write finish independently.
+    await page.waitForFunction(() => new Promise(resolve => {
+      const open = window.indexedDB.open("pawchive-artwork");
+      open.onsuccess = () => {
+        const db = open.result;
+        const read = db.transaction("images").objectStore("images")
+          .getKey("https://pawchive.pw/icons/patreon/1");
+        read.onsuccess = () => resolve(Boolean(read.result));
+        db.close();
+      };
+    }), undefined, {timeout: 5000});
+    await page.reload();
+    await page.waitForFunction(selector => document.querySelector(selector)?.naturalWidth === 160, avatar);
+    if (await page.evaluate(() => window.artworkRequests?.["https://pawchive.pw/icons/patreon/1"])) {
+      throw new Error("Duplicate fetch after reload");
+    }
+  }
   const startupMs = Math.round(await page.evaluate(() => performance.now()));
   const startHeapMiB = await heapMiB();
-  for (let i = 1; i < 20; i++) {
+  for (let i = 1; i < pages; i++) {
     await page.locator("#main-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
     await page.waitForFunction(n =>
       Number(document.querySelector("[data-grid-count]")?.dataset.gridCount) > n, i * pageSize);
   }
   await page.locator("#main-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
-  await page.waitForSelector(`[aria-label="Open Test ${20 * pageSize - 1}"]`);
+  await page.waitForSelector(`[aria-label="Open Test ${pages * pageSize - 1}"]`);
   await page.waitForSelector(".card-grid-item img");
   const endHeapMiB = await heapMiB();
   const timings = await page.evaluate(async () => {
@@ -121,7 +156,7 @@ async function measure(browser, width, height) {
     await new Promise(requestAnimationFrame);
     return el.scrollTop;
   });
-  const middle = `[aria-label="Open Test ${10 * pageSize}"]`;
+  const middle = `[aria-label="Open Test ${pages / 2 * pageSize}"]`;
   await page.waitForSelector(middle);
   await page.evaluate(() => { window.location.hash = "#/settings"; });
   await page.waitForSelector("[data-grid-count]", { state: "detached" });
@@ -129,11 +164,19 @@ async function measure(browser, width, height) {
   await page.waitForSelector(middle);
   await page.waitForFunction(y =>
     Math.abs(document.getElementById("main-scroll").scrollTop - y) <= 1, saved);
-  console.log({ engine, posts, size, width, startupMs, startHeapMiB, endHeapMiB, ...timings });
+  if (pages === 200 && !posts) {
+    for (let i = 1; i <= 100; i++) {
+      await page.evaluate(n => { window.location.hash = "#/creator/patreon/" + n; }, i);
+      await page.getByText("Profile " + i, { exact: true }).first().waitFor();
+      await page.goBack();
+      await page.waitForSelector(middle);
+    }
+  }
+  console.log({ engine, pages, posts, size, width, startupMs, startHeapMiB, endHeapMiB, ...timings });
   await page.close();
 }
 
-const server = await preview({ preview: { host: "127.0.0.1", port: 15443, strictPort: true } });
+const server = await preview({ preview: { host: "127.0.0.1", port, strictPort: true } });
 let browser;
 try {
   browser = await browserType.launch();

@@ -97,6 +97,69 @@ pub fn srt_to_vtt(input: &str) -> String {
     out
 }
 
+fn artwork_url(cfg: &PawchiveConfig, raw: &str) -> AppResult<url::Url> {
+    let url = validate_media_remote_url(raw)?;
+    if url.query().is_some()
+        || url.fragment().is_some()
+        || !(["icons", "banners"].iter().any(|kind| {
+            url.as_str()
+                .starts_with(&format!("{}/{kind}/", cfg.static_base))
+        }) || url
+            .as_str()
+            .starts_with(&format!("{}/thumbnail/data/", cfg.image_base)))
+    {
+        return Err(AppError::UnsafeUrl(
+            "expected public archive artwork".into(),
+        ));
+    }
+    Ok(url)
+}
+
+pub(crate) async fn card_artwork(
+    cfg: &PawchiveConfig,
+    client: &reqwest::Client,
+    raw: &str,
+) -> AppResult<Vec<u8>> {
+    const MAX: usize = 2 * 1024 * 1024;
+    let url = artwork_url(cfg, raw)?;
+    let mut response = client
+        .get(url)
+        .header(reqwest::header::REFERER, "https://pawchive.pw/")
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| AppError::NotFound)?;
+    artwork_url(cfg, response.url().as_str())?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| AppError::NotFound)? {
+        if bytes.len() + chunk.len() > MAX {
+            return Err(AppError::NotFound);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let size = imagesize::blob_size(&bytes).map_err(|_| AppError::NotFound)?;
+    if size.width.saturating_mul(size.height) > 12_000_000 {
+        return Err(AppError::NotFound);
+    }
+    Ok(bytes)
+}
+
+#[test]
+fn artwork_only_accepts_unsigned_archive_paths() {
+    let cfg = PawchiveConfig::default();
+    assert!(artwork_url(&cfg, "https://pawchive.pw/icons/patreon/42").is_ok());
+    assert!(artwork_url(&cfg, "https://img.pawchive.pw/thumbnail/data/a.jpg").is_ok());
+    for bad in [
+        "https://pawchive.pw/icons/a?sig=x",
+        "https://pawchive.pw/banners/a#x",
+        "https://example.org/icons/a",
+        "https://pawchive.pw/icons/../account",
+    ] {
+        assert!(artwork_url(&cfg, bad).is_err());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

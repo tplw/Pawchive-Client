@@ -108,6 +108,15 @@ fn prune_tokens(tokens: &mut HashMap<String, Registered>) {
     }
 }
 
+// Keep only one small, fully delivered probe. Never delay the first write
+// or reuse bytes across different registrations of the same remote URL.
+struct Probe {
+    source: std::sync::Weak<RemoteSource>,
+    start: u64,
+    bytes: Arc<Vec<u8>>,
+    saved: Instant,
+}
+
 /// A tiny loopback HTTP server for downloaded media.
 ///
 /// WKWebView's custom asset protocol does not reliably support the Range
@@ -128,6 +137,7 @@ pub struct LocalMediaServer {
     accept_task: Arc<Mutex<Option<tauri::async_runtime::JoinHandle<()>>>>,
     sequential: sequential::Slot,
     remote_tail: startup_block::Slot<RemoteSource>,
+    probe: Arc<Mutex<Option<Probe>>>,
     proton_startup: startup_block::Slot<proton_drive_rs::RevisionReader>,
     /// Shared with downloads and background fetches so active playback wins.
     priority: Arc<PlaybackPriority>,
@@ -142,6 +152,7 @@ impl LocalMediaServer {
             accept_task: Arc::new(Mutex::new(None)),
             sequential: Arc::default(),
             remote_tail: Arc::default(),
+            probe: Arc::default(),
             proton_startup: Arc::default(),
             priority: Arc::new(PlaybackPriority::new()),
         };
@@ -308,6 +319,7 @@ impl LocalMediaServer {
         };
         if let Ok(tokens) = self.tokens.lock() {
             if let Some(entry) = tokens.get(token) {
+                self.priority.report_buffer(seconds);
                 entry
                     .buffer
                     .store(seconds.saturating_add(1), Ordering::Relaxed);
@@ -396,6 +408,7 @@ impl LocalMediaServer {
             accept_task: Arc::new(Mutex::new(None)),
             sequential: Arc::default(),
             remote_tail: Arc::default(),
+            probe: Arc::default(),
             proton_startup: Arc::default(),
             priority: Arc::new(PlaybackPriority::new()),
         }
@@ -1303,6 +1316,37 @@ async fn serve_remote(
     }
 
     let _lease = is_media_stream(&source.content_type).then(|| server.priority.begin());
+    let small = body_length <= 128 * 1024 && is_media_stream(&source.content_type);
+    if small {
+        let hit = server
+            .probe
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|p| {
+                p.source.ptr_eq(&Arc::downgrade(&source))
+                    && p.saved.elapsed() < Duration::from_secs(15)
+                    && start >= p.start
+                    && end - p.start < p.bytes.len() as u64
+            })
+            .map(|p| (p.bytes.clone(), (start - p.start) as usize));
+        if let Some((bytes, offset)) = hit {
+            write_media_headers(
+                &mut socket,
+                prepared.status,
+                &source.content_type,
+                body_length,
+                etag,
+                prepared.range,
+            )
+            .await?;
+            let slice = &bytes[offset..offset + body_length as usize];
+            if let Some(writer) = &cache {
+                writer.record(&server, start, slice).await;
+            }
+            return socket.write_all(slice).await;
+        }
+    }
     if let Some(cursor) = Sequential::take(&server.sequential, &source, start, end) {
         write_media_headers(
             &mut socket,
@@ -1473,6 +1517,7 @@ async fn serve_remote(
     let mut unscheduled = body_length.saturating_sub(first_len);
 
     let first_began = Instant::now();
+    let mut probe = small.then(Vec::new);
     let first_written = stream_remote_body(
         &mut socket,
         response,
@@ -1480,6 +1525,7 @@ async fn serve_remote(
         first_len,
         start,
         recording,
+        probe.as_mut(),
         || {
             top_up_chunks(
                 &mut pending,
@@ -1497,6 +1543,14 @@ async fn serve_remote(
     )
     .await
     .inspect_err(|_| abort_pending(&mut pending))?;
+    if let Some(bytes) = probe.filter(|v| v.len() as u64 == body_length) {
+        *server.probe.lock().unwrap_or_else(|e| e.into_inner()) = Some(Probe {
+            source: Arc::downgrade(&source),
+            start,
+            bytes: Arc::new(bytes),
+            saved: Instant::now(),
+        });
+    }
     if first_written > 0 {
         controller.observe_playback(first_written, first_began.elapsed());
     }
@@ -1522,6 +1576,7 @@ async fn serve_remote(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn stream_remote_body(
     socket: &mut OwnedWriteHalf,
     mut response: reqwest::Response,
@@ -1529,6 +1584,7 @@ async fn stream_remote_body(
     mut remaining: u64,
     start: u64,
     recording: Option<(&PlaybackCache, &LocalMediaServer)>,
+    mut probe: Option<&mut Vec<u8>>,
     on_startup: impl FnOnce(),
 ) -> std::io::Result<u64> {
     let mut on_startup = Some(on_startup);
@@ -1569,6 +1625,9 @@ async fn stream_remote_body(
                 .await;
         }
         socket.write_all(&available[..take]).await?;
+        if let Some(bytes) = probe.as_mut() {
+            bytes.extend_from_slice(&available[..take]);
+        }
         remaining -= take as u64;
         if requested - remaining >= STARTUP_BYTES {
             if let Some(start_prefetch) = on_startup.take() {
@@ -1980,7 +2039,7 @@ mod tests {
             etag: "\"remote-test\"".into(),
         });
         let response = reqwest::Client::new()
-            .get(url)
+            .get(&url)
             .header(reqwest::header::RANGE, "bytes=2-5")
             .send()
             .await
@@ -1995,6 +2054,14 @@ mod tests {
             "video/mp4"
         );
         assert_eq!(response.bytes().await.unwrap().as_ref(), b"2345");
+        let replay = reqwest::Client::new()
+            .get(url)
+            .header(reqwest::header::RANGE, "bytes=3-4")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replay.bytes().await.unwrap().as_ref(), b"34");
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
     }
 
     /// Google Drive answers a request for the whole file with its "quota

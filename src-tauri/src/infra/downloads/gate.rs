@@ -74,6 +74,7 @@ impl DownloadGate {
     pub async fn acquire(&self, id: &str, token: &CancellationToken) -> Option<Slot<'_>> {
         loop {
             let changed = self.changed.notified();
+            let idle = self.priority.idle.notified();
             {
                 let mut queue = self.lock();
                 if token.is_cancelled() {
@@ -89,7 +90,7 @@ impl DownloadGate {
                     return Some(Slot(self));
                 }
             }
-            tokio::select! { _ = token.cancelled() => {}, _ = changed => {} }
+            tokio::select! { _ = token.cancelled() => {}, _ = changed => {}, _ = idle => {} }
         }
     }
 }
@@ -124,6 +125,37 @@ mod tests {
         assert_eq!(gate.lock().running, 1);
         drop(c);
         assert!(gate.acquire("d", &token).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn large_queue_drains_in_order_across_playback() {
+        let gate = DownloadGate::new(4);
+        let token = CancellationToken::new();
+        for n in 0..500 {
+            gate.register(&n.to_string());
+        }
+        for n in 0..500 {
+            let _lease = (n % 3 == 0).then(|| gate.priority.begin());
+            let _slot = gate.acquire(&n.to_string(), &token).await.unwrap();
+            assert_eq!(gate.lock().waiting.len(), 499 - n);
+        }
+        assert_eq!(gate.lock().running, 0);
+    }
+
+    #[tokio::test]
+    async fn queued_download_wakes_when_last_playback_ends() {
+        let priority = Arc::new(PlaybackPriority::new());
+        let gate = DownloadGate::with_priority(2, priority.clone());
+        let lease = priority.begin();
+        let token = CancellationToken::new();
+        gate.register("a");
+        gate.register("b");
+        let _a = gate.acquire("a", &token).await.unwrap();
+        let mut b = std::pin::pin!(gate.acquire("b", &token));
+        use tokio::time::{timeout, Duration};
+        assert!(timeout(Duration::from_millis(10), &mut b).await.is_err());
+        drop(lease);
+        assert!(timeout(Duration::from_secs(1), b).await.unwrap().is_some());
     }
 
     #[tokio::test]

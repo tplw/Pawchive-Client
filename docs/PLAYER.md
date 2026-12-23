@@ -152,3 +152,43 @@ The system controls the native window and its buttons.
 Settings → Player → Skip interval sets how far the expanded player’s left
 and right arrow keys seek. System seek commands also use this interval
 when they supply no offset. The default is 10 seconds.
+
+## Playback and transfer checks
+
+With autoplay enabled, the player can warm the next provider's metadata
+during the last 20 seconds if at least five seconds (or the rest of the
+item) are buffered. Pausing, seeking, hiding the app or changing items
+cancels pending work. The check skips offline items, downloads, direct
+URLs and browsers reporting data saver mode. It uses the existing size
+lookup and provider caches without requesting a password or starting a
+second media element.
+
+The HTTP proxy can reuse a fully delivered range up to 128 KiB for a
+contained seek within 15 seconds on the same registration. A low buffer
+report triples the background transfer delay for up to ten seconds while
+playing. A healthy report ends that extra delay. Ending the last stream
+wakes queued transfers immediately.
+
+## Standalone macOS AVPlayer experiment
+
+Build the local-file prototype with Xcode's Swift compiler. Supply a
+local video you own. Omit `--probe` for interactive AVKit controls.
+
+```bash
+xcrun swiftc scripts/avplayer-probe.swift -o /tmp/avplayer-probe
+/tmp/avplayer-probe /absolute/path/to/movie.mp4 --probe
+```
+
+The probe mutes playback, times AVPlayerView readiness and an exact
+midpoint seek, then exits. A generated eight-second 720p H.264 movie
+took 241 ms to reach display readiness and 84 ms to seek in one run.
+This excludes process startup. Compare identical media on the same
+hardware before choosing an engine. The experiment is separate from the
+app and does not implement queue, cloud, progress or subtitle integration.
+
+A separate WebKit smoke test reused one muted HTML video element for
+50 loads of the same local file. Each load waited for a video frame,
+sought to four seconds and removed the source before the next load.
+All 50 completed. WebKit's first-frame callback and AVKit's display
+readiness measure different events, so these checks do not establish
+that switching engines would improve startup.

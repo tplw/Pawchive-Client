@@ -1,9 +1,9 @@
 import { useLibraryArtwork } from "./events/useLibraryArtwork";
-import { useRef } from "react";
+import { lazy, Suspense, useRef } from "react";
 import { Sidebar } from "./shell/Sidebar";
 import { MobileTabBar } from "./shell/MobileTabBar";
 import { TopBar } from "./shell/TopBar";
-import { Player } from "../features/player/ui/Player";
+import { usePlayerStore } from "../features/player/model/store";
 import { Toaster } from "../shared/ui";
 import { UpdateDialog } from "../features/updates";
 import { ProviderPasswordDialog } from "../features/media/ui/ProviderPasswordDialog";
@@ -22,6 +22,15 @@ import { useAndroidBack } from "./navigation/useAndroidBack";
 import { useGlobalShortcuts } from "./navigation/useGlobalShortcuts";
 import { useBrowserNavigation } from "./navigation/useBrowserNavigation";
 import { useDownloadScheduler } from "../features/downloads/model/downloadSchedules";
+
+const Player = lazy(() =>
+  import("../features/player/ui/Player").then(({ Player }) => ({ default: Player })),
+);
+
+function PlayerHost() {
+  const active = usePlayerStore(s => Boolean(s.currentId || s.expanded));
+  return active ? <Suspense fallback={null}><Player /></Suspense> : null;
+}
 
 export default function App() {
   const ready = useAppStore((state) => state.ready);
@@ -58,7 +67,7 @@ export default function App() {
             </ErrorBoundary>
           </div>
         </main>
-        <Player />
+        <PlayerHost />
         {isMobile ? <MobileTabBar /> : null}
       </div>
       <UpdateDialog />

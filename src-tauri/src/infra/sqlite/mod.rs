@@ -23,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0007_media_lookups.sql"),
     include_str!("../../../migrations/0008_download_indexes.sql"),
     include_str!("../../../migrations/0009_creator_date_order.sql"),
+    include_str!("../../../migrations/0010_creator_search.sql"),
 ];
 
 /// Preserve the raw corrupt settings row before the app falls back to defaults.
@@ -433,6 +434,23 @@ mod tests {
         tx.commit().unwrap();
         drop(writer);
         assert_eq!(page("popular", 0, &[]), (Some("2".into()), 2));
+    }
+
+    #[test]
+    fn trigram_candidates_preserve_literal_search_after_updates() {
+        let db = Db::open_in_memory().unwrap();
+        let mut item = sample_creator("4567", "A%_b\"oo", 3, 10);
+        item.public_id = Some("MixedCase".into());
+        db.sync_creators(&[item]).unwrap();
+        let count = |q| db.query_creators(q, None, "popular", 0, 60, &[]).unwrap().1;
+        for q in ["456", "4567", "ixedC", "%_b", "%_", "\"oo"] {
+            assert_eq!(count(q), 1, "{q}");
+        }
+        assert_eq!(count("A%z"), 0);
+        db.sync_creators(&[sample_creator("4567", "Replacement", 3, 10)])
+            .unwrap();
+        assert_eq!(count("ixedC"), 0);
+        assert_eq!(count("place"), 1);
     }
 
     #[test]

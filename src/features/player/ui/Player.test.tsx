@@ -20,6 +20,7 @@ vi.mock("../../../shared/lib/platform", async (original) => ({
 
 vi.mock("../../../shared/api", () => ({
   api: {
+    getMediaSize: vi.fn().mockResolvedValue(null),
     cacheMedia: vi.fn().mockResolvedValue(""),
     validateMedia: vi.fn(),
     openInVlc: vi.fn(),
@@ -102,6 +103,52 @@ describe("player", () => {
     });
     vi.mocked(api.saveProgress).mockResolvedValue(undefined);
     vi.mocked(api.transcodeMedia).mockReset();
+  });
+
+  it("reuses the same media element over 50 consecutive video selections", async () => {
+    const queue = Array.from({ length: 50 }, (_, i) => ({
+      ...item, id: String(i), url: item.url + i, filePath: item.filePath + i,
+    }));
+    vi.mocked(api.validateMedia).mockImplementation(async url => url);
+    usePlayerStore.setState({ queue, currentId: queue[0].id });
+    render(<Player />);
+    const video = document.querySelector("video")!;
+    for (const entry of queue) {
+      await waitFor(() => expect(video.src).toBe(entry.url), { interval: 5 });
+      expect(document.querySelectorAll("video")).toHaveLength(1);
+      fireEvent.loadedMetadata(video);
+      act(() => usePlayerStore.getState().next(true));
+    }
+    expect(usePlayerStore.getState().playing).toBe(false);
+  });
+
+  it("warms the next provider only with enough contiguous playback ahead", async () => {
+    const settings = useAppStore.getState().settings;
+    useAppStore.setState({ settings: { ...settings, autoplayNext: true } });
+    try {
+      usePlayerStore.setState({ queue: [item, providerItem] });
+      render(<Player />);
+      const video = document.querySelector("video")!;
+      await waitFor(() => expect(video.src).toBe(item.url));
+      let end = 47;
+      Object.defineProperties(video, {
+        duration: { value: 60 }, paused: { value: false, configurable: true },
+        buffered: { value: { length: 1, start: () => 0, end: () => end } },
+      });
+      video.currentTime = 45;
+      fireEvent.timeUpdate(video);
+      expect(api.getMediaSize).not.toHaveBeenCalled();
+      end = 55;
+      fireEvent.timeUpdate(video);
+      fireEvent.timeUpdate(video);
+      expect(api.getMediaSize).toHaveBeenCalledTimes(1);
+      expect(api.getMediaSize).toHaveBeenCalledWith(providerItem.url, expect.any(AbortSignal));
+      Object.defineProperty(video, "paused", { value: true });
+      fireEvent.pause(video);
+      expect(vi.mocked(api.getMediaSize).mock.calls[0][1]?.aborted).toBe(true);
+    } finally {
+      useAppStore.setState({ settings });
+    }
   });
 
   it("requests media data immediately only while playback is requested", async () => {

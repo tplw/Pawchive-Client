@@ -1,3 +1,4 @@
+import { queryKeys } from "../query/keys";
 import { QueryClient } from "@tanstack/react-query";
 
 export const queryClient = new QueryClient({
@@ -12,3 +13,12 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+// Keep route pages available for back navigation, but retire inactive detail
+// and search data promptly during long sessions.
+for (const key of [
+  queryKeys.postAll(), queryKeys.postAttachmentsAll(), queryKeys.searchAll(),
+  queryKeys.commentsAll(), queryKeys.revisionsAll(),
+]) {
+  queryClient.setQueryDefaults(key, { gcTime: 120_000 });
+}

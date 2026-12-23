@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { memo, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { queryKeys } from "../../../shared/query/keys";
+import { CardImage } from "../../../shared/CardImage";
 import { DeferGridImages } from "../../../shared/CardGrid";
 import { cn, formatDate } from "../../../shared/lib/format";
 import { activate } from "../../../shared/lib/a11y";
@@ -138,7 +139,7 @@ function PostCardBody({
 
   useEffect(() => {
     // A cached image can finish before React attaches onLoad.
-    if (imageRef.current?.complete) setImageLoaded(true);
+    if (imageRef.current?.complete && imageRef.current.getAttribute("src")) setImageLoaded(true);
   }, [post.thumbnailUrl, defer]);
   const open = () =>
     navigate({
@@ -151,7 +152,7 @@ function PostCardBody({
   const thumbnail = (
     <>
       {post.thumbnailUrl && !imageFailed && (!defer || imageLoaded) ? (
-        <img
+        <CardImage
           ref={imageRef}
           src={post.thumbnailUrl}
           alt=""

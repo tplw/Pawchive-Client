@@ -270,6 +270,7 @@ pub fn run() {
             commands::open_in_vlc,
             commands::resolve_media,
             commands::get_media_size,
+            commands::get_card_artwork,
             commands::get_image_dimensions,
             commands::get_cached_media_url,
             commands::cache_media,

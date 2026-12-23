@@ -3,7 +3,7 @@
 Preserve these interfaces during refactors. Coordinate changes across Rust,
 TypeScript, persisted data and tests.
 
-## Tauri commands (80)
+## Tauri commands (81)
 
 Settings/system: `get_settings`, `save_settings`, `get_config`,
 `check_for_update`, `open_external`, `set_status_bar_hidden`,
@@ -40,11 +40,16 @@ validates the source and returns unit after launching VLC or presenting the
 iOS share sheet. Pawchive pauses its own player and receives no progress
 updates from VLC.
 
-Media: `validate_media`, `resolve_media`, `get_media_size`,
+Media: `get_card_artwork`, `validate_media`, `resolve_media`, `get_media_size`,
 `get_image_dimensions`, `get_cached_media_url`, `cache_media`,
 `clear_media_cache`, `set_active_media`, `report_media_buffer`, `can_transcode`, `transcode_media`, `local_media_url`,
 `read_subtitle`, `set_provider_password`, `forget_provider_password`,
 `unlock_provider_link`.
+
+`get_card_artwork` takes a public archive artwork `url` and optional
+`requestId`, returning raw image bytes. It accepts icons, banners and
+thumbnail paths on their configured hosts without credentials, queries
+or fragments. The response limits are 2 MiB and 12 million pixels.
 
 `set_active_media` accepts a snapshot of the mounted player and image viewer
 loopback `urls`. Pausing retains a lease. Closing or replacing the source
@@ -166,6 +171,11 @@ Preserve hash parsing/serialization, tab stacks, `previousRoute`, keyed post
 remounts, the fixed search route key and scroll restoration.
 
 ## Browser storage
+
+With Cache viewed media enabled, IndexedDB database `pawchive-artwork`
+version 1 stores public previews in `images`, keyed by durable artwork URL
+and indexed by `saved`. The cache is disposable. Clear media cache removes
+these previews too.
 
 - `pawchive-offline-grouping` remembers the last Offline Library grouping on this device (`post`, `creator` or `none`).
 

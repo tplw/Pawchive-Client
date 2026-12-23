@@ -32,8 +32,10 @@ export const queryKeys = {
     ["post-summary", service, creatorId, postId] as const,
   resolvedPostSummary: (service: string, creatorId: string, postId: string) =>
     ["post-summary", service, creatorId, postId, "resolved"] as const,
+  commentsAll: () => ["comments"] as const,
   comments: (service: string, creatorId: string, postId: string) =>
     ["comments", service, creatorId, postId] as const,
+  revisionsAll: () => ["revisions"] as const,
   revisions: (service: string, creatorId: string, postId: string) =>
     ["revisions", service, creatorId, postId] as const,
   creator: (service: string, creatorId: string) =>

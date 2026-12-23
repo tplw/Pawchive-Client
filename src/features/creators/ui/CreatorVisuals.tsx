@@ -5,6 +5,7 @@ import {
   creatorBanner,
   serviceLabel,
 } from "../../../shared/lib/constants";
+import { CardImage } from "../../../shared/CardImage";
 import { DeferGridImages } from "../../../shared/CardGrid";
 import { cn } from "../../../shared/lib/format";
 import { useAppStore } from "../../../app/store";
@@ -54,7 +55,7 @@ export function CreatorAvatar({
   }, [id, service]);
 
   useEffect(() => {
-    if (imageRef.current?.complete) setLoaded(true);
+    if (imageRef.current?.complete && imageRef.current.getAttribute("src")) setLoaded(true);
   }, [id, service, defer]);
 
   return (
@@ -74,7 +75,7 @@ export function CreatorAvatar({
         {initials || <Radio className="h-4 w-4" />}
       </span>
       {!failed && (!defer || loaded) ? (
-        <img
+        <CardImage
           ref={imageRef}
           src={creatorAvatar(config, service, id)}
           alt=""
@@ -111,7 +112,7 @@ export function CreatorBanner({
     setFailed(false);
   }, [id, service]);
   useEffect(() => {
-    if (bannerRef.current?.complete) setLoaded(true);
+    if (bannerRef.current?.complete && bannerRef.current.getAttribute("src")) setLoaded(true);
   }, [id, service, defer]);
   if (failed || (defer && !loaded)) {
     return (
@@ -119,7 +120,7 @@ export function CreatorBanner({
     );
   }
   return (
-    <img
+    <CardImage
       ref={bannerRef}
       src={creatorBanner(config, service, id)}
       alt={`${name} banner`}

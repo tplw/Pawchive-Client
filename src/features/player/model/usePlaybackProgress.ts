@@ -27,6 +27,7 @@ export function usePlaybackProgress({
   resumeRef: RefObject<number>;
   setPosition: (current: number, duration: number) => void;
 }) {
+  const playing = usePlayerStore((state) => state.playing);
   const setBuffered = usePlayerStore((state) => state.setBuffered);
 
   useEffect(() => {
@@ -107,14 +108,13 @@ export function usePlaybackProgress({
   }, [item, loadedItemRef, progressKey, videoRef]);
 
   useEffect(() => {
-    if (!item) return;
-    const timer = window.setInterval(() => {
-      if (usePlayerStore.getState().playing) saveProgress();
-    }, 5000);
-    return () => {
-      window.clearInterval(timer);
-      saveProgress();
-    };
+    if (!item || !playing) return;
+    const timer = window.setInterval(saveProgress, 5000);
+    return () => window.clearInterval(timer);
+  }, [item, playing, saveProgress]);
+
+  useEffect(() => {
+    if (item) return saveProgress;
   }, [item, saveProgress]);
 
   useEffect(() => {

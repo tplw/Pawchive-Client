@@ -10,6 +10,13 @@ project follows [Semantic Versioning](https://semver.org/).
 
 - Long creator and post feeds use less memory and defer new thumbnails during fast scrolling.
 - Speed up date sorting, repeated creator search pages and refreshes of unchanged creators. Keep directory browsing available during background sync.
+- Load the player on demand, limit session memory and speed up matching creator names and IDs.
+- With Cache viewed media enabled, reuse resized public card images across visits.
+- Warm metadata for the next cloud item near the end of playback, reuse small seek responses and give playback more bandwidth when the buffer is low.
+
+### Fixed
+
+- Resume queued downloads at the configured concurrency as soon as the last playback stream closes.
 
 ## 1.1.0 - 2026-12-19
 

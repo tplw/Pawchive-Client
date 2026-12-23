@@ -189,6 +189,8 @@ pub const BACKGROUND_YIELD_BYTES: u64 = 512 * 1024;
 #[derive(Debug, Default)]
 pub struct PlaybackPriority {
     active: AtomicUsize,
+    pub(crate) idle: tokio::sync::Notify,
+    low_buffer: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 /// Keeps playback marked active until the stream (or its last write) ends.
@@ -198,7 +200,9 @@ pub struct PlaybackLease<'a> {
 
 impl Drop for PlaybackLease<'_> {
     fn drop(&mut self) {
-        self.priority.active.fetch_sub(1, Ordering::SeqCst);
+        if self.priority.active.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.priority.idle.notify_waiters();
+        }
     }
 }
 
@@ -224,11 +228,26 @@ impl PlaybackPriority {
         }
     }
 
-    /// Called by background transfers between chunks. While playback is
-    /// active this yields briefly so the player keeps the link.
+    pub(crate) fn report_buffer(&self, seconds: u8) {
+        *self.low_buffer.lock().unwrap_or_else(|e| e.into_inner()) =
+            (seconds < 4).then(std::time::Instant::now);
+    }
+
     pub async fn background_yield(&self) {
         if self.is_active() {
-            tokio::time::sleep(BACKGROUND_YIELD).await;
+            // Let a stalled player recover without leaving downloads throttled
+            // indefinitely if a view closes before reporting a healthy buffer.
+            let low = self
+                .low_buffer
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(10));
+            tokio::time::sleep(if low {
+                BACKGROUND_YIELD * 3
+            } else {
+                BACKGROUND_YIELD
+            })
+            .await;
         }
     }
 }

@@ -70,9 +70,10 @@ used the same 100-frame scroll with the original grid at 34344ba.
 | WebKit 390 × 844 | 24 → 17 | 26 → 18 | — |
 
 The final creator runs peaked at 30 mounted cards on desktop and 10 on
-mobile. Medium post grids peaked at 27 and 9 respectively. The small post
-grid in a separate desktop Chromium run took 21.9 ms per frame at the
-median, above the 16.7 ms budget for 60 Hz.
+mobile. Medium post grids peaked at 27 and 9 respectively. At five columns or more the grid now defers new images after a jump
+of one row or half a viewport, whichever comes first. The small desktop
+post grid improved from 21.9 to 16.7 ms at the median in separate
+Chromium runs. The final p95 was 18.2 ms.
 
 These are synthetic viewport tests. Fast jumps can defer new thumbnails
 until scrolling settles. Frame timings exclude the final image load and do
@@ -118,6 +119,43 @@ alone and 4.4/1.3 ms with a download. Median download time rose from
 4.8 to 46.6 ms with playback priority. The synthetic origin has no WAN
 delay. This measures local delivery, excluding provider resolution, video
 decoding, the download queue and time to first displayed frame.
+
+## Long sessions and cached artwork
+
+Use the grid benchmark with `--long --posts` for 10,000 posts. Use
+`--long` alone for 12,000 creators followed by 100 profile visits and
+returns per viewport. The heap sample precedes the profile loop. A
+Chromium run at 10,000 posts kept 27 cards mounted on desktop and nine
+at phone width, with 7.6 and 7.2 MiB of JavaScript heap respectively.
+Pagination still retains the loaded data for back navigation. Inactive
+post details, attachments, comments, revisions and searches expire after
+two minutes. At most 512 recent playback positions stay in memory.
+
+With `--artwork`, the synthetic IPC fixture generates 1024-pixel images.
+The benchmark checks that an avatar renders at 160 pixels and loads on
+refresh without another IPC request. The opt-in cache uses up to 256
+previews of at most 128 KiB each, expires entries on read after one day,
+and evicts the oldest on overflow. Banners and post previews use a
+720-pixel maximum edge. The webview loads images directly if caching is
+off, the URL is ineligible or preview generation fails. Image resizing
+can turn animated thumbnails into still previews. Original files are
+unchanged.
+
+## Updated search and startup measurements
+
+Migration 0010 adds an external-content FTS5 trigram index for creator
+names, public IDs and IDs. The original escaped LIKE check runs on the
+candidate rows. Short, non-ASCII, very long or broad searches (over
+4,096 matches) retain the scan path. The first launch after upgrading
+builds the index for existing rows. A fresh sync builds once at the end
+of the transaction. In the same debug benchmark the first search for
+123 went from 32.33 to 1.01 ms and subsequent pages took 0.19 ms.
+Initial import took 3.79 seconds and an unchanged refresh took 0.36
+seconds. Allow extra disk space and time for the initial index.
+
+The player loads on demand, moving about 41 kB of JS out of the entry
+bundle. The production entry chunk fell from 495.7 to 456.7 kB before
+compression. A restored queue still loads the player on startup.
 
 ## How to measure
 
@@ -234,10 +272,9 @@ The player relies on the system webview's media engine for the actual request.
 
 ## Known trade-offs
 
-- Grids keep three extra rows on either side and use padding for skipped
+- Grids keep three extra rows on either side (two for five or more columns) and use padding for skipped
   rows. Post heights follow column width and card size. Long titles and
-  excerpts use line clamps. During jumps over half a viewport, new images
-  wait 80 ms after the last large jump.
+  excerpts use line clamps. New images wait 80 ms after the last large jump.
 - The creator directory uses a SQLite index. Startup refreshes an empty or
   undated index, or one at least 24 hours old. Users can also refresh it
   manually. Post search still queries the archive.

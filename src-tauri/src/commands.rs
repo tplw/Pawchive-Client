@@ -872,6 +872,19 @@ pub async fn transcode_media(
 }
 
 #[tauri::command]
+pub async fn get_card_artwork(
+    state: State<'_, AppState>,
+    url: String,
+    request_id: Option<String>,
+) -> AppResult<tauri::ipc::Response> {
+    let service = MediaService::new(st(&state));
+    state
+        .cancellable(request_id, service.card_artwork(&url))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
 pub async fn get_image_dimensions(
     state: State<'_, AppState>,
     url: String,
