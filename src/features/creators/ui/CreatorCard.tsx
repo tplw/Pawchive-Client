@@ -83,11 +83,7 @@ function CreatorCardBody({ creator }: { creator: CreatorSummary }) {
         className="site-card relative flex h-full cursor-pointer items-center gap-3 overflow-hidden rounded-xl2 border border-line/80 bg-card px-3 py-2.5"
       >
         <div className="absolute inset-0">
-          <CreatorBanner
-            service={creator.service}
-            id={creator.id}
-            name={creator.name}
-          />
+          <CreatorBanner service={creator.service} id={creator.id} />
           <div className="absolute inset-0 bg-gradient-to-r from-black/90 via-black/70 to-black/25" />
         </div>
         <div className="relative z-10 flex min-w-0 flex-1 items-center gap-3">
@@ -165,11 +161,7 @@ function CreatorCardBody({ creator }: { creator: CreatorSummary }) {
       className="site-card group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-xl2 border border-line/80 bg-card"
     >
       <div className="relative h-24 shrink-0 overflow-hidden">
-        <CreatorBanner
-          service={creator.service}
-          id={creator.id}
-          name={creator.name}
-        />
+        <CreatorBanner service={creator.service} id={creator.id} />
         <div className="absolute inset-0 bg-gradient-to-t from-card via-card/20 to-transparent" />
         <button
           type="button"

@@ -93,15 +93,7 @@ export function CreatorAvatar({
   );
 }
 
-export function CreatorBanner({
-  service,
-  id,
-  name,
-}: {
-  service: Service;
-  id: string;
-  name: string;
-}) {
+export function CreatorBanner({ service, id }: { service: Service; id: string }) {
   const config = useAppStore((state) => state.config);
   const defer = useContext(DeferGridImages);
   const [failed, setFailed] = useState(false);
@@ -112,27 +104,31 @@ export function CreatorBanner({
     setFailed(false);
   }, [id, service]);
   useEffect(() => {
-    if (bannerRef.current?.complete && bannerRef.current.getAttribute("src")) setLoaded(true);
+    const banner = bannerRef.current;
+    if (banner?.complete && banner.naturalWidth > 0) setLoaded(true);
   }, [id, service, defer]);
-  if (failed || (defer && !loaded)) {
-    return (
-      <div className="h-full w-full bg-[radial-gradient(circle_at_20%_20%,rgb(var(--accent)/0.22),transparent_45%),radial-gradient(circle_at_80%_70%,rgb(var(--accent)/0.1),transparent_40%)]" />
-    );
-  }
+
   return (
-    <CardImage
-      ref={bannerRef}
-      src={creatorBanner(config, service, id)}
-      alt={`${name} banner`}
-      loading="lazy"
-      decoding="async"
-      className={cn(
-        "h-full w-full object-cover transition-opacity duration-300",
-        loaded ? "opacity-100" : "opacity-0",
-      )}
-      onLoad={() => setLoaded(true)}
-      onError={() => setFailed(true)}
-    />
+    <div
+      aria-hidden="true"
+      className="relative h-full w-full bg-[radial-gradient(circle_at_20%_20%,rgb(var(--accent)/0.22),transparent_45%),radial-gradient(circle_at_80%_70%,rgb(var(--accent)/0.1),transparent_40%)]"
+    >
+      {!failed && (!defer || loaded) ? (
+        <CardImage
+          ref={bannerRef}
+          src={creatorBanner(config, service, id)}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className={cn(
+            "absolute inset-0 h-full w-full object-cover transition-opacity duration-300 [&:not([src])]:invisible",
+            loaded ? "opacity-100" : "invisible opacity-0",
+          )}
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+        />
+      ) : null}
+    </div>
   );
 }
 

@@ -318,7 +318,7 @@ function CreatorProfileContent({
 
       <section className="overflow-hidden rounded-2xl border border-line/70 bg-surface/45">
         <div className="relative h-40 overflow-hidden bg-elevated sm:h-52">
-          <CreatorBanner service={service} id={creatorId} name={name} />
+          <CreatorBanner service={service} id={creatorId} />
           <div className="absolute inset-0 bg-gradient-to-t from-surface via-surface/20 to-transparent" />
         </div>
         <div className="relative px-5 pb-5 sm:px-7">
