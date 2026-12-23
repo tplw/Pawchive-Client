@@ -72,6 +72,7 @@ export function useNativePlayback({
     let syncing = false;
     let queued = false;
     let ended = false;
+    let startPosition = 0;
     let latest: { position: number; duration: number } | undefined;
     let lastSaved: { position: number; duration: number } | undefined;
     let lastSave = Date.now();
@@ -94,7 +95,9 @@ export function useNativePlayback({
       if (!active()) return;
       controller?.abort();
       requestId = undefined;
-      resumeRef.current = latest?.position ?? usePlayerStore.getState().currentTime;
+      resumeRef.current = latest?.position ?? startPosition;
+      const player = usePlayerStore.getState();
+      player.setPosition(resumeRef.current, player.duration);
       if (engine === "automatic" && !pendingSeek.current && resumeRef.current > 0) {
         pendingSeek.current = { id: itemId, time: resumeRef.current };
       }
@@ -112,11 +115,14 @@ export function useNativePlayback({
       const player = usePlayerStore.getState();
       const pending = pendingSeek.current;
       try {
+        const rect: NativeControls["rect"] = stage && !audio ? bounds(stage) : [0, 0, 0, 0];
+        // A zero rectangle tells the bridge to start an audio-only session.
+        if (!audio && (!rect[2] || !rect[3])) return;
         const snapshot = await api.syncNative(id, {
           rate: player.playing ? player.speed : 0,
           volume: player.muted ? 0 : player.volume,
           seek: pending?.id === itemId ? pending.time : null,
-          rect: stage && !audio ? bounds(stage) : [0, 0, 0, 0],
+          rect,
         });
         if (!snapshot || !active() || requestId !== id || pendingSeek.current !== pending) return;
         // Revealing the page before WebKit applies native transparency can
@@ -127,11 +133,16 @@ export function useNativePlayback({
           if (root.dataset.nativeVideo !== mode) root.dataset.nativeVideo = mode;
         }
         pendingSeek.current = null;
-        latest = snapshot;
+        // A pending seek or buffered range is not a watched position.
+        if (!snapshot.waiting) {
+          latest = snapshot;
+          player.setPosition(snapshot.position, snapshot.duration);
+        } else if (snapshot.duration > 0 && snapshot.duration !== player.duration) {
+          player.setDuration(snapshot.duration);
+        }
         setAspect(snapshot.aspect);
         awaitingReady = snapshot.waiting;
         setWaiting(snapshot.waiting && player.playing);
-        player.setPosition(snapshot.position, snapshot.duration);
         player.setBuffered(snapshot.buffered);
         if (player.playing && Date.now() - lastSave >= 5000) save();
         const ahead = player.playing
@@ -164,6 +175,9 @@ export function useNativePlayback({
       }
       if (signal.aborted || !active()) return;
       if (pendingSeek.current?.id === itemId) position = pendingSeek.current.time;
+      latest = undefined;
+      startPosition = position;
+      if (position !== usePlayerStore.getState().currentTime) player.setPosition(position, player.duration);
       const state = usePlayerStore.getState();
       const result = await api.playNative(source, position, state.muted ? 0 : state.volume, state.speed, signal, id => {
         requestId = id;
@@ -173,10 +187,10 @@ export function useNativePlayback({
       requestId = undefined;
       restoreStage();
       setAspect(0);
-      latest = result;
       setWaiting(false);
-      player.setPosition(result.position, result.duration);
       if (result.reason === "failed") return fail();
+      latest = result;
+      player.setPosition(result.position, result.duration);
       ended = result.reason === "ended";
       save();
       if (ended && useAppStore.getState().settings.autoplayNext) player.next(true);

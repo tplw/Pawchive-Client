@@ -134,9 +134,81 @@ describe("player", () => {
     }
   });
 
+  it("resumes from the last played position after closing while native video buffers", async () => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 96, 56));
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "native", resumePlayback: true } });
+    vi.mocked(api.playNative).mockImplementation((_url, _time, _vol, _rate, _signal, start) => {
+      start("video");
+      return new Promise(() => {});
+    });
+    vi.mocked(api.syncNative)
+      .mockResolvedValueOnce({ waiting: false, position: 38, duration: 120, buffered: 48, aspect: 1.5 })
+      .mockResolvedValue({ waiting: true, position: 67, duration: 120, buffered: 80, aspect: 1.5 });
+    const first = render(<Player />);
+    try {
+      await waitFor(() => expect(usePlayerStore.getState().buffered).toBe(48));
+      fireEvent(window, new Event("resize"));
+      await waitFor(() => expect(usePlayerStore.getState().buffered).toBe(80));
+      expect(usePlayerStore.getState().currentTime).toBe(38);
+      first.unmount();
+      expect(api.saveProgress).toHaveBeenCalledWith(expect.objectContaining({ position: 38 }));
+      usePlayerStore.setState({ currentTime: 0, duration: 0, buffered: 0 });
+      const second = render(<Player />);
+      await waitFor(() => expect(api.playNative).toHaveBeenCalledTimes(2));
+      expect(vi.mocked(api.playNative).mock.calls[1][1]).toBe(38);
+      second.unmount();
+      expect(api.saveProgress).toHaveBeenCalledTimes(1);
+    } finally {
+      layout.mockRestore();
+      vi.mocked(api.playNative).mockReset();
+      useAppStore.setState({ settings });
+    }
+  });
+
+  it("waits for video layout and falls back without saving an unrendered frame", async () => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "automatic", resumePlayback: true } });
+    let fail!: () => void;
+    vi.mocked(api.playNative).mockImplementationOnce((_url, _time, _vol, _rate, _signal, start) => {
+      start("stalled");
+      return new Promise(resolve => {
+        fail = () => resolve({ reason: "failed", position: 60, duration: 120 });
+      });
+    });
+    vi.mocked(api.syncNative).mockResolvedValue({
+      waiting: true, position: 54, duration: 120, buffered: 90, aspect: 0,
+    });
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 0, 0));
+    const view = render(<Player />);
+    try {
+      await waitFor(() => expect(api.playNative).toHaveBeenCalled());
+      expect(api.syncNative).not.toHaveBeenCalled();
+      layout.mockReturnValue(new DOMRect(0, 0, 96, 56));
+      fireEvent(window, new Event("resize"));
+      await waitFor(() => expect(usePlayerStore.getState().buffered).toBe(90));
+      await act(async () => fail());
+      const video = view.container.querySelector("video")!;
+      await waitFor(() => expect(video.src).toBe(item.url));
+      expect(api.saveProgress).not.toHaveBeenCalled();
+      fireEvent.loadedMetadata(video);
+      expect(video.currentTime).toBe(30);
+    } finally {
+      layout.mockRestore();
+      view.unmount();
+      useAppStore.setState({ settings });
+    }
+  });
+
   it("uses the same native session for the compact and expanded controls", async () => {
     const settings = useAppStore.getState().settings;
     device.native = true;
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 96, 56));
     useAppStore.setState({ settings: { ...settings, playbackEngine: "native" } });
     vi.mocked(api.playNative).mockImplementationOnce((_url, _time, _vol, _rate, _signal, start) => {
       start("session");
@@ -165,6 +237,7 @@ describe("player", () => {
       expect(api.playNative).toHaveBeenCalledTimes(1);
       expect(api.saveProgress).toHaveBeenCalledWith(expect.objectContaining({ position: 42 }));
     } finally {
+      layout.mockRestore();
       view.unmount();
       expect(vi.mocked(api.playNative).mock.calls[0][4].aborted).toBe(true);
       useAppStore.setState({ settings });

@@ -64,7 +64,12 @@ static WKWebView *appWebView(void) {
 @property(nonatomic) float speed;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL seeking;
-@property(nonatomic) NSTimeInterval openedAt;
+@property(nonatomic) BOOL configured;
+@property(nonatomic) BOOL retried;
+@property(nonatomic) BOOL waitingForFrame;
+@property(nonatomic) NSUInteger seekGeneration;
+@property(nonatomic) double confirmedPosition;
+@property(nonatomic) NSTimeInterval lastProgressAt;
 - (void)finish:(int)reason;
 @end
 
@@ -124,18 +129,69 @@ static PawchivePlayback *current;
     return YES;
 }
 
+// An item can be ready while its video layer still has no decoded frame.
+// Audio sessions are configured with a zero rectangle and need no layer.
+- (BOOL)canPresent {
+    return self.configured && self.started && !self.seeking &&
+        (!self.video || (self.surface.window && self.video.readyForDisplay));
+}
+
+- (void)applyRate {
+    self.waitingForFrame = self.speed > 0 && ![self canPresent];
+    float rate = self.waitingForFrame ? 0 : self.speed;
+    if (self.player.rate != rate) self.player.rate = rate;
+}
+
 - (void)seek {
     self.seeking = YES;
-    double target = self.position;
-    [self.player seekToTime:CMTimeMakeWithSeconds(target, 600)
+    [self.player pause];
+    NSUInteger generation = ++self.seekGeneration;
+    [self.player seekToTime:CMTimeMakeWithSeconds(self.position, 600)
         toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero
         completionHandler:^(BOOL finished) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (current != self || self.position != target || !finished) return;
+                if (current != self || generation != self.seekGeneration) return;
+                if (!finished) { [self finish:2]; return; }
                 self.seeking = NO;
-                self.player.rate = self.speed;
+                [self applyRate];
             });
         }];
+}
+
+- (void)tick {
+    AVPlayerItem *item = self.player.currentItem;
+    if (item.status == AVPlayerItemStatusFailed || self.player.status == AVPlayerStatusFailed) {
+        [self finish:2];
+        return;
+    }
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (self.configured && !self.started && item.status == AVPlayerItemStatusReadyToPlay) {
+        self.started = YES;
+        if (self.position > 0) [self seek];
+        else [self applyRate];
+        self.lastProgressAt = now;
+    }
+    BOOL ready = [self canPresent];
+    if (!ready || !self.speed) {
+        if (self.player.rate != 0) [self applyRate];
+        if (!self.speed) self.lastProgressAt = now;
+    } else {
+        if (self.waitingForFrame) [self applyRate];
+        double time = CMTimeGetSeconds(self.player.currentTime);
+        if (self.player.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
+            isfinite(time) && time != self.confirmedPosition) {
+            self.confirmedPosition = time;
+            self.lastProgressAt = now;
+            self.retried = NO;
+        }
+        if (now - self.lastProgressAt >= 3 && !self.retried && !item.playbackBufferEmpty &&
+            self.player.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate) {
+            // Some streams never satisfy AVPlayer's predictive buffering threshold.
+            self.retried = YES;
+            [self.player playImmediatelyAtRate:self.speed];
+        }
+    }
+    if (now - self.lastProgressAt >= 20) [self finish:2];
 }
 
 - (void)finish:(int)reason {
@@ -160,7 +216,7 @@ static PawchivePlayback *current;
     }
     if (session.drawsBackground) [session.web setValue:session.drawsBackground forKey:@"drawsBackground"];
 #endif
-    session.callback(session.context, reason, session.started && !session.seeking && isfinite(time) ? time : session.position,
+    session.callback(session.context, reason, reason == 1 && isfinite(time) ? time : session.confirmedPosition,
                      isfinite(duration) ? duration : 0);
 }
 @end
@@ -185,13 +241,18 @@ void pawchive_native_sync(const char *identifier, double rate, double volume, do
         AVPlayer *player = session.player;
         AVPlayerItem *item = player.currentItem;
         if (player.volume != (float)volume) player.volume = volume;
-        BOOL changed = session.speed != (float)rate;
+        BOOL changed = !session.configured || session.speed != (float)rate;
+        session.configured = YES;
+        if (changed || seek >= 0) {
+            session.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
+            session.retried = NO;
+        }
         session.speed = rate;
         if (seek >= 0) {
             session.position = seek;
             if (session.started) [session seek];
         }
-        if (changed && session.started && (!session.seeking || rate == 0)) player.rate = rate;
+        if (changed) [session applyRate];
         double time = CMTimeGetSeconds(player.currentTime);
         if (!session.started || session.seeking || !isfinite(time)) time = session.position;
         double duration = CMTimeGetSeconds(item.duration);
@@ -204,8 +265,9 @@ void pawchive_native_sync(const char *identifier, double rate, double volume, do
             }
         }
         CGSize size = item.presentationSize;
-        BOOL waiting = !session.started || session.seeking ||
-            (rate > 0 && player.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate);
+        BOOL waiting = ![session canPresent] ||
+            (rate > 0 && player.timeControlStatus != AVPlayerTimeControlStatusPlaying);
+        if (waiting) time = session.confirmedPosition;
         reply(context, waiting ? 1 : 2, time, isfinite(duration) ? duration : 0,
               isfinite(buffered) ? buffered : 0, size.height > 0 ? size.width / size.height : 0);
     });
@@ -227,7 +289,8 @@ void pawchive_native_play(const char *identifier, const char *source, double pos
         session.context = context;
         session.position = position;
         session.speed = speed;
-        session.openedAt = NSProcessInfo.processInfo.systemUptime;
+        session.confirmedPosition = position;
+        session.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
         AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
         session.player = [AVPlayer playerWithPlayerItem:item];
         session.player.volume = volume;
@@ -245,17 +308,7 @@ void pawchive_native_play(const char *identifier, const char *source, double pos
         session.timer = [NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
             PawchivePlayback *active = weakSession;
             if (!active) { [timer invalidate]; return; }
-            if (item.status == AVPlayerItemStatusFailed ||
-                (!active.started && NSProcessInfo.processInfo.systemUptime - active.openedAt > 20)) {
-                [active finish:2];
-            } else if (!active.started && item.status == AVPlayerItemStatusReadyToPlay) {
-                active.started = YES;
-                if (active.position > 0) {
-                    [active seek];
-                } else {
-                    active.player.rate = active.speed;
-                }
-            }
+            [active tick];
         }];
         [NSRunLoop.mainRunLoop addTimer:session.timer forMode:NSRunLoopCommonModes];
     });

@@ -21,6 +21,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Wait for native video to display before advancing playback, recover from stalled streams and keep buffering from moving the saved resume point.
 - Fix the Apple Silicon release build failing to link the embedded player.
 - Keep creator artwork placeholders black and prevent white avatar outlines while scrolling.
 - Load cached card artwork ahead of scrolling without waiting for network previews, and avoid flashing the image viewer spinner on quick loads.

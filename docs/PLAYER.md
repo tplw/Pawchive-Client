@@ -17,6 +17,12 @@ keeps the existing artwork. Picture-in-picture requires WebView playback.
 On macOS, transparency relies on WebKit’s private `drawsBackground` key,
 which may change in a future OS release.
 
+Native video waits for the player surface and the first displayable frame.
+Buffering and unfinished seeks do not advance saved progress. After three
+seconds of waiting with data available, Pawchive asks AVPlayer to start
+immediately. After 20 seconds without progress during playback, Automatic
+falls back to WebView and Native offers Retry. Pausing suspends that timeout.
+
 ## Options considered
 
 ### Platform webview (selected)
