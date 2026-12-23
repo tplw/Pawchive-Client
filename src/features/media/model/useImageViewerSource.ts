@@ -136,7 +136,6 @@ export function useImageViewerSource({
             ? crypto.randomUUID()
             : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         cacheRequestId = requestId;
-        setProgress(0);
         void listen<{
           requestId?: string;
           downloaded: number;
@@ -166,10 +165,7 @@ export function useImageViewerSource({
           .then((url) => {
             if (cancelled) return;
             setDisplaySrc(url);
-            setProgress(100);
-            window.setTimeout(() => {
-              if (!cancelled) setProgress(null);
-            }, 250);
+            setProgress(null);
           })
           .catch(() => {
             if (cancelled) return;

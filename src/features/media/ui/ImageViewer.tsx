@@ -7,7 +7,7 @@ import {
   Minimize,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../../../shared/api";
 import { cn } from "../../../shared/lib/format";
@@ -64,6 +64,7 @@ export function ImageViewer({
   const [fullscreen, setFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [showLoading, setShowLoading] = useState(false);
   const isLandscape = useIsLandscape();
   const cacheMedia = useAppStore((state) => state.settings.cacheMedia);
   const previousAutoHide = useRef(false);
@@ -75,14 +76,19 @@ export function ImageViewer({
   const { displaySrc, progress, failed, handleImageError } =
     useImageViewerSource({ image, cacheMedia, offlineOnly });
 
-  useEffect(() => {
-    setImageLoaded(false);
+  useLayoutEffect(() => {
+    const element = imageRef.current;
+    setImageLoaded(Boolean(element?.complete && element.naturalWidth > 0));
   }, [displaySrc, index]);
 
-  useEffect(() => {
-    // Cached images can finish before React attaches onLoad.
-    if (imageRef.current?.complete) setImageLoaded(true);
-  }, [displaySrc, index]);
+  const waitingForImage = !failed && !imageLoaded;
+  useLayoutEffect(() => {
+    setShowLoading(false);
+    if (!waitingForImage) return;
+    // Give local reads and image decoding time to finish before showing a spinner.
+    const timer = window.setTimeout(() => setShowLoading(true), 180);
+    return () => window.clearTimeout(timer);
+  }, [image?.url, image?.localPath, index, waitingForImage]);
 
   const goNext = useCallback(() => {
     if (comicLoading || comicPreviousLoading) return;
@@ -332,22 +338,19 @@ export function ImageViewer({
             </p>
             <p className="mt-1 text-xs text-white/45">{image.name}</p>
           </div>
-        ) : (
-          <div className="flex flex-col items-center gap-2 text-white/60">
-            <LoaderCircle className="h-6 w-6 animate-spin" />
-            <span className="text-[10px]">Fetching image…</span>
-          </div>
-        )}
-        {displaySrc && !failed && !imageLoaded ? (
+        ) : null}
+        {waitingForImage && showLoading ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <div className="flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-black/45 px-4 py-3 text-white/70 backdrop-blur-sm">
               <LoaderCircle className="h-5 w-5 animate-spin" />
               <span className="text-[10px]">
                 {progress !== null
                   ? `${progress}%`
-                  : comicMode
-                    ? "Loading page…"
-                    : "Loading image…"}
+                  : !displaySrc
+                    ? "Fetching image…"
+                    : comicMode
+                      ? "Loading page…"
+                      : "Loading image…"}
               </span>
             </div>
           </div>

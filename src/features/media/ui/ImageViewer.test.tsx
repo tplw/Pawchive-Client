@@ -68,7 +68,7 @@ describe("image viewer comic mode", () => {
     expect(change).not.toHaveBeenCalled();
   });
 
-  it("shows a loading overlay until the image decodes", () => {
+  it("shows a loading overlay for slow images until they decode", async () => {
     render(
       <ImageViewer
         images={[image("one.jpg")]}
@@ -78,7 +78,8 @@ describe("image viewer comic mode", () => {
       />,
     );
 
-    expect(screen.getByText("Loading image…")).toBeInTheDocument();
+    expect(screen.queryByText("Loading image…")).not.toBeInTheDocument();
+    expect(await screen.findByText("Loading image…")).toBeInTheDocument();
     fireEvent.load(screen.getByAltText("one.jpg"));
     expect(screen.queryByText("Loading image…")).not.toBeInTheDocument();
   });

@@ -16,6 +16,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Load cached card artwork ahead of scrolling without waiting for network previews, and avoid flashing the image viewer spinner on quick loads.
+
 - Resume queued downloads at the configured concurrency as soon as the last playback stream closes.
 
 ## 1.1.0 - 2026-12-19

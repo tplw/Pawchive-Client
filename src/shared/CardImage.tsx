@@ -13,8 +13,6 @@ export function publicArtwork(url: string) {
 
 async function preview(url: string, signal: AbortSignal) {
   const epoch = artworkGeneration();
-  const hit = await readArtwork(url).catch(() => undefined);
-  if (hit) return hit;
   signal.throwIfAborted();
   const bytes = await api.getCardArtwork(url, signal);
   const blob = new Blob([bytes]);
@@ -102,17 +100,26 @@ export function CardImage(props: Props) {
 }
 
 function CachedImage({ src, ref: forwarded, ...props }: Props) {
-  const { ref, inView } = useInView<HTMLImageElement>("0px", false);
+  const { ref, inView } = useInView<HTMLImageElement>("240px 0px", false);
   const [source, setSource] = useState<string>();
   useEffect(() => {
     if (!inView) return;
     let objectUrl: string | undefined;
-    const cancel = subscribe(src, (blob) => {
+    let disposed = false;
+    let cancel: (() => void) | undefined;
+    const show = (blob?: Blob) => {
       if (blob) objectUrl = URL.createObjectURL(blob);
       setSource(objectUrl ?? src);
+    };
+    // Local reads do not need a slot in the bounded network queue.
+    void readArtwork(src).catch(() => undefined).then((blob) => {
+      if (disposed) return;
+      if (blob) show(blob);
+      else cancel = subscribe(src, show);
     });
     return () => {
-      cancel();
+      disposed = true;
+      cancel?.();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       setSource(undefined);
     };
@@ -125,6 +132,7 @@ function CachedImage({ src, ref: forwarded, ...props }: Props) {
         if (typeof forwarded === "function") forwarded(node);
         else if (forwarded) forwarded.current = node;
       }}
+      loading="eager"
       src={source}
       onError={(event) => {
         if (source && source !== src) setSource(src);

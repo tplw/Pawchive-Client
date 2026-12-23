@@ -86,6 +86,19 @@ describe("image viewer source", () => {
     cacheMedia.mockRestore();
   });
 
+  it("shows no transfer progress when the backend returns an existing cache entry", async () => {
+    const cached = "http://127.0.0.1:1/media/disk.jpg";
+    const cache = vi.spyOn(api, "cacheMedia").mockResolvedValue(cached);
+    try {
+      const { result } = renderHook(() => useImageViewerSource({ image, cacheMedia: true }));
+      expect(result.current.progress).toBeNull();
+      await waitFor(() => expect(result.current.displaySrc).toBe(cached));
+      expect(result.current.progress).toBeNull();
+    } finally {
+      cache.mockRestore();
+    }
+  });
+
   it("does not reuse an expired or released image link", () => {
     const cached = "http://127.0.0.1:1/media/prefetch";
     const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
