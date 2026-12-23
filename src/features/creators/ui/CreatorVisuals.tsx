@@ -55,13 +55,14 @@ export function CreatorAvatar({
   }, [id, service]);
 
   useEffect(() => {
-    if (imageRef.current?.complete && imageRef.current.getAttribute("src")) setLoaded(true);
+    const image = imageRef.current;
+    if (image?.complete && image.naturalWidth > 0) setLoaded(true);
   }, [id, service, defer]);
 
   return (
     <div
       className={cn(
-        "relative shrink-0 overflow-hidden rounded-lg border border-line/80 bg-elevated",
+        "relative shrink-0 overflow-hidden rounded-lg bg-black",
         sizes[size],
         className,
       )}
@@ -82,8 +83,8 @@ export function CreatorAvatar({
           loading="lazy"
           decoding="async"
           className={cn(
-            "absolute inset-0 h-full w-full object-cover transition-opacity duration-300",
-            loaded ? "opacity-100" : "opacity-0",
+            "absolute inset-0 h-full w-full object-cover transition-opacity duration-300 [&:not([src])]:invisible",
+            loaded ? "opacity-100" : "invisible opacity-0",
           )}
           onLoad={() => setLoaded(true)}
           onError={() => setFailed(true)}
@@ -111,7 +112,7 @@ export function CreatorBanner({ service, id }: { service: Service; id: string })
   return (
     <div
       aria-hidden="true"
-      className="relative h-full w-full bg-[radial-gradient(circle_at_20%_20%,rgb(var(--accent)/0.22),transparent_45%),radial-gradient(circle_at_80%_70%,rgb(var(--accent)/0.1),transparent_40%)]"
+      className="relative h-full w-full bg-black"
     >
       {!failed && (!defer || loaded) ? (
         <CardImage

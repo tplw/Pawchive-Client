@@ -21,6 +21,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Keep creator artwork placeholders black and prevent white avatar outlines while scrolling.
 - Load cached card artwork ahead of scrolling without waiting for network previews, and avoid flashing the image viewer spinner on quick loads.
 - Show the creator banner placeholder while artwork loads or is unavailable.
 - Resume queued downloads at the configured concurrency as soon as the last playback stream closes.

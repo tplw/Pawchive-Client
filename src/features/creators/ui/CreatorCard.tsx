@@ -92,7 +92,6 @@ function CreatorCardBody({ creator }: { creator: CreatorSummary }) {
             id={creator.id}
             name={creator.name}
             size="md"
-            className="ring-2 ring-black/30"
           />
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-sm font-bold text-white">
@@ -196,7 +195,6 @@ function CreatorCardBody({ creator }: { creator: CreatorSummary }) {
           id={creator.id}
           name={creator.name}
           size="lg"
-          className="ring-4 ring-card"
         />
         <h3 className="mt-2 truncate text-sm font-bold text-ink">
           {creator.name || creator.id}
