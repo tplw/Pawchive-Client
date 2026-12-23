@@ -95,9 +95,12 @@ static PawchivePlayback *current;
         } @catch (__unused NSException *exception) {
             return NO;
         }
-        if (@available(macOS 12.0, *)) {
-            self.pageColor = web.underPageBackgroundColor;
-            web.underPageBackgroundColor = NSColor.clearColor;
+        // Probe the optional WebKit property directly. Clang's @available
+        // helper is missing from Rust's macOS 11 release link.
+        if ([web respondsToSelector:@selector(underPageBackgroundColor)] &&
+            [web respondsToSelector:@selector(setUnderPageBackgroundColor:)]) {
+            self.pageColor = [web valueForKey:@"underPageBackgroundColor"];
+            [web setValue:NSColor.clearColor forKey:@"underPageBackgroundColor"];
         }
         self.surface.wantsLayer = YES;
         [web.superview addSubview:self.surface positioned:NSWindowBelow relativeTo:web];
@@ -152,8 +155,8 @@ static PawchivePlayback *current;
     session.web.backgroundColor = session.background;
     session.web.scrollView.backgroundColor = session.scrollBackground;
 #else
-    if (@available(macOS 12.0, *)) {
-        if (session.pageColor) session.web.underPageBackgroundColor = session.pageColor;
+    if (session.pageColor) {
+        [session.web setValue:session.pageColor forKey:@"underPageBackgroundColor"];
     }
     if (session.drawsBackground) [session.web setValue:session.drawsBackground forKey:@"drawsBackground"];
 #endif
