@@ -356,6 +356,44 @@ pub async fn cache_media(
     Ok(published)
 }
 
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CacheUsage {
+    files: u64,
+    bytes: u64,
+    temporary_bytes: u64,
+}
+
+fn temporary_file(name: &str) -> bool {
+    name.starts_with(".part-") || name.starts_with(".transcode-source-")
+}
+
+pub(crate) async fn usage(dir: &Path) -> AppResult<CacheUsage> {
+    let mut usage = CacheUsage::default();
+    let mut entries = match tokio::fs::read_dir(dir).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(usage),
+        Err(error) => return Err(error.into()),
+    };
+    while let Some(entry) = entries.next_entry().await? {
+        let meta = match entry.metadata().await {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if temporary_file(&entry.file_name().to_string_lossy()) {
+            usage.temporary_bytes += meta.len();
+        } else {
+            usage.files += 1;
+            usage.bytes += meta.len();
+        }
+    }
+    Ok(usage)
+}
+
 pub async fn clear(state: &AppState) -> AppResult<u64> {
     clear_dir(&cache_dir(state), &state.media_server).await
 }
@@ -382,9 +420,7 @@ async fn clear_dir(
         let temporary = path
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| {
-                name.starts_with(".part-") || name.starts_with(".transcode-source-")
-            });
+            .is_some_and(temporary_file);
         if !temporary && remove_idle(server, &path).await? {
             removed += 1;
         }
@@ -492,6 +528,19 @@ pub(crate) async fn cleanup_stale(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn usage_separates_transient_files_and_skips_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(usage(&root.join("missing")).await.unwrap().bytes, 0);
+        for name in ["movie.mp4", ".part-1", ".transcode-source-2"] {
+            std::fs::write(root.join(name), b"abc").unwrap();
+        }
+        std::fs::create_dir(root.join("nested")).unwrap();
+        let stats = usage(root).await.unwrap();
+        assert_eq!((stats.files, stats.bytes, stats.temporary_bytes), (1, 3, 6));
+    }
 
     #[test]
     fn ignores_empty_cache_files() {

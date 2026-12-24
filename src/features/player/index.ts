@@ -1,3 +1,4 @@
+export { usePlaybackReport } from "./model/diagnostics";
 export { Player } from "./ui/Player";
 export { usePlayerStore } from "./model/store";
 export {

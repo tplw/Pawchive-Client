@@ -1,3 +1,5 @@
+import { usePlaybackReport } from "../../player";
+import { formatBytes } from "../../../shared/lib/format";
 import { exportSchedules, importSchedules } from "../../downloads/model/downloadSchedules";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -116,6 +118,13 @@ export function SettingsPage() {
     (settings.hiddenKeywords ?? []).join(", "),
   );
   const [hideAi, setHideAi] = useState(settings.hideAiPosts);
+  const report = usePlaybackReport(state => state.report);
+  const usage = useQuery({
+    queryKey: queryKeys.mediaCacheUsage(),
+    queryFn: () => api.mediaCacheUsage(),
+    refetchOnMount: "always",
+    retry: false,
+  });
   const [clearingCache, setClearingCache] = useState(false);
   const [includeCreatorFilters, setIncludeCreatorFilters] = useState(true);
   const [includeLibrary, setIncludeLibrary] = useState(false);
@@ -255,6 +264,7 @@ export function SettingsPage() {
     setClearingCache(true);
     try {
       const count = await api.clearMediaCache();
+      await usage.refetch();
       toast("info", "Media cache cleanup", `${count} file${count === 1 ? "" : "s"} removed. Active and recently opened files are kept.`);
     } catch (error) {
       reportError(error, "Could not clear the media cache");
@@ -520,6 +530,34 @@ export function SettingsPage() {
                 ? "Native uses AVPlayer inside Pawchive. Automatic uses WebView if native playback fails."
                 : "Automatic uses WebView on this platform. Native playback is available on macOS and iOS."}
             </p>
+            <Toggle
+              compact
+              checked={settings.playbackStats}
+              onChange={(checked) => void saveSettings({ playbackStats: checked })}
+              label="Playback statistics"
+              description="Show decoder, resolution, estimated bitrate and buffer health in the expanded player."
+            />
+            <details className="py-1 text-xs text-muted">
+              <summary className="cursor-pointer text-ink">Playback troubleshooting report</summary>
+              {report ? (
+                <>
+                  <textarea readOnly aria-label="Latest playback failure" value={report}
+                    className="mt-2 h-40 w-full select-text rounded-lg bg-base p-2 font-mono text-[11px] text-ink" />
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="secondary" onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(report);
+                        toast("info", "Report copied");
+                      } catch {
+                        toast("info", "Select the report text to copy it manually.");
+                      }
+                    }}>Copy report</Button>
+                    <Button size="sm" variant="secondary" onClick={() => usePlaybackReport.setState({ report: null })}>Dismiss</Button>
+                  </div>
+                </>
+              ) : <p className="pt-2">No playback failures recorded this session.</p>}
+              <p className="pt-1 text-[10px]">Only the latest failure is kept until you quit. Reports exclude URLs, paths and titles.</p>
+            </details>
             <Toggle
               compact
               checked={settings.autoplayNext}
@@ -974,6 +1012,21 @@ export function SettingsPage() {
               ))}
             </select>
           </label>
+          <div className="space-y-1 rounded-lg bg-base p-3 text-xs text-muted">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-ink">Media on disk</span>
+              <button type="button" disabled={usage.isFetching || clearingCache} aria-label="Refresh cache usage"
+                onClick={() => void usage.refetch()} className="p-1 hover:text-accent disabled:opacity-40">
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {usage.data ? <>
+              <p>{usage.data.files} {usage.data.files === 1 ? "file" : "files"} · {formatBytes(usage.data.bytes)} of {settings.mediaCacheSizeMb} MB</p>
+              <progress className="block h-1.5 w-full accent-accent" aria-label="Media cache usage"
+                value={usage.data.bytes} max={settings.mediaCacheSizeMb * 1024 * 1024} />
+              <p className="text-[10px]">{formatBytes(usage.data.temporaryBytes)} temporary · Downloads and card previews excluded</p>
+            </> : <p>{usage.isError ? "Could not read cache usage." : "Checking storage…"}</p>}
+          </div>
           <Toggle
             compact
             checked={settings.cacheMedia}

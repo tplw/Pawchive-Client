@@ -8,12 +8,15 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Show optional playback statistics in the expanded player and a copyable report of the latest playback failure in Player settings.
+- Show media cache usage, file count and temporary storage separately in Storage settings.
+
 - Choose Automatic, Native (Experimental), or WebView in Player settings. Native playback uses AVPlayer on macOS and iOS.
 
 ### Changed
 
 - Play native video directly in Pawchive’s compact and expanded players on macOS and iOS.
-- Long creator and post feeds use less memory and defer new thumbnails during fast scrolling.
+- Show cached previews during fast scrolling, prioritize visible images and share visibility observers across large galleries.
 - Speed up date sorting, repeated creator search pages and refreshes of unchanged creators. Keep directory browsing available during background sync.
 - Load the player on demand, limit session memory and speed up matching creator names and IDs.
 - With Cache viewed media enabled, reuse resized public card images across visits.

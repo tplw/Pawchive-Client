@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   postCardSize: isMobile ? "small" : "medium",
   autoplayNext: true,
   playbackEngine: "webView",
+  playbackStats: false,
   resumePlayback: true,
   reduceMotion: false,
   accentColor: "#d6aea8",

@@ -63,6 +63,7 @@ function archiveFixture({size, pages, artwork}) {
             })),
             offset: args.offset, hasMore: args.offset < (pages-1)*50,
           };
+        case "media_cache_usage": return { files: 0, bytes: 0, temporaryBytes: 0 };
         case "can_transcode": return false;
         default: return [];
       }
@@ -93,8 +94,9 @@ async function measure(browser, width, height) {
   await page.addInitScript(archiveFixture, {size, pages, artwork});
   await page.goto(origin + (posts ? "/#/discover" : "/#/creators"));
   await page.waitForSelector(".card-grid-item");
+  const avatarAt = index => `.card-grid-item [aria-label="Open Test ${index}"] img[alt=""]:not(.site-icon):not([aria-hidden="true"] img)`;
   if (artwork && !posts) {
-    const avatar = '.card-grid-item [aria-label="Open Test 0"] img[alt=""]:not(.site-icon)';
+    const avatar = avatarAt(0);
     await page.waitForFunction(selector => document.querySelector(selector)?.naturalWidth === 160, avatar);
     // Image display and the asynchronous cache write finish independently.
     await page.waitForFunction(() => new Promise(resolve => {
@@ -122,7 +124,8 @@ async function measure(browser, width, height) {
   }
   await page.locator("#main-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
   await page.waitForSelector(`[aria-label="Open Test ${pages * pageSize - 1}"]`);
-  await page.waitForSelector(".card-grid-item img");
+  // The first mounted row may be above the viewport and intentionally unloaded.
+  await page.waitForSelector(posts ? ".card-grid-item img" : avatarAt(pages * pageSize - 1));
   const endHeapMiB = await heapMiB();
   const timings = await page.evaluate(async () => {
     const el = document.getElementById("main-scroll");
@@ -145,7 +148,7 @@ async function measure(browser, width, height) {
     };
   });
   await page.waitForSelector('[aria-label="Open Test 0"]');
-  await page.waitForSelector(".card-grid-item img");
+  await page.waitForSelector(posts ? ".card-grid-item img" : avatarAt(0));
   if (timings.cards > 120) throw new Error("Too many mounted cards");
   if (timings.overflow > 0) throw new Error("Grid overflow");
   // Returning from a different route must restore the same card and offset,

@@ -89,7 +89,7 @@ export function CardGrid<T>({
       if (Math.abs(root.scrollTop - previous) > jumpThreshold) {
         setJumping(true);
         window.clearTimeout(timer);
-        timer = window.setTimeout(() => setJumping(false), 80);
+        timer = window.setTimeout(() => setJumping(false), 48);
       }
       previous = root.scrollTop;
       measure();

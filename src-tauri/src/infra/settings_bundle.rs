@@ -85,7 +85,15 @@ pub(crate) fn parse(contents: &str) -> AppResult<SettingsBundle> {
                 .entry("playbackEngine")
                 .or_insert_with(|| "webView".into());
         }
-        value["version"] = 4.into();
+    }
+    if matches!(version, Some(1..=4)) {
+        if let Some(settings) = value
+            .get_mut("settings")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            settings.entry("playbackStats").or_insert(false.into());
+        }
+        value["version"] = 5.into();
     }
     validate_settings_shape(&value)?;
     let bundle = serde_json::from_value::<SettingsBundle>(value).map_err(|error| {
@@ -220,6 +228,21 @@ mod tests {
     }
 
     #[test]
+    fn migrates_stats_only_for_older_backups() {
+        let mut backup = serde_json::to_value(sample()).unwrap();
+        backup["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("playbackStats");
+        assert!(parse(&backup.to_string()).is_err());
+        backup["version"] = 4.into();
+        assert!(!parse(&backup.to_string()).unwrap().settings.playback_stats);
+        backup["settings"]["playbackStats"] = true.into();
+        backup["version"] = 5.into();
+        assert!(parse(&backup.to_string()).unwrap().settings.playback_stats);
+    }
+
+    #[test]
     fn accepts_legacy_skip_default_and_validates_new_intervals() {
         let mut backup = serde_json::to_value(sample()).unwrap();
         backup["settings"]
@@ -229,13 +252,13 @@ mod tests {
         assert!(parse(&backup.to_string()).is_err());
         backup["version"] = 1.into();
         let migrated = parse(&backup.to_string()).unwrap();
-        assert_eq!(migrated.version, 4);
+        assert_eq!(migrated.version, 5);
         assert_eq!(migrated.settings.skip_seconds, 10);
         backup["settings"]["skipSeconds"] = 10.into();
         backup["version"] = 2.into();
         backup["settings"]["showOfflineLibrary"] = true.into();
         let migrated = parse(&backup.to_string()).unwrap();
-        assert_eq!(migrated.version, 4);
+        assert_eq!(migrated.version, 5);
         assert!(migrated.settings.show_offline_library);
         backup["version"] = 3.into();
         backup["settings"]

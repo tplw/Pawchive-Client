@@ -2,6 +2,8 @@ import { clearArtwork } from "./lib/artworkCache";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   Announcement,
+  MediaCacheUsage,
+  NativeFailure,
   NativeControls,
   NativeSnapshot,
   AccountState,
@@ -403,7 +405,7 @@ export const api = {
     call<void>("unlock_provider_link", { url }),
   playNative: (source: string, position: number, volume: number, speed: number, signal: AbortSignal, onStart: (id: string) => void) =>
     cancellable(signal, requestId => {
-      const result = call<{ reason: "closed" | "ended" | "failed"; position: number; duration: number }>(
+      const result = call<{ reason: "closed" | "ended" | "failed"; failure?: NativeFailure; position: number; duration: number }>(
         "play_native", { source, position, volume, speed, requestId },
       );
       onStart(requestId);
@@ -430,6 +432,7 @@ export const api = {
     call<string>("cache_media", { url, requestId }),
   reportMediaBuffer: (url: string, seconds: number) => call<void>("report_media_buffer", { url, seconds }),
   setActiveMedia: (urls: string[]) => call<void>("set_active_media", { urls }),
+  mediaCacheUsage: () => call<MediaCacheUsage>("media_cache_usage"),
   clearMediaCache: async () => {
     const [removed] = await Promise.all([call<number>("clear_media_cache"), clearArtwork()]);
     return removed;

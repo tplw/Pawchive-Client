@@ -5,6 +5,8 @@ use tokio::sync::oneshot;
 #[derive(serde::Serialize)]
 pub(crate) struct PlaybackResult {
     pub reason: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<&'static str>,
     pub position: f64,
     pub duration: f64,
 }
@@ -28,7 +30,8 @@ extern "C" {
         y: f64,
         width: f64,
         height: f64,
-        reply: extern "C" fn(*mut c_void, i32, f64, f64, f64, f64),
+        diagnostics: i32,
+        reply: extern "C" fn(*mut c_void, i32, f64, f64, f64, f64, f64, f64, f64, u32),
         context: *mut c_void,
     );
     fn pawchive_native_stop(id: *const c_char);
@@ -47,6 +50,14 @@ extern "C" fn done(context: *mut c_void, reason: i32, position: f64, duration: f
     // SAFETY: the bridge returns the boxed sender exactly once.
     let sender = unsafe { Box::from_raw(context.cast::<oneshot::Sender<PlaybackResult>>()) };
     let _ = sender.send(PlaybackResult {
+        failure: match reason {
+            3 => Some("seek"),
+            4 => Some("frame"),
+            5 => Some("buffer"),
+            6 => Some("surface"),
+            7 => Some("startup"),
+            _ => None,
+        },
         reason: match reason {
             0 => "closed",
             1 => "ended",
@@ -92,6 +103,8 @@ pub(crate) struct Controls {
     volume: f64,
     seek: Option<f64>,
     rect: [f64; 4],
+    #[serde(default)]
+    diagnostics: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -101,6 +114,10 @@ pub(crate) struct Snapshot {
     duration: f64,
     buffered: f64,
     aspect: f64,
+    width: u32,
+    height: u32,
+    bitrate: u64,
+    codec: Option<String>,
 }
 
 type Reply = oneshot::Sender<Option<Snapshot>>;
@@ -112,16 +129,29 @@ extern "C" fn snapshot(
     duration: f64,
     buffered: f64,
     aspect: f64,
+    width: f64,
+    height: f64,
+    bitrate: f64,
+    codec: u32,
 ) {
     // SAFETY: every sync request has exactly one reply on the main queue.
     let sender = unsafe { Box::from_raw(context.cast::<Reply>()) };
-    let _ = sender.send((status != 0).then_some(Snapshot {
-        waiting: status == 1,
-        position,
-        duration,
-        buffered,
-        aspect,
-    }));
+    let _ = sender.send(
+        (status != 0).then_some(Snapshot {
+            waiting: status == 1,
+            position,
+            duration,
+            buffered,
+            aspect,
+            width: width.round() as u32,
+            height: height.round() as u32,
+            bitrate: bitrate as u64,
+            codec: std::str::from_utf8(&codec.to_be_bytes())
+                .ok()
+                .filter(|name| name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' '))
+                .map(|name| name.trim().to_owned()),
+        }),
+    );
 }
 
 pub(crate) async fn sync(id: &str, controls: Controls) -> AppResult<Option<Snapshot>> {
@@ -142,6 +172,7 @@ pub(crate) async fn sync(id: &str, controls: Controls) -> AppResult<Option<Snaps
             y,
             w,
             h,
+            controls.diagnostics.into(),
             snapshot,
             Box::into_raw(Box::new(sender)).cast(),
         );

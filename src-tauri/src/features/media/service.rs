@@ -44,6 +44,11 @@ pub(crate) struct MediaService {
 }
 
 impl MediaService {
+    pub(crate) async fn cache_usage(&self) -> AppResult<crate::infra::media_cache::CacheUsage> {
+        use crate::infra::media_cache;
+        media_cache::usage(&media_cache::cache_dir(&self.state)).await
+    }
+
     pub(crate) async fn card_artwork(&self, url: &str) -> AppResult<Vec<u8>> {
         self.state.media_server.priority().background_yield().await;
         crate::infra::media::card_artwork(&self.state.cfg, &self.state.http, url).await

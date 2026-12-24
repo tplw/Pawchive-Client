@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { useAppStore } from "../../../app/store";
 import { api } from "../../../shared/api";
 import { supportsNativePlayback } from "../../../shared/lib/platform";
-import type { NativeControls, PlaybackEngine } from "../../../shared/types";
+import type { NativeControls, NativeFailure, PlaybackEngine } from "../../../shared/types";
 import { cachedProgress, rememberProgress } from "./progress";
+import { recordPlaybackFailure, type TrackInfo } from "./diagnostics";
 import { usePlayerStore } from "./store";
 
 export function wantsNativePlayback(engine: PlaybackEngine | undefined, supported: boolean) {
@@ -48,13 +49,16 @@ export function useNativePlayback({
   const failed = Boolean(failure && failure.itemId === itemId && failure.source === source);
   const native = wantsNativePlayback(engine, supportsNativePlayback) && !(engine === "automatic" && failed);
   const [waiting, setWaiting] = useState(false);
+  const [track, setTrack] = useState<TrackInfo>({});
   const [aspect, setAspect] = useState(0);
   const refresh = useRef<() => void>(() => {});
   const expanded = usePlayerStore(state => state.expanded);
-  useEffect(() => { refresh.current(); }, [expanded]);
+  const diagnostics = useAppStore(state => state.settings.playbackStats);
+  useEffect(() => { refresh.current(); }, [expanded, diagnostics]);
 
   useEffect(() => {
     setAspect(0);
+    setTrack({});
     setWaiting(false);
     if (!native || failed || !source || !itemId) return;
     const stage = videoRef.current?.parentElement;
@@ -78,6 +82,7 @@ export function useNativePlayback({
     let lastSave = Date.now();
     let lastBand = -1;
     let awaitingReady = false;
+    let details: TrackInfo = {};
 
     const save = () => {
       if (!progressKey || !latest || latest.position < 3 || lastSaved === latest) return;
@@ -91,7 +96,7 @@ export function useNativePlayback({
       void api.saveProgress(progress).catch(() => undefined);
     };
 
-    const fail = () => {
+    const fail = (cause?: NativeFailure) => {
       if (!active()) return;
       controller?.abort();
       requestId = undefined;
@@ -101,6 +106,7 @@ export function useNativePlayback({
       if (engine === "automatic" && !pendingSeek.current && resumeRef.current > 0) {
         pendingSeek.current = { id: itemId, time: resumeRef.current };
       }
+      recordPlaybackFailure(engine === "automatic" ? "fallback" : "native", details, undefined, cause);
       setFailure({ itemId, source });
       if (engine === "native") usePlayerStore.getState().setPlaying(false);
     };
@@ -122,6 +128,7 @@ export function useNativePlayback({
           rate: player.playing ? player.speed : 0,
           volume: player.muted ? 0 : player.volume,
           seek: pending?.id === itemId ? pending.time : null,
+          diagnostics: useAppStore.getState().settings.playbackStats,
           rect,
         });
         if (!snapshot || !active() || requestId !== id || pendingSeek.current !== pending) return;
@@ -139,6 +146,11 @@ export function useNativePlayback({
           player.setPosition(snapshot.position, snapshot.duration);
         } else if (snapshot.duration > 0 && snapshot.duration !== player.duration) {
           player.setDuration(snapshot.duration);
+        }
+        const { width, height, bitrate, codec } = snapshot;
+        if (width !== details.width || height !== details.height || bitrate !== details.bitrate || codec !== details.codec) {
+          details = { width, height, bitrate, codec };
+          setTrack(details);
         }
         setAspect(snapshot.aspect);
         awaitingReady = snapshot.waiting;
@@ -188,7 +200,7 @@ export function useNativePlayback({
       restoreStage();
       setAspect(0);
       setWaiting(false);
-      if (result.reason === "failed") return fail();
+      if (result.reason === "failed") return fail(result.failure);
       latest = result;
       player.setPosition(result.position, result.duration);
       ended = result.reason === "ended";
@@ -202,7 +214,7 @@ export function useNativePlayback({
       if (!active()) return;
       if (state.playing !== previous.playing) {
         if (!state.playing) save();
-        else if (!controller) void run().catch(fail);
+        else if (!controller) void run().catch(() => fail());
       }
       if (state.playing !== previous.playing || state.speed !== previous.speed ||
           state.muted !== previous.muted || state.volume !== previous.volume) void sync();
@@ -217,7 +229,7 @@ export function useNativePlayback({
     const timer = window.setInterval(() => {
       if (requestId && (usePlayerStore.getState().playing || awaitingReady || !latest || pendingSeek.current)) void sync();
     }, 250);
-    void run().catch(fail);
+    void run().catch(() => fail());
     return () => {
       disposed = true;
       unsubscribe();
@@ -234,5 +246,5 @@ export function useNativePlayback({
     };
   }, [audio, engine, failed, itemId, native, pendingSeek, progressKey, resumeRef, source, videoRef]);
 
-  return { native, waiting, aspect, error: native && failed ? "The native player could not play this item." : null, retry };
+  return { native, waiting, aspect, track, error: native && failed ? "The native player could not play this item." : null, retry };
 }

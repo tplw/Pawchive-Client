@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CardImage, publicArtwork } from "./CardImage";
 import { api } from "./api";
@@ -29,7 +29,7 @@ it("shares a visible request until its last consumer unmounts", async () => {
     },
   });
   vi.stubGlobal("createImageBitmap", vi.fn());
-  vi.mocked(api.getCardArtwork).mockImplementation(() => new Promise(() => {}));
+  vi.mocked(api.getCardArtwork).mockImplementation((_, signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
   useAppStore.setState({ settings: { ...settings, cacheMedia: true } });
   const first = render(<CardImage src={url} alt="first" />);
   const second = render(<CardImage src={url} alt="second" />);
@@ -52,7 +52,7 @@ it("loads cached artwork while network preview slots are busy", async () => {
   vi.spyOn(artworkCache, "readArtwork").mockImplementation(async (src) =>
     src === hit ? new Blob(["cached"]) : undefined,
   );
-  vi.mocked(api.getCardArtwork).mockImplementation(() => new Promise(() => {}));
+  vi.mocked(api.getCardArtwork).mockImplementation((_, signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
   useAppStore.setState({ settings: { ...settings, cacheMedia: true } });
   const view = render(
     <>
@@ -65,4 +65,56 @@ it("loads cached artwork while network preview slots are busy", async () => {
   } finally {
     view.unmount();
   }
+});
+
+it("keeps network misses deferred while showing local artwork during jumps", async () => {
+  vi.stubGlobal("indexedDB", {});
+  vi.stubGlobal("createImageBitmap", vi.fn());
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, {
+    createObjectURL: () => "blob:local", revokeObjectURL: vi.fn(),
+  }));
+  vi.spyOn(artworkCache, "readArtwork").mockImplementation(async src =>
+    src === url ? new Blob(["local"]) : undefined);
+  useAppStore.setState({ settings: { ...settings, cacheMedia: true } });
+  vi.mocked(api.getCardArtwork).mockImplementation((_, signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
+  const { DeferGridImages } = await import("./CardGrid");
+  const cards = (jump: boolean) => (
+    <DeferGridImages value={jump}>
+      <CardImage src={url} alt="local" />
+      <CardImage src={url + "missing"} alt="missing" />
+    </DeferGridImages>
+  );
+  const view = render(cards(true));
+  await waitFor(() => expect(view.getByAltText("local")).toHaveAttribute("src", "blob:local"));
+  expect(api.getCardArtwork).not.toHaveBeenCalled();
+  view.rerender(cards(false));
+  await waitFor(() => expect(api.getCardArtwork).toHaveBeenCalledTimes(1));
+});
+
+it("promotes a visible image ahead of pending overscan previews", async () => {
+  const observers = new Map<string, (target: Element) => void>();
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: (entries: { target: Element; isIntersecting: boolean }[]) => void,
+      options: IntersectionObserverInit) {
+      observers.set(options.rootMargin!, target => callback([{ target, isIntersecting: true }]));
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  vi.stubGlobal("indexedDB", {});
+  vi.stubGlobal("createImageBitmap", vi.fn());
+  vi.spyOn(artworkCache, "readArtwork").mockResolvedValue(undefined);
+  vi.mocked(api.getCardArtwork).mockImplementation((_, signal) =>
+    new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
+  useAppStore.setState({ settings: { ...settings, cacheMedia: true } });
+  const cards = (ids: number[]) => ids.map(i => <CardImage key={i} src={url + i} alt={String(i)} />);
+  const view = render(cards([1, 2, 3, 4, 5, 6]));
+  act(() => {
+    for (const node of view.container.querySelectorAll("img")) observers.get("420px 0px")!(node);
+  });
+  await waitFor(() => expect(api.getCardArtwork).toHaveBeenCalledTimes(4));
+  act(() => observers.get("0px")!(view.getByAltText("6")));
+  view.rerender(cards([2, 3, 4, 5, 6]));
+  await waitFor(() => expect(api.getCardArtwork).toHaveBeenNthCalledWith(5, url + 6, expect.any(AbortSignal)));
 });

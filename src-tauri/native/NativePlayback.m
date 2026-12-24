@@ -10,8 +10,10 @@
 #define HostColor NSColor
 #endif
 
+// Keep in sync with the sanitized failure categories in native_playback.rs.
+enum { SeekFailed = 3, MissingFrame = 4, BufferTimeout = 5, SurfaceUnavailable = 6, StartupTimeout = 7 };
 typedef void (*PlaybackDone)(void *, int, double, double);
-typedef void (*Snapshot)(void *, int, double, double, double, double);
+typedef void (*Snapshot)(void *, int, double, double, double, double, double, double, double, uint32_t);
 
 static WKWebView *findWebView(HostView *view) {
     if ([view isKindOfClass:WKWebView.class]) return (WKWebView *)view;
@@ -70,6 +72,9 @@ static WKWebView *appWebView(void) {
 @property(nonatomic) NSUInteger seekGeneration;
 @property(nonatomic) double confirmedPosition;
 @property(nonatomic) NSTimeInterval lastProgressAt;
+@property(nonatomic) double bitrate;
+@property(nonatomic) uint32_t codec;
+@property(nonatomic) BOOL measuredTracks;
 - (void)finish:(int)reason;
 @end
 
@@ -151,7 +156,7 @@ static PawchivePlayback *current;
         completionHandler:^(BOOL finished) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (current != self || generation != self.seekGeneration) return;
-                if (!finished) { [self finish:2]; return; }
+                if (!finished) { [self finish:SeekFailed]; return; }
                 self.seeking = NO;
                 [self applyRate];
             });
@@ -191,7 +196,11 @@ static PawchivePlayback *current;
             [self.player playImmediatelyAtRate:self.speed];
         }
     }
-    if (now - self.lastProgressAt >= 20) [self finish:2];
+    if (now - self.lastProgressAt >= 20) {
+        int reason = !self.started ? StartupTimeout : self.seeking ? SeekFailed :
+            self.video && !self.video.readyForDisplay ? MissingFrame : BufferTimeout;
+        [self finish:reason];
+    }
 }
 
 - (void)finish:(int)reason {
@@ -225,17 +234,17 @@ static PawchivePlayback *current;
 // can be a poll during source resolution or a late update from a previous item.
 void pawchive_native_sync(const char *identifier, double rate, double volume, double seek,
                           double x, double y, double width, double height,
-                          Snapshot reply, void *context) {
+                          int diagnostics, Snapshot reply, void *context) {
     NSString *key = [NSString stringWithUTF8String:identifier];
     dispatch_async(dispatch_get_main_queue(), ^{
         PawchivePlayback *session = current;
         if (![session.identifier isEqualToString:key]) {
-            reply(context, 0, 0, 0, 0, 0);
+            reply(context, 0, 0, 0, 0, 0, 0, 0, 0, 0);
             return;
         }
         if (![session placeVideo:CGRectMake(x, y, width, height)]) {
-            [session finish:2];
-            reply(context, 0, 0, 0, 0, 0);
+            [session finish:SurfaceUnavailable];
+            reply(context, 0, 0, 0, 0, 0, 0, 0, 0, 0);
             return;
         }
         AVPlayer *player = session.player;
@@ -265,11 +274,28 @@ void pawchive_native_sync(const char *identifier, double rate, double volume, do
             }
         }
         CGSize size = item.presentationSize;
+        if (diagnostics && session.started && !session.measuredTracks && item.tracks.count) {
+            // Inspect the enabled tracks once, after AVPlayer has prepared the asset.
+            for (AVPlayerItemTrack *track in item.tracks) {
+                if (!track.enabled) continue;
+                AVAssetTrack *asset = track.assetTrack;
+                if (!([asset.mediaType isEqual:AVMediaTypeVideo] ||
+                      [asset.mediaType isEqual:AVMediaTypeAudio])) continue;
+                float rateEstimate = asset.estimatedDataRate;
+                if (isfinite(rateEstimate) && rateEstimate > 0) session.bitrate += rateEstimate;
+                if (!session.codec || [asset.mediaType isEqual:AVMediaTypeVideo]) {
+                    CMFormatDescriptionRef format = (__bridge CMFormatDescriptionRef)asset.formatDescriptions.firstObject;
+                    if (format) session.codec = CMFormatDescriptionGetMediaSubType(format);
+                }
+            }
+            session.measuredTracks = YES;
+        }
         BOOL waiting = ![session canPresent] ||
             (rate > 0 && player.timeControlStatus != AVPlayerTimeControlStatusPlaying);
         if (waiting) time = session.confirmedPosition;
         reply(context, waiting ? 1 : 2, time, isfinite(duration) ? duration : 0,
-              isfinite(buffered) ? buffered : 0, size.height > 0 ? size.width / size.height : 0);
+              isfinite(buffered) ? buffered : 0, size.height > 0 ? size.width / size.height : 0,
+              size.width, size.height, session.bitrate, session.codec);
     });
 }
 

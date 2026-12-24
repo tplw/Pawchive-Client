@@ -1,4 +1,5 @@
-import { useEffect, useState, type ComponentProps } from "react";
+import { DeferGridImages } from "./CardGrid";
+import { useContext, useEffect, useRef, useState, type ComponentProps } from "react";
 import { useAppStore } from "../app/store";
 import { api } from "./api";
 import { artworkGeneration, readArtwork, storeArtwork } from "./lib/artworkCache";
@@ -15,6 +16,7 @@ async function preview(url: string, signal: AbortSignal) {
   const epoch = artworkGeneration();
   signal.throwIfAborted();
   const bytes = await api.getCardArtwork(url, signal);
+  signal.throwIfAborted();
   const blob = new Blob([bytes]);
   const bitmap = await createImageBitmap(blob);
   try {
@@ -42,7 +44,7 @@ async function preview(url: string, signal: AbortSignal) {
 
 type Job = {
   controller: AbortController;
-  listeners: Set<(blob?: Blob) => void>;
+  listeners: Map<(blob?: Blob) => void, { current: boolean }>;
 };
 const pending = new Map<string, Job>();
 const waiting = new Set<string>();
@@ -50,14 +52,20 @@ let active = 0;
 
 function drain() {
   while (waiting.size && active < (isMobile ? 2 : 4)) {
-    const url = waiting.values().next().value!;
+    let url = waiting.values().next().value!;
+    for (const candidate of waiting) {
+      if ([...pending.get(candidate)!.listeners.values()].some(priority => priority.current)) {
+        url = candidate;
+        break;
+      }
+    }
     waiting.delete(url);
     const job = pending.get(url)!;
     active++;
     void preview(url, job.controller.signal)
       .catch(() => undefined)
       .then((blob) => {
-        for (const receive of job.listeners) receive(blob);
+        for (const receive of job.listeners.keys()) receive(blob);
       })
       .finally(() => {
         active--;
@@ -67,14 +75,14 @@ function drain() {
   }
 }
 
-function subscribe(url: string, receive: (blob?: Blob) => void) {
+function subscribe(url: string, visible: { current: boolean }, receive: (blob?: Blob) => void) {
   let job = pending.get(url);
   if (!job) {
-    job = { controller: new AbortController(), listeners: new Set() };
+    job = { controller: new AbortController(), listeners: new Map() };
     pending.set(url, job);
     waiting.add(url);
   }
-  job.listeners.add(receive);
+  job.listeners.set(receive, visible);
   drain();
   return () => {
     job.listeners.delete(receive);
@@ -95,18 +103,34 @@ export function CardImage(props: Props) {
     typeof createImageBitmap === "undefined" ||
     typeof indexedDB === "undefined"
   )
-    return <img {...props} />;
+    return <DirectImage {...props} />;
   return <CachedImage key={props.src} {...props} />;
 }
 
+function DirectImage({ ref: forwarded, ...props }: Props) {
+  const { ref, inView } = useInView<HTMLImageElement>("0px", false);
+  return <img {...props} fetchPriority={props.fetchPriority ?? (inView ? "high" : "auto")}
+    ref={(node) => {
+      ref.current = node;
+      if (typeof forwarded === "function") forwarded(node);
+      else if (forwarded) forwarded.current = node;
+    }} />;
+}
+
 function CachedImage({ src, ref: forwarded, ...props }: Props) {
-  const { ref, inView } = useInView<HTMLImageElement>("240px 0px", false);
+  const jumping = useContext(DeferGridImages);
+  const { ref, inView } = useInView<HTMLImageElement>("420px 0px", false);
+  const { inView: visible } = useInView("0px", false, ref);
+  const priority = useRef(false);
+  useEffect(() => { priority.current = visible; }, [visible]);
+  const [miss, setMiss] = useState(false);
+  const networkUrl = useRef<string | undefined>(undefined);
   const [source, setSource] = useState<string>();
   useEffect(() => {
     if (!inView) return;
     let objectUrl: string | undefined;
     let disposed = false;
-    let cancel: (() => void) | undefined;
+
     const show = (blob?: Blob) => {
       if (blob) objectUrl = URL.createObjectURL(blob);
       setSource(objectUrl ?? src);
@@ -115,15 +139,25 @@ function CachedImage({ src, ref: forwarded, ...props }: Props) {
     void readArtwork(src).catch(() => undefined).then((blob) => {
       if (disposed) return;
       if (blob) show(blob);
-      else cancel = subscribe(src, show);
+      else setMiss(true);
     });
     return () => {
       disposed = true;
-      cancel?.();
+      if (networkUrl.current) URL.revokeObjectURL(networkUrl.current);
+      networkUrl.current = undefined;
+      setMiss(false);
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       setSource(undefined);
     };
   }, [inView, src]);
+  useEffect(() => {
+    if (!inView || !miss || jumping) return;
+    return subscribe(src, priority, blob => {
+      if (blob) networkUrl.current = URL.createObjectURL(blob);
+      setSource(networkUrl.current ?? src);
+      setMiss(false);
+    });
+  }, [inView, miss, jumping, src]);
   return (
     <img
       {...props}
@@ -133,6 +167,7 @@ function CachedImage({ src, ref: forwarded, ...props }: Props) {
         else if (forwarded) forwarded.current = node;
       }}
       loading="eager"
+      fetchPriority={visible ? "high" : "low"}
       src={source}
       onError={(event) => {
         if (source && source !== src) setSource(src);

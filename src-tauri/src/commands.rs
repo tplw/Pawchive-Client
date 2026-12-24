@@ -869,6 +869,13 @@ pub fn set_active_media(state: State<'_, AppState>, urls: Vec<String>) -> AppRes
 }
 
 #[tauri::command]
+pub async fn media_cache_usage(
+    state: State<'_, AppState>,
+) -> AppResult<crate::infra::media_cache::CacheUsage> {
+    MediaService::new(st(&state)).cache_usage().await
+}
+
+#[tauri::command]
 pub async fn clear_media_cache(state: State<'_, AppState>) -> AppResult<u64> {
     let st = st(&state);
     crate::infra::media_cache::clear(&st).await

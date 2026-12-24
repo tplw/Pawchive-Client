@@ -37,6 +37,7 @@ vi.mock("../../../shared/api", () => ({
     logout: vi.fn(),
     syncAccountFavorites: vi.fn(),
     clearMediaCache: vi.fn(),
+    mediaCacheUsage: vi.fn(async () => ({ files: 3, bytes: 2097152, temporaryBytes: 1024 })),
     openDownloadsFolder: vi.fn(),
     openExternal: vi.fn(),
   },
@@ -82,6 +83,15 @@ describe("settings", () => {
     );
     vi.mocked(api.restoreFavoriteCreators).mockResolvedValue(1);
     vi.mocked(save).mockResolvedValue("/tmp/pawchive-settings.json");
+  });
+
+  it("shows disk usage and saves the opt-in stats setting", async () => {
+    wrapper(<SettingsPage />);
+    expect(await screen.findByText(/3 files.*2.00 MB/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Playback statistics"));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ playbackStats: true }),
+    ));
   });
 
   it("persists the selected playback engine", async () => {

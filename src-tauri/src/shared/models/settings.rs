@@ -57,6 +57,7 @@ pub struct AppSettings {
     pub hide_ai_posts: bool,
     pub post_card_size: String,
     pub autoplay_next: bool,
+    pub playback_stats: bool,
     pub playback_engine: PlaybackEngine,
     pub resume_playback: bool,
     pub reduce_motion: bool,
@@ -122,6 +123,7 @@ impl Default for AppSettings {
             }
             .into(),
             autoplay_next: true,
+            playback_stats: false,
             playback_engine: PlaybackEngine::default(),
             resume_playback: true,
             reduce_motion: false,

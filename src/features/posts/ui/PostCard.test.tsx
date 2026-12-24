@@ -143,6 +143,7 @@ describe("post card media state", () => {
   });
 
   it("resolves a pending card in view when drive info is enabled", async () => {
+    let target: Element;
     let callback: IntersectionObserverCallback | undefined;
     vi.stubGlobal(
       "IntersectionObserver",
@@ -150,7 +151,7 @@ describe("post card media state", () => {
         constructor(next: IntersectionObserverCallback) {
           callback = next;
         }
-        observe = vi.fn();
+        observe(node: Element) { target = node; }
         disconnect = vi.fn();
         unobserve = vi.fn();
       },
@@ -171,7 +172,7 @@ describe("post card media state", () => {
 
       act(() =>
         callback?.(
-          [{ isIntersecting: true } as IntersectionObserverEntry],
+          [{ target, isIntersecting: true } as IntersectionObserverEntry],
           {} as IntersectionObserver,
         ),
       );
@@ -188,6 +189,7 @@ describe("post card media state", () => {
   });
 
   it("hides an unavailable popular card once its summary resolves", async () => {
+    let target: Element;
     let callback: IntersectionObserverCallback | undefined;
     vi.stubGlobal(
       "IntersectionObserver",
@@ -195,7 +197,7 @@ describe("post card media state", () => {
         constructor(next: IntersectionObserverCallback) {
           callback = next;
         }
-        observe = vi.fn();
+        observe(node: Element) { target = node; }
         disconnect = vi.fn();
         unobserve = vi.fn();
       },
@@ -215,7 +217,7 @@ describe("post card media state", () => {
       expect(container.querySelector("article")).not.toBeNull();
       act(() =>
         callback?.(
-          [{ isIntersecting: true } as IntersectionObserverEntry],
+          [{ target, isIntersecting: true } as IntersectionObserverEntry],
           {} as IntersectionObserver,
         ),
       );

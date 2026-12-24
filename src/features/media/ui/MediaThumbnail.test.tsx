@@ -16,10 +16,11 @@ describe("media thumbnail", () => {
       .mockResolvedValueOnce({ ...media, url: "http://127.0.0.1/media/second" });
     let visible!: () => void;
     vi.stubGlobal("IntersectionObserver", class {
-      constructor(cb: (entries: {isIntersecting: boolean}[]) => void) {
-        visible = () => cb([{isIntersecting: true}]);
+      constructor(private cb: (entries: {target: Element; isIntersecting: boolean}[]) => void) {}
+      observe(target: Element) {
+        visible = () => this.cb([{target, isIntersecting: true}]);
       }
-      observe() {}
+      unobserve() {}
       disconnect() {}
     });
     try {
@@ -44,17 +45,22 @@ describe("media thumbnail", () => {
     const resolve = vi.spyOn(api, "resolveMedia").mockResolvedValue({
       name: "photo.jpg", size: 1024, kind: "image", provider: "dropbox", url: "http://127.0.0.1/media/token",
     });
+    const created = vi.fn();
     const show: (() => void)[] = [];
     vi.stubGlobal("IntersectionObserver", class {
-      constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
-        show.push(() => cb([{ isIntersecting: true }]));
+      constructor(private cb: (entries: { target: Element; isIntersecting: boolean }[]) => void) {
+        created();
       }
-      observe() {}
+      observe(target: Element) {
+        show.push(() => this.cb([{ target, isIntersecting: true }]));
+      }
+      unobserve() {}
       disconnect() {}
     });
     try {
       const view = render(<>{urls.map(url => <MediaThumbnail key={url} kind="image" mediaUrl={url} />)}</>);
       expect(resolve).not.toHaveBeenCalled();
+      expect(created).toHaveBeenCalledTimes(1);
       act(() => { show[0](); show[299](); });
       await waitFor(() => expect(view.container.querySelectorAll("img")).toHaveLength(2));
       expect(resolve.mock.calls.map(([url]) => url)).toEqual([urls[0], urls[299]]);

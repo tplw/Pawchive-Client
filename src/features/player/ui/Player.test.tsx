@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
 import type { QueueItem } from "../../../shared/types";
+import { usePlaybackReport } from "../model/diagnostics";
 import { Player } from "./Player";
 import { clearProgressCache, rememberProgress } from "../model/progress";
 import { usePlayerStore } from "../model/store";
@@ -113,13 +114,17 @@ describe("player", () => {
     const settings = useAppStore.getState().settings;
     device.native = true;
     useAppStore.setState({ settings: { ...settings, playbackEngine: engine, resumePlayback: true } });
-    vi.mocked(api.playNative).mockResolvedValueOnce({ reason: "failed", position: 30, duration: 120 });
+    vi.mocked(api.playNative).mockResolvedValueOnce({ reason: "failed", failure: "frame", position: 30, duration: 120 });
     try {
       render(<Player />);
       await waitFor(() => expect(api.playNative).toHaveBeenCalledWith(
         item.url, 30, expect.any(Number), expect.any(Number), expect.any(AbortSignal), expect.any(Function),
       ));
       const video = document.querySelector("video")!;
+      await waitFor(() => expect(usePlaybackReport.getState().report).toContain("Native playback failed"));
+      expect(usePlaybackReport.getState().report).toContain("No displayable frame");
+      expect(usePlaybackReport.getState().report).not.toContain(item.url);
+      expect(usePlaybackReport.getState().report).not.toContain(item.fileName);
       if (engine === "automatic") {
         await waitFor(() => expect(video.src).toBe(item.url));
         fireEvent.loadedMetadata(video);
@@ -209,13 +214,13 @@ describe("player", () => {
     device.native = true;
     const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockReturnValue(new DOMRect(0, 0, 96, 56));
-    useAppStore.setState({ settings: { ...settings, playbackEngine: "native" } });
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "native", playbackStats: true } });
     vi.mocked(api.playNative).mockImplementationOnce((_url, _time, _vol, _rate, _signal, start) => {
       start("session");
       return new Promise(() => {});
     });
     vi.mocked(api.syncNative).mockImplementation(async (_, controls) => ({
-      waiting: false, position: controls.seek ?? 42, duration: 120, buffered: 80, aspect: 1.5,
+      waiting: false, position: controls.seek ?? 42, duration: 120, buffered: 80, aspect: 1.5, width: 1920, height: 1280, bitrate: 4000000, codec: "avc1",
     }));
     const view = render(<Player />);
     try {
@@ -223,6 +228,11 @@ describe("player", () => {
       expect(usePlayerStore.getState().buffered).toBe(80);
       expect(document.querySelector("video")).not.toHaveAttribute("src");
       fireEvent.click(screen.getByLabelText("Expand video player"));
+      const stats = screen.getByLabelText("Playback statistics");
+      expect(stats).toHaveTextContent("1920 × 1280");
+      expect(stats).toHaveTextContent("4.00 Mbps");
+      expect(stats).toHaveTextContent("38.0 s · full");
+      expect(stats).toHaveTextContent("AVPlayer / H.264");
       fireEvent.click(screen.getByLabelText("Minimize player"));
       act(() => usePlayerStore.getState().setPlaying(false));
       await waitFor(() => expect(api.syncNative).toHaveBeenCalledWith("session", expect.objectContaining({ rate: 0 })));

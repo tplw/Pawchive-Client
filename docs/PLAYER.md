@@ -23,6 +23,21 @@ seconds of waiting with data available, Pawchive asks AVPlayer to start
 immediately. After 20 seconds without progress during playback, Automatic
 falls back to WebView and Native offers Retry. Pausing suspends that timeout.
 
+## Playback diagnostics
+
+Turn on **Settings → Player → Playback statistics** to see the expanded
+player's decoding engine, video dimensions, estimated bitrate and seconds
+of buffered playback at the current speed. Native playback reports the codec
+and estimated track rates when available. Otherwise Pawchive estimates
+average bitrate from known file size and duration. A dash means there is
+insufficient information. The engine label does not imply hardware decoding.
+
+Open **Settings → Player → Playback troubleshooting report** after an error
+or automatic fallback. Only the latest failure is kept in memory. The report
+includes time, version, provider category, playback position and available
+statistics. It omits titles, paths, URLs and raw errors. Copy it manually to
+share it, or dismiss it. Quitting also clears it.
+
 ## Options considered
 
 ### Platform webview (selected)

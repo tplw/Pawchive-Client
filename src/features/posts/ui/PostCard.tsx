@@ -111,7 +111,8 @@ function PostCardBody({
   post: PostSummary;
   cardRef?: RefObject<HTMLElement | null>;
 }) {
-  const defer = useContext(DeferGridImages);
+  const cacheArtwork = useAppStore(state => state.settings.cacheMedia);
+  const defer = useContext(DeferGridImages) && !cacheArtwork;
   const [imageFailed, setImageFailed] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);

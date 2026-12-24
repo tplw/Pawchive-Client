@@ -254,6 +254,7 @@ export interface AppSettings {
   postCardSize: PostCardSize;
   autoplayNext: boolean;
   playbackEngine: PlaybackEngine;
+  playbackStats: boolean;
   resumePlayback: boolean;
   reduceMotion: boolean;
   accentColor: string;
@@ -503,7 +504,16 @@ export interface LibraryArtwork {
   thumbnailUrl: string;
 }
 
+export interface MediaCacheUsage {
+  files: number;
+  bytes: number;
+  temporaryBytes: number;
+}
+
+export type NativeFailure = "seek" | "frame" | "buffer" | "surface" | "startup";
+
 export interface NativeControls {
+  diagnostics?: boolean;
   rate: number;
   volume: number;
   seek: number | null;
@@ -511,6 +521,10 @@ export interface NativeControls {
 }
 
 export interface NativeSnapshot {
+  width?: number;
+  height?: number;
+  bitrate?: number;
+  codec?: string | null;
   waiting: boolean;
   position: number;
   duration: number;

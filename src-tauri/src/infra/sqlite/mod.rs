@@ -300,6 +300,7 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         let settings = db.load_settings().unwrap();
         assert!(settings.sidebar_visible);
+        assert!(!settings.playback_stats);
         assert!(settings.show_vlc_button);
         assert!(settings.show_new_post_tags);
         assert_eq!(settings.volume, 1.0);
@@ -312,6 +313,7 @@ mod tests {
             sidebar_visible: false,
             show_vlc_button: false,
             playback_engine: crate::shared::models::PlaybackEngine::Native,
+            playback_stats: true,
             show_new_post_tags: false,
             volume: 0.4,
             playback_speed: 1.25,
@@ -326,6 +328,7 @@ mod tests {
         let loaded = db.load_settings().unwrap();
         assert!(!loaded.sidebar_visible);
         assert!(!loaded.show_vlc_button);
+        assert!(loaded.playback_stats);
         assert_eq!(
             loaded.playback_engine,
             crate::shared::models::PlaybackEngine::Native

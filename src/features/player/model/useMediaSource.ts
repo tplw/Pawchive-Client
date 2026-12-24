@@ -1,4 +1,4 @@
-import { rememberDimensions } from "../../media/model/metadata";
+import { rememberDimensions, rememberSize } from "../../media/model/metadata";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { isIos, isMobile } from "../../../shared/lib/platform";
 import type { QueueItem } from "../../../shared/types";
@@ -168,7 +168,10 @@ export function useMediaSource({
           requestController.signal,
         )
           .then((media) => {
-            if (!cancelled) loadSource(media.url);
+            if (!cancelled) {
+              rememberSize(item.url, media.size);
+              loadSource(media.url);
+            }
           })
           .catch((validationError) => {
             if (cancelled) return;

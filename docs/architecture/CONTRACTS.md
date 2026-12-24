@@ -38,13 +38,16 @@ Playback/progress: `save_progress`, `get_progress`, `open_in_vlc`, `play_native`
 On macOS and iOS, `play_native` takes a resolved `source`, `position`,
 `volume`, `speed` and a cancellable `requestId`. AVPlayer only opens
 registered loopback streams. The result contains `reason` (`closed`,
-`ended` or `failed`), `position` and `duration`.
+`ended` or `failed`), `position` and `duration`. Failures may include a sanitized `failure` category
+(`startup`, `seek`, `frame`, `buffer` or `surface`).
 
 `sync_native` takes the same `requestId` and a `controls` object with `rate`
 (zero pauses), `volume`, nullable `seek` in seconds and `rect` as [left, top,
 width, height] in WebView points. Audio uses a zero rectangle. It returns
 null for an inactive request or `waiting`, `position`, `duration`, `buffered`
-and `aspect` for the matching session.
+and `aspect` for the matching session. The optional `diagnostics` control
+requests track inspection. Snapshots include `width`, `height`, `bitrate`
+(bits per second, zero when unknown) and nullable FourCC `codec`.
 
 `open_in_vlc` takes `url`, nullable `localPath` and `audio`. On mobile it
 validates the source and returns unit after launching VLC or presenting the
@@ -53,9 +56,13 @@ updates from VLC.
 
 Media: `get_card_artwork`, `validate_media`, `resolve_media`, `get_media_size`,
 `get_image_dimensions`, `get_cached_media_url`, `cache_media`,
-`clear_media_cache`, `set_active_media`, `report_media_buffer`, `can_transcode`, `transcode_media`, `local_media_url`,
+`clear_media_cache`, `media_cache_usage`, `set_active_media`, `report_media_buffer`, `can_transcode`, `transcode_media`, `local_media_url`,
 `read_subtitle`, `set_provider_password`, `forget_provider_password`,
 `unlock_provider_link`.
+
+`media_cache_usage` returns completed `files`, their combined `bytes`, and
+`temporaryBytes` within the media cache directory. It excludes card previews
+in IndexedDB and files in Downloads.
 
 `get_card_artwork` takes a public archive artwork `url` and optional
 `requestId`, returning raw image bytes. It accepts icons, banners and
@@ -116,7 +123,7 @@ current device's `downloadDir`. `restore_favorite_creators` replaces the local
 account. Importing still goes through `save_settings` and the frontend filter
 helpers.
 
-The JSON envelope is `format: "pawchive-settings"`, `version: 4`, `exportedAt`,
+The JSON envelope is `format: "pawchive-settings"`, `version: 5`, `exportedAt`,
 `appVersion`, `settings`, `creatorFilters` keyed by `<service>:<creatorId>`,
 and `favorites` as a newest-first list of
 `{ service, creatorId, name, publicId, addedAt }`. Backups never contain
@@ -126,7 +133,8 @@ default limits are 5,000 creator filters, 5,000 favorite creators and 100
 keywords per filter. Duplicate favorite creators are rejected. Version 2 adds
 `skipSeconds`. The importer fills in 10 seconds for a missing interval in
 version 1. Version 3 adds `showOfflineLibrary`. Version 4 adds
-`playbackEngine` and migrates older backups to WebView. After migration, every `AppSettings` field is required. Adding a field to
+`playbackEngine` and migrates older backups to WebView. Version 5 adds
+`playbackStats` with a default of false. After migration, every `AppSettings` field is required. Adding a field to
 `AppSettings` requires a bundle version bump and a migration. The optional
 `favorites` list keeps older v1 backups compatible.
 

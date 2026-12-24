@@ -5,6 +5,7 @@
  */
 export const queryKeys = {
   account: () => ["account"] as const,
+  mediaCacheUsage: () => ["media-cache-usage"] as const,
   canTranscode: () => ["can-transcode"] as const,
   downloadConcurrency: () => ["download-concurrency"] as const,
   offlineLibrary: () => ["downloads", "offline"] as const,

@@ -1,3 +1,4 @@
+import { playbackStats, recordPlaybackFailure } from "../model/diagnostics";
 import { canFloat, togglePicture } from "../model/picture";
 import { useNativePlayback, wantsNativePlayback } from "../model/useNativePlayback";
 import { useNextMetadata } from "../model/useNextMetadata";
@@ -380,6 +381,14 @@ export function Player() {
     clear();
   }, [clear, saveProgress]);
 
+  useEffect(() => {
+    if (!error || !itemId || usePlayerStore.getState().currentId !== itemId) return;
+    const video = videoRef.current;
+    recordPlaybackFailure(source ? "webView" : "source", {
+      width: video?.videoWidth, height: video?.videoHeight,
+    }, video?.error?.code);
+  }, [error, itemId, source]);
+
   if (!item) {
     return expanded ? (
       <div className="fixed inset-0 z-[80] grid place-items-center bg-[#0b0910] text-white">
@@ -455,6 +464,12 @@ export function Player() {
     }
     setExpanded(true);
   };
+
+  const stats = expanded && settings.playbackStats ? playbackStats(
+    item, useNative, useNative ? nativePlayback.track : {
+      width: videoRef.current?.videoWidth, height: videoRef.current?.videoHeight,
+    }, duration, currentTime, buffered, speed,
+  ) : null;
 
   const mediaStage = (
     <PlayerStage
@@ -617,6 +632,13 @@ export function Player() {
         }
       >
         {mediaStage}
+        {stats && (
+          <output aria-label="Playback statistics" aria-live="off"
+            className="pointer-events-none absolute left-3 z-20 whitespace-pre rounded-lg bg-black/80 px-3 py-2 font-mono text-[11px] leading-relaxed text-white"
+            style={{ top: "calc(env(safe-area-inset-top, 0px) + 4rem)" }}>
+            {stats}
+          </output>
+        )}
 
         {expanded ? (
           <>

@@ -56,7 +56,7 @@ describe("attachment dimensions", () => {
 
 it("does not probe offscreen attachments", () => {
   vi.clearAllMocks();
-  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
   try {
     render(<AttachmentMeta attachment={{ ...attachment, kind: "image", url: "https://example.org/off.jpg" }} />);
     expect(api.getMediaSize).not.toHaveBeenCalled();

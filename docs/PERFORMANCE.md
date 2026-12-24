@@ -122,6 +122,13 @@ decoding, the download queue and time to first displayed frame.
 
 ## Long sessions and cached artwork
 
+Cards share intersection observers by scroll container and margin. Cached
+previews can load within 420 CSS pixels during a fast jump. When network
+requests resume, visible cards take priority over queued offscreen cards.
+Unmounting releases object URLs and cancels requests without subscribers.
+Settings → Storage reports completed media and temporary files separately.
+Refresh the count after a transfer. Clear also refreshes the count.
+
 Use the grid benchmark with `--long --posts` for 10,000 posts. Use
 `--long` alone for 12,000 creators followed by 100 profile visits and
 returns per viewport. The heap sample precedes the profile loop. A
@@ -274,7 +281,7 @@ The player relies on the system webview's media engine for the actual request.
 
 - Grids keep three extra rows on either side (two for five or more columns) and use padding for skipped
   rows. Post heights follow column width and card size. Long titles and
-  excerpts use line clamps. New images wait 80 ms after the last large jump.
+  excerpts use line clamps. New network requests wait 48 ms after the last large jump.
 - The creator directory uses a SQLite index. Startup refreshes an empty or
   undated index, or one at least 24 hours old. Users can also refresh it
   manually. Post search still queries the archive.
