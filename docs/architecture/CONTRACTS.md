@@ -89,6 +89,9 @@ buffer levels. Paused playback requests the full-buffer limit.
 Only a complete set of byte ranges becomes a cache hit. MEGA and Proton
 streams stay out of this cache.
 
+`resolve_media` accepts optional `prime` to warm up to 512 KiB of the next
+registered remote stream for native autoplay.
+
 `resolve_media` accepts an optional `refresh` boolean. When true it bypasses
 the short-lived provider metadata cache for that request. The player uses it
 once when a provider stream fails and a cached URL or token may be stale.

@@ -20,7 +20,8 @@ project follows [Semantic Versioning](https://semver.org/).
 - Speed up date sorting, repeated creator search pages and refreshes of unchanged creators. Keep directory browsing available during background sync.
 - Load the player on demand, limit session memory and speed up matching creator names and IDs.
 - With Cache viewed media enabled, reuse resized public card images across visits.
-- Warm metadata for the next cloud item near the end of playback, reuse small seek responses and give playback more bandwidth when the buffer is low.
+- Preload the start of the next eligible cloud item when autoplay is enabled.
+- Reuse recent byte ranges during seeks and give playback more bandwidth when the buffer is low.
 
 ### Fixed
 

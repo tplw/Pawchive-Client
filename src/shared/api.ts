@@ -413,8 +413,8 @@ export const api = {
     }),
   syncNative: (requestId: string, controls: NativeControls) =>
     call<NativeSnapshot | null>("sync_native", { requestId, controls }),
-  resolveMedia: (url: string, refresh = false, signal?: AbortSignal, cachePlayback = false) =>
-    cancellable(signal, (requestId) => call<ResolvedMedia>("resolve_media", { url, refresh, requestId, cachePlayback })),
+  resolveMedia: (url: string, refresh = false, signal?: AbortSignal, cachePlayback = false, prime = false) =>
+    cancellable(signal, (requestId) => call<ResolvedMedia>("resolve_media", { url, refresh, requestId, cachePlayback, ...(prime && { prime }) })),
   getMediaSize: (url: string, signal?: AbortSignal) =>
     cancellable(signal, (requestId) => call<number | null>("get_media_size", { url, requestId })),
   getCardArtwork: (url: string, signal: AbortSignal) =>

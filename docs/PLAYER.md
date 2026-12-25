@@ -194,12 +194,14 @@ With autoplay enabled, the player can warm the next provider's metadata
 during the last 20 seconds if at least five seconds (or the rest of the
 item) are buffered. Pausing, seeking, hiding the app or changing items
 cancels pending work. The check skips offline items, downloads, direct
-URLs and browsers reporting data saver mode. It uses the existing size
-lookup and provider caches without requesting a password or starting a
-second media element.
+URLs and browsers reporting data saver mode. WebView uses the existing
+size lookup. Native playback resolves the next provider without a password
+prompt and requests up to 512 KiB from eligible remote streams. It can
+reuse the resulting URL for 25 seconds. No second player is started.
 
-The HTTP proxy can reuse a fully delivered range up to 128 KiB for a
-contained seek within 15 seconds on the same registration. A low buffer
+The HTTP proxy keeps up to eight recent blocks of up to 512 KiB each.
+For 30 seconds, a seek on the same registration can reuse a contained
+range or fetch only the missing suffix after a cached prefix. A low buffer
 report triples the background transfer delay for up to ten seconds while
 playing. A healthy report ends that extra delay. Ending the last stream
 wakes queued transfers immediately.

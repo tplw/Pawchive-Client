@@ -302,6 +302,43 @@ describe("player", () => {
     expect(usePlayerStore.getState().playing).toBe(false);
   });
 
+  it("primes a native queue item once and reuses its registered URL on handoff", async () => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 96, 56));
+    useAppStore.setState({ settings: { ...settings, autoplayNext: true, cacheMedia: false, playbackEngine: "native" } });
+    usePlayerStore.setState({ queue: [item, providerItem] });
+    vi.mocked(api.playNative).mockImplementation((_url, _time, _vol, _rate, _signal, start) => {
+      start("session");
+      return new Promise(() => {});
+    });
+    vi.mocked(api.syncNative).mockResolvedValue({
+      waiting: false, position: 45, duration: 60, buffered: 47, aspect: 1.5,
+    });
+    const url = "http://127.0.0.1:1234/media/primed";
+    vi.mocked(api.resolveMedia).mockResolvedValueOnce({
+      url, size: 4096, kind: "video", name: "share.mp4", provider: "nextcloud",
+    });
+    const view = render(<Player />);
+    try {
+      await waitFor(() => expect(usePlayerStore.getState().buffered).toBe(47));
+      expect(api.resolveMedia).not.toHaveBeenCalled();
+      act(() => usePlayerStore.getState().setBuffered(55));
+      await waitFor(() => expect(api.resolveMedia).toHaveBeenCalledWith(
+        providerItem.url, false, expect.any(AbortSignal), false, true,
+      ));
+      act(() => usePlayerStore.getState().next(true));
+      await waitFor(() => expect(vi.mocked(api.playNative).mock.calls[1]?.[0]).toBe(url));
+      expect(api.resolveMedia).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      layout.mockRestore();
+      vi.mocked(api.playNative).mockReset();
+      useAppStore.setState({ settings });
+    }
+  });
+
   it("warms the next provider only with enough contiguous playback ahead", async () => {
     const settings = useAppStore.getState().settings;
     useAppStore.setState({ settings: { ...settings, autoplayNext: true } });

@@ -170,7 +170,7 @@ export function Player() {
     const index = queue.findIndex(entry => entry.id === itemId);
     return index >= 0 ? queue[index+1] : undefined;
   }, [queue,itemId]);
-  useNextMetadata(videoRef.current, source, following, settings.autoplayNext && playing && !useNative);
+  useNextMetadata(videoRef.current, source, following, settings.autoplayNext && playing && (!useNative || !nativePlayback.waiting), useNative, settings.cacheMedia);
   useMediaLease(source ?? codecFailure?.url ?? null);
   const playVlc = useVlc(
     codecFailure?.url ?? null, item, settings.showVlcButton, () => dismissVlc(codecFailure),

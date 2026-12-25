@@ -768,17 +768,23 @@ pub async fn resolve_media(
     refresh: Option<bool>,
     request_id: Option<String>,
     cache_playback: Option<bool>,
+    prime: Option<bool>,
 ) -> AppResult<ResolvedMediaInfo> {
     let service = MediaService::new(st(&state));
     state
-        .cancellable(
-            request_id,
-            service.resolve(
-                &url,
-                refresh.unwrap_or(false),
-                cache_playback.unwrap_or(false),
-            ),
-        )
+        .cancellable(request_id, async {
+            let media = service
+                .resolve(
+                    &url,
+                    refresh.unwrap_or(false),
+                    cache_playback.unwrap_or(false),
+                )
+                .await?;
+            if prime.unwrap_or(false) {
+                state.media_server.prime(&media.url).await;
+            }
+            Ok(media)
+        })
         .await
 }
 

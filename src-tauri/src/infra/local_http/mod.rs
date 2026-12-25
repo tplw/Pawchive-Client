@@ -108,8 +108,8 @@ fn prune_tokens(tokens: &mut HashMap<String, Registered>) {
     }
 }
 
-// Keep only one small, fully delivered probe. Never delay the first write
-// or reuse bytes across different registrations of the same remote URL.
+// Eight 512 KiB blocks per listener, scoped to the exact registration.
+const PROBE_LIMIT: u64 = 512 * 1024;
 struct Probe {
     source: std::sync::Weak<RemoteSource>,
     start: u64,
@@ -137,7 +137,7 @@ pub struct LocalMediaServer {
     accept_task: Arc<Mutex<Option<tauri::async_runtime::JoinHandle<()>>>>,
     sequential: sequential::Slot,
     remote_tail: startup_block::Slot<RemoteSource>,
-    probe: Arc<Mutex<Option<Probe>>>,
+    probe: Arc<Mutex<VecDeque<Probe>>>,
     proton_startup: startup_block::Slot<proton_drive_rs::RevisionReader>,
     /// Shared with downloads and background fetches so active playback wins.
     priority: Arc<PlaybackPriority>,
@@ -308,6 +308,56 @@ impl LocalMediaServer {
 
     pub(crate) fn set_cache_over_budget(&self, over: bool) {
         self.cache_over_budget.store(over, Ordering::Relaxed);
+    }
+
+    fn remember_range(&self, source: &Arc<RemoteSource>, start: u64, bytes: Vec<u8>) {
+        let mut recent = self.probe.lock().unwrap_or_else(|e| e.into_inner());
+        if recent.len() >= 8 {
+            recent.pop_front();
+        }
+        recent.push_back(Probe {
+            source: Arc::downgrade(source),
+            start,
+            bytes: Arc::new(bytes),
+            saved: Instant::now(),
+        });
+    }
+
+    // Only read a bounded prefix from an already resolved remote registration.
+    pub(crate) async fn prime(&self, url: &str) {
+        let source = {
+            let Ok(base) = self.base_url.read() else {
+                return;
+            };
+            let Some(token) = url.strip_prefix(&format!("{base}/media/")) else {
+                return;
+            };
+            let Ok(tokens) = self.tokens.lock() else {
+                return;
+            };
+            let Some(Registered {
+                source: MediaSource::Remote(source, _),
+                ..
+            }) = tokens.get(token)
+            else {
+                return;
+            };
+            source.clone()
+        };
+        let length = source.size.min(PROBE_LIMIT);
+        if length == 0 || !is_media_stream(&source.content_type) {
+            return;
+        }
+        if let Ok(Ok((bytes, _))) = tokio::time::timeout(
+            Duration::from_secs(4),
+            read_remote_range(source.clone(), 0, length - 1),
+        )
+        .await
+        {
+            if bytes.len() as u64 == length {
+                self.remember_range(&source, 0, bytes);
+            }
+        }
     }
 
     pub(crate) fn report_buffer(&self, url: &str, seconds: u8) {
@@ -1316,21 +1366,26 @@ async fn serve_remote(
     }
 
     let _lease = is_media_stream(&source.content_type).then(|| server.priority.begin());
-    let small = body_length <= 128 * 1024 && is_media_stream(&source.content_type);
-    if small {
-        let hit = server
-            .probe
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .filter(|p| {
-                p.source.ptr_eq(&Arc::downgrade(&source))
-                    && p.saved.elapsed() < Duration::from_secs(15)
-                    && start >= p.start
-                    && end - p.start < p.bytes.len() as u64
-            })
-            .map(|p| (p.bytes.clone(), (start - p.start) as usize));
-        if let Some((bytes, offset)) = hit {
+    let media = is_media_stream(&source.content_type);
+    let prefix = server
+        .probe
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .rev()
+        .filter(|p| {
+            p.source.ptr_eq(&Arc::downgrade(&source))
+                && p.saved.elapsed() < Duration::from_secs(30)
+                && start >= p.start
+                && start - p.start < p.bytes.len() as u64
+        })
+        .map(|p| (p.bytes.clone(), (start - p.start) as usize))
+        .max_by_key(|(bytes, offset)| bytes.len() - offset);
+    let reused = prefix.as_ref().map_or(0, |(bytes, offset)| {
+        ((bytes.len() - offset) as u64).min(body_length)
+    });
+    if reused == body_length {
+        if let Some((bytes, offset)) = &prefix {
             write_media_headers(
                 &mut socket,
                 prepared.status,
@@ -1340,7 +1395,7 @@ async fn serve_remote(
                 prepared.range,
             )
             .await?;
-            let slice = &bytes[offset..offset + body_length as usize];
+            let slice = &bytes[*offset..*offset + reused as usize];
             if let Some(writer) = &cache {
                 writer.record(&server, start, slice).await;
             }
@@ -1399,7 +1454,10 @@ async fn serve_remote(
         REMOTE_CHUNK_BYTES
     });
     let upstream_end = |cursor: u64| end.min(cursor.saturating_add(chunk - 1));
-    let response = match open_remote_range(&source, start, upstream_end(start)).await {
+    // Skip cached bytes only on validated 206 responses. A 200 still
+    // follows the original sequential path from the requested offset.
+    let cursor = start + reused;
+    let response = match open_remote_range(&source, cursor, upstream_end(cursor)).await {
         Ok(response) => response,
         Err(RemoteOpenError::Timeout) => {
             return respond_status(
@@ -1471,7 +1529,7 @@ async fn serve_remote(
     let chunked = upstream_status == reqwest::StatusCode::PARTIAL_CONTENT;
     let mut upstream_start = 0;
     if chunked {
-        match upstream_range_start(&response, length, start, upstream_end(start)) {
+        match upstream_range_start(&response, length, cursor, upstream_end(cursor)) {
             Some(bounds_start) => upstream_start = bounds_start,
             None => {
                 return respond_status(
@@ -1509,6 +1567,15 @@ async fn serve_remote(
             .await;
     }
 
+    if let Some((bytes, offset)) = prefix {
+        let slice = &bytes[offset..offset + reused as usize];
+        if let Some(writer) = &cache {
+            writer.record(&server, start, slice).await;
+        }
+        socket.write_all(slice).await?;
+    }
+    let start = cursor;
+    let body_length = body_length - reused;
     let first_len = body_length.min(chunk);
     let mut controller = BandwidthController::with_buffer(buffer);
     let mut window = ReadaheadWindow::new(tuning);
@@ -1517,7 +1584,7 @@ async fn serve_remote(
     let mut unscheduled = body_length.saturating_sub(first_len);
 
     let first_began = Instant::now();
-    let mut probe = small.then(Vec::new);
+    let mut probe = media.then(Vec::new);
     let first_written = stream_remote_body(
         &mut socket,
         response,
@@ -1543,13 +1610,8 @@ async fn serve_remote(
     )
     .await
     .inspect_err(|_| abort_pending(&mut pending))?;
-    if let Some(bytes) = probe.filter(|v| v.len() as u64 == body_length) {
-        *server.probe.lock().unwrap_or_else(|e| e.into_inner()) = Some(Probe {
-            source: Arc::downgrade(&source),
-            start,
-            bytes: Arc::new(bytes),
-            saved: Instant::now(),
-        });
+    if let Some(bytes) = probe.filter(|v| !v.is_empty() && first_written == first_len) {
+        server.remember_range(&source, start, bytes);
     }
     if first_written > 0 {
         controller.observe_playback(first_written, first_began.elapsed());
@@ -1626,7 +1688,8 @@ async fn stream_remote_body(
         }
         socket.write_all(&available[..take]).await?;
         if let Some(bytes) = probe.as_mut() {
-            bytes.extend_from_slice(&available[..take]);
+            let keep = take.min(PROBE_LIMIT as usize - bytes.len());
+            bytes.extend_from_slice(&available[..keep]);
         }
         remaining -= take as u64;
         if requested - remaining >= STARTUP_BYTES {
@@ -1958,6 +2021,98 @@ mod tests {
             .unwrap();
         assert_eq!(ranged.status(), reqwest::StatusCode::PARTIAL_CONTENT);
         assert_eq!(ranged.bytes().await.unwrap().as_ref(), b"0123");
+    }
+
+    #[tokio::test]
+    async fn read_ahead_is_not_truncated_to_the_probe_limit() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let origin = MockServer::start().await;
+        let size = PROBE_LIMIT + 1024;
+        let data = vec![42; size as usize];
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(206)
+                    .insert_header("Content-Range", format!("bytes 0-{}/{size}", size - 1))
+                    .set_body_bytes(data.clone()),
+            )
+            .mount(&origin)
+            .await;
+        let source = Arc::new(RemoteSource {
+            client: reqwest::Client::new(),
+            url: origin.uri(),
+            headers: vec![],
+            size,
+            content_type: "video/mp4".into(),
+            etag: "test".into(),
+        });
+        let Ok((bytes, _)) = read_remote_range(source, 0, size - 1).await else {
+            panic!("read-ahead must return the entire range");
+        };
+        assert_eq!(bytes, data);
+    }
+
+    #[tokio::test]
+    async fn primed_prefix_and_seek_ranges_are_reused_only_for_their_registration() {
+        use wiremock::matchers::{header, method};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let origin = MockServer::start().await;
+        let size = 4 * PROBE_LIMIT;
+        let data: Vec<u8> = (0..size).map(|n| (n % 251) as u8).collect();
+        for (start, end) in [
+            (0, PROBE_LIMIT - 1),
+            (PROBE_LIMIT, PROBE_LIMIT + 99),
+            (16, 63),
+        ] {
+            Mock::given(method("GET"))
+                .and(header("Range", format!("bytes={start}-{end}")))
+                .respond_with(
+                    ResponseTemplate::new(206)
+                        .insert_header("Content-Range", format!("bytes {start}-{end}/{size}"))
+                        .set_body_bytes(data[start as usize..=end as usize].to_vec()),
+                )
+                .expect(1)
+                .mount(&origin)
+                .await;
+        }
+        let server = LocalMediaServer::start().unwrap();
+        let client = reqwest::Client::new();
+        let register = || {
+            server.register_remote(RemoteSource {
+                client: client.clone(),
+                url: origin.uri(),
+                headers: vec![],
+                size,
+                content_type: "video/mp4".into(),
+                etag: "test".into(),
+            })
+        };
+        let url = register();
+        server.prime(&url).await;
+        assert_eq!(origin.received_requests().await.unwrap().len(), 1);
+        for (token, start, end) in [
+            (url.clone(), 0, PROBE_LIMIT + 99),
+            (url.clone(), PROBE_LIMIT + 10, PROBE_LIMIT + 19),
+            (url, 16, 63),
+            (register(), 16, 63),
+        ] {
+            let response = client
+                .get(token)
+                .header("Range", format!("bytes={start}-{end}"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 206);
+            assert_eq!(
+                response.headers()["Content-Range"],
+                format!("bytes {start}-{end}/{size}")
+            );
+            assert_eq!(
+                &response.bytes().await.unwrap()[..],
+                &data[start as usize..=end as usize]
+            );
+        }
+        assert_eq!(origin.received_requests().await.unwrap().len(), 3);
     }
 
     #[tokio::test]

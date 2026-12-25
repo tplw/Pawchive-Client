@@ -1,3 +1,4 @@
+import { takePrepared } from "./useNextMetadata";
 import { rememberDimensions, rememberSize } from "../../media/model/metadata";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { isIos, isMobile } from "../../../shared/lib/platform";
@@ -162,6 +163,11 @@ export function useMediaSource({
       // them and returns a loopback URL with the same HTTP Range support as
       // locally cached Pawchive media.
       if (needsMediaResolution(item.url)) {
+        const prepared = takePrepared(item.url, cacheMedia);
+        if (!retrying && prepared) {
+          loadSource(prepared.url);
+          return;
+        }
         void withProviderPassword(
           item.url,
           () => api.resolveMedia(item.url, retrying, requestController.signal, !retrying && cacheMedia && !isHlsUrl(item.url)),
