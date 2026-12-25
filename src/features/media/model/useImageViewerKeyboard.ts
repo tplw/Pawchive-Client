@@ -1,12 +1,9 @@
 import { useEffect, type RefObject } from "react";
 import { topModalDialog } from "../../../shared/lib/a11y";
-import { currentWindow } from "../../../shared/lib/window";
 
 /** Keyboard navigation, zoom shortcuts and the focus trap for the viewer. */
 export function useImageViewerKeyboard({
   rootRef,
-  fullscreen,
-  setFullscreen,
   onNext,
   onPrevious,
   onClose,
@@ -14,8 +11,6 @@ export function useImageViewerKeyboard({
   setPan,
 }: {
   rootRef: RefObject<HTMLDivElement | null>;
-  fullscreen: boolean;
-  setFullscreen: (fullscreen: boolean) => void;
   onNext: () => void;
   onPrevious: () => void;
   onClose: () => void;
@@ -58,17 +53,8 @@ export function useImageViewerKeyboard({
         return;
       }
       if (event.key === "Escape") {
-        if (fullscreen) {
-          const win = currentWindow();
-          if (win) {
-            void win
-              .setFullscreen(false)
-              .then(() => setFullscreen(false))
-              .catch(() => undefined);
-          }
-        } else {
-          onClose();
-        }
+        event.preventDefault();
+        onClose();
       } else if (event.key === "ArrowLeft") {
         onPrevious();
       } else if (event.key === "ArrowRight") {
@@ -85,12 +71,10 @@ export function useImageViewerKeyboard({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
-    fullscreen,
     onClose,
     onNext,
     onPrevious,
     rootRef,
-    setFullscreen,
     setPan,
     setZoom,
   ]);

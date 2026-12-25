@@ -1,12 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
-import { currentWindow } from "../../../shared/lib/window";
-import { errorMessage } from "../../../shared/lib/constants";
-import { useAppStore } from "../../../app/store";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { currentWindow } from "./window";
+import { errorMessage } from "./constants";
+import { useAppStore } from "../../app/store";
 
 /** Track native window fullscreen and expose a toggle for the player bar. */
 export function useFullscreen() {
   const toast = useAppStore((state) => state.toast);
   const [fullscreen, setFullscreen] = useState(false);
+
+  const owned = useRef(false);
+  const releaseFullscreen = useCallback(() => {
+    if (!owned.current) return;
+    owned.current = false;
+    void currentWindow()?.setFullscreen(false).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     const win = currentWindow();
@@ -14,7 +21,11 @@ export function useFullscreen() {
     let disposed = false;
     let unlisten: (() => void) | undefined;
     const sync = () => {
-      void win.isFullscreen().then(setFullscreen).catch(() => undefined);
+      void win.isFullscreen().then((value) => {
+        if (disposed) return;
+        if (!value) owned.current = false;
+        setFullscreen(value);
+      }).catch(() => undefined);
     };
     sync();
     void win
@@ -27,8 +38,9 @@ export function useFullscreen() {
     return () => {
       disposed = true;
       unlisten?.();
+      releaseFullscreen();
     };
-  }, []);
+  }, [releaseFullscreen]);
 
   const toggleFullscreen = useCallback(async () => {
     const win = currentWindow();
@@ -44,6 +56,7 @@ export function useFullscreen() {
       const current = await win.isFullscreen().catch(() => fullscreen);
       const next = !current;
       await win.setFullscreen(next);
+      owned.current = next;
       setFullscreen(next);
     } catch (fullscreenError) {
       toast(
@@ -54,5 +67,5 @@ export function useFullscreen() {
     }
   }, [fullscreen, toast]);
 
-  return { fullscreen, setFullscreen, toggleFullscreen };
+  return { fullscreen, releaseFullscreen, toggleFullscreen };
 }

@@ -71,6 +71,7 @@ export function usePlayerKeyboard({
           state.setVolume(Math.max(0, state.volume - 0.05));
           break;
         case "escape":
+          event.preventDefault();
           onCollapse();
           break;
         default:

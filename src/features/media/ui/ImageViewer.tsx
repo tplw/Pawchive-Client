@@ -11,7 +11,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import { api } from "../../../shared/api";
 import { cn } from "../../../shared/lib/format";
-import { currentWindow } from "../../../shared/lib/window";
+import { useFullscreen } from "../../../shared/lib/useFullscreen";
 import { useIsLandscape } from "../../../shared/lib/orientation";
 import { isMobile } from "../../../shared/lib/platform";
 import { useAppStore } from "../../../app/store";
@@ -21,6 +21,7 @@ import { needsMediaResolution } from "../../player/model/queue";
 import {
   cachedImagePrefetched,
   forgetImagePrefetched,
+  isImagePrefetched,
   markImagePrefetched,
   pendingCachedImagePrefetch,
   trackCachedImagePrefetch,
@@ -61,7 +62,11 @@ export function ImageViewer({
 }) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [fullscreen, setFullscreen] = useState(false);
+  const { fullscreen, releaseFullscreen, toggleFullscreen } = useFullscreen();
+  const close = useCallback(() => {
+    releaseFullscreen();
+    onClose();
+  }, [releaseFullscreen, onClose]);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
@@ -85,18 +90,20 @@ export function ImageViewer({
   useLayoutEffect(() => {
     setShowLoading(false);
     if (!waitingForImage) return;
-    // Give local reads and image decoding time to finish before showing a spinner.
-    const timer = window.setTimeout(() => setShowLoading(true), 180);
+    // Mobile decoders can spend several frames on a large, already fetched
+    // page. Keep a longer fallback in case the browser evicted the bytes.
+    const fetched = image?.url && (isImagePrefetched(image.url) || cachedImagePrefetched(image.url));
+    const timer = window.setTimeout(() => setShowLoading(true), fetched ? 1200 : 180);
     return () => window.clearTimeout(timer);
   }, [image?.url, image?.localPath, index, waitingForImage]);
 
   const goNext = useCallback(() => {
-    if (comicLoading || comicPreviousLoading) return;
     if (index < images.length - 1) {
       onIndexChange(index + 1);
       return;
     }
     if (comicMode) {
+      if (comicLoading || comicPreviousLoading) return;
       if (onNextPost) onNextPost();
       return;
     }
@@ -111,12 +118,11 @@ export function ImageViewer({
     onNextPost,
   ]);
   const goPrevious = useCallback(() => {
-    if (comicLoading || comicPreviousLoading) return;
     if (index > 0) {
       onIndexChange(index - 1);
       return;
     }
-    if (comicMode && onPreviousPost) {
+    if (comicMode && onPreviousPost && !comicLoading && !comicPreviousLoading) {
       onPreviousPost();
       return;
     }
@@ -155,11 +161,9 @@ export function ImageViewer({
   });
   useImageViewerKeyboard({
     rootRef,
-    fullscreen,
-    setFullscreen,
     onNext: goNext,
     onPrevious: goPrevious,
-    onClose,
+    onClose: close,
     setZoom,
     setPan,
   });
@@ -189,11 +193,10 @@ export function ImageViewer({
         trackCachedImagePrefetch(target.url, api.cacheMedia(target.url));
         continue;
       }
-      // Mark before the load so a fast reader can skip the thumbnail while
-      // the prefetch is still finishing. A failed preload removes the mark.
-      markImagePrefetched(target.url);
+      if (isImagePrefetched(target.url)) continue;
       const preload = new Image();
       preload.decoding = "async";
+      preload.onload = () => markImagePrefetched(target.url);
       preload.onerror = () => forgetImagePrefetched(target.url);
       preload.src = target.url;
     }
@@ -245,49 +248,6 @@ export function ImageViewer({
     };
   }, []);
 
-  useEffect(() => {
-    const win = currentWindow();
-    if (!win) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    const sync = () => {
-      void win.isFullscreen().then(setFullscreen).catch(() => undefined);
-    };
-    sync();
-    void win
-      .onResized(sync)
-      .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
-      })
-      .catch(() => undefined);
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
-
-  const toggleFullscreen = async () => {
-    const win = currentWindow();
-    if (!win) return;
-    try {
-      const current = await win.isFullscreen().catch(() => fullscreen);
-      const next = !current;
-      await win.setFullscreen(next);
-      setFullscreen(next);
-    } catch {
-      // Fullscreen is an enhancement; the overlay still covers the window.
-    }
-  };
-
-  const close = () => {
-    if (fullscreen) {
-      const win = currentWindow();
-      if (win) void win.setFullscreen(false).catch(() => undefined);
-    }
-    onClose();
-  };
-
   if (!image) return null;
 
   return createPortal(
@@ -328,7 +288,10 @@ export function ImageViewer({
               transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
             }}
             draggable={false}
-            onLoad={() => setImageLoaded(true)}
+            onLoad={() => {
+              if (displaySrc === image.url) markImagePrefetched(image.url);
+              setImageLoaded(true);
+            }}
             onError={handleImageError}
           />
         ) : failed ? (
@@ -364,7 +327,7 @@ export function ImageViewer({
               <p className="truncate text-xs font-medium text-white/90">
                 {image.name}
               </p>
-              {progress !== null ? (
+              {showLoading && waitingForImage && progress !== null ? (
                 <span className="shrink-0 text-[10px] tabular-nums text-white/55">
                   {progress}%
                 </span>
@@ -416,10 +379,10 @@ export function ImageViewer({
           type="button"
           aria-label={previousIsPost ? "Previous post" : "Previous image"}
           onClick={goPrevious}
-          disabled={comicLoading || comicPreviousLoading}
+          disabled={(comicLoading || comicPreviousLoading) && previousIsPost}
           className="absolute left-3 top-1/2 z-10 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-black/35 text-white/70 backdrop-blur transition hover:bg-black/65 hover:text-white disabled:cursor-wait disabled:opacity-60"
         >
-          {comicPreviousLoading ? (
+          {previousIsPost && comicPreviousLoading ? (
             <LoaderCircle className="h-5 w-5 animate-spin" />
           ) : (
             <ChevronLeft className="h-5 w-5" />
@@ -431,10 +394,10 @@ export function ImageViewer({
           type="button"
           aria-label={nextIsPost ? "Next post" : "Next image"}
           onClick={goNext}
-          disabled={comicLoading || comicPreviousLoading}
+          disabled={(comicLoading || comicPreviousLoading) && nextIsPost}
           className="absolute right-3 top-1/2 z-10 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-black/35 text-white/70 backdrop-blur transition hover:bg-black/65 hover:text-white disabled:cursor-wait disabled:opacity-60"
         >
-          {comicLoading ? (
+          {nextIsPost && comicLoading ? (
             <LoaderCircle className="h-5 w-5 animate-spin" />
           ) : (
             <ChevronRight className="h-5 w-5" />

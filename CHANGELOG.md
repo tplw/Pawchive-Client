@@ -25,6 +25,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Preserve app fullscreen when closing the image viewer or minimizing a video.
+- Keep fetched pages navigable during background comic loading and avoid flashing a spinner during cached image decoding.
+- Check external audio and video links before offering playback, skip unresolved queue entries and stop playback when a source lookup fails.
 - Wait for native video to display before advancing playback, recover from stalled streams and keep buffering from moving the saved resume point.
 - Fix the Apple Silicon release build failing to link the embedded player.
 - Keep creator artwork placeholders black and prevent white avatar outlines while scrolling.

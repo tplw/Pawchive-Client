@@ -246,6 +246,8 @@ Changing any shape requires an explicit migration.
 
 - Provider order: MEGA, Proton Drive, then Google Drive, Dropbox, GoFile and
   Nextcloud, then direct Pawchive URLs.
+- Direct external audio and video files (excluding HLS playlists) enter
+  the pending pass. A guarded range probe checks availability before play.
 - Deferred attachments without a path or signed URL are not real media.
 - Provider folders expand into individual file attachments. Post detail,
   downloads and creator scans expand folders. Card summaries stay lazy and

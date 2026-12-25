@@ -168,7 +168,7 @@ export function actionableMedia(
   attachments: readonly Attachment[],
 ): Attachment[] {
   return playableMedia(attachments).filter(
-    (attachment) => !attachment.locked && !attachment.unavailable,
+    (attachment) => !attachment.locked && !attachment.unavailable && !attachment.resolving,
   );
 }
 

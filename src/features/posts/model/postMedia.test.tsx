@@ -386,13 +386,15 @@ describe("post media selectors", () => {
     });
     const audio = attachment({ name: "voice.mp3", kind: "audio" });
     const image = attachment({ name: "poster.jpg", kind: "image" });
-    const all = [playable, locked, unavailable, audio, image];
+    const pending = attachment({ name: "checking.mp4", resolving: true });
+    const all = [playable, locked, unavailable, audio, image, pending];
 
     expect(playableMedia(all).map((item) => item.name)).toEqual([
       "clip.mp4",
       "locked.mp4",
       "gone.mp4",
       "voice.mp3",
+      "checking.mp4",
     ]);
     expect(actionableMedia(all).map((item) => item.name)).toEqual([
       "clip.mp4",

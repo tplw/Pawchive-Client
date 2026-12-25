@@ -5,7 +5,6 @@ import { useNextMetadata } from "../model/useNextMetadata";
 import { useMediaLease } from "../../../shared/lib/useMediaLease";
 import { Music2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { currentWindow } from "../../../shared/lib/window";
 import { api } from "../../../shared/api";
 import { useIsLandscape } from "../../../shared/lib/orientation";
 import { isIos, isMobile, supportsNativePlayback } from "../../../shared/lib/platform";
@@ -29,7 +28,7 @@ import { PlayerStage } from "./Stage";
 import { useMediaSession } from "../model/useMediaSession";
 import { usePlayerKeyboard } from "../model/usePlayerKeyboard";
 import { useSeekEvent } from "../model/useSeekEvent";
-import { useFullscreen } from "../model/useFullscreen";
+import { useFullscreen } from "../../../shared/lib/useFullscreen";
 import { useMediaSource } from "../model/useMediaSource";
 import { usePlaybackProgress } from "../model/usePlaybackProgress";
 import { useVlc } from "../model/useVlc";
@@ -114,7 +113,7 @@ export function Player() {
   });
   const useNative = nativePlayback.native;
   const retryNative = nativePlayback.retry;
-  const { fullscreen, setFullscreen, toggleFullscreen } = useFullscreen();
+  const { fullscreen, releaseFullscreen, toggleFullscreen } = useFullscreen();
   const { startTranscode, resetTranscode, transcodeText } = useTranscode({
     item,
     setSource,
@@ -350,17 +349,9 @@ export function Player() {
   const collapse = useCallback(() => {
     saveProgress();
     setShowQueue(false);
-    if (fullscreen) {
-      const win = currentWindow();
-      if (win) {
-        void win
-          .setFullscreen(false)
-          .then(() => setFullscreen(false))
-          .catch(() => undefined);
-      }
-    }
+    releaseFullscreen();
     setExpanded(false);
-  }, [fullscreen, saveProgress, setExpanded, setFullscreen]);
+  }, [releaseFullscreen, saveProgress, setExpanded]);
 
   const toggleExpanded = useCallback(() => {
     if (usePlayerStore.getState().expanded) {

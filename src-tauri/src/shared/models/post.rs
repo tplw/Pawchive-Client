@@ -483,7 +483,11 @@ impl Attachment {
             provider,
             crate::infra::providers::MediaProvider::Mega
                 | crate::infra::providers::MediaProvider::Proton
-        ) || crate::infra::providers::remote::needs_resolution(&url);
+        ) || crate::infra::providers::remote::needs_resolution(&url)
+            || (provider == crate::infra::providers::MediaProvider::External
+                && matches!(kind, MediaKind::Video | MediaKind::Audio)
+                && ext != "m3u8"
+                && file_extension(url.split(['?', '#']).next().unwrap_or_default()) != "m3u8");
         Some(Self {
             url,
             download_url,

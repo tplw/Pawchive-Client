@@ -336,6 +336,11 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].name, "clip.mp4");
         assert_eq!(files[0].path, "https://cdn.example.com/videos/clip.mp4");
+        let attachment = Attachment::new(&cfg, &files[0]).unwrap();
+        assert!(
+            attachment.resolving,
+            "an mp4 suffix alone cannot prove availability"
+        );
         let summary = PostSummary::from_post(&cfg, &post, None);
         assert_eq!(summary.attachment_count, 1);
         assert_eq!(summary.media_kinds, vec![MediaKind::Video]);
@@ -478,7 +483,10 @@ mod tests {
                 "https://drive.google.com/file/d/13Ln54rOyA7C98ACx-k6KASb4OVYSF9iv/view",
                 true,
             ),
-            ("https://cdn.example.com/clip.mp4", false),
+            ("https://cdn.example.com/clip.mp4", true),
+            ("https://cdn.example.com/audio.mp3", true),
+            ("https://cdn.example.com/cover.jpg", false),
+            ("https://cdn.example.com/live.m3u8", false),
             ("/aa/bb/clip.mp4", false),
         ];
         for (url, resolving) in cases {

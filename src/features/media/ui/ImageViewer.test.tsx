@@ -1,10 +1,11 @@
+import * as windowApi from "../../../shared/lib/window";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../../app/store";
 import { api } from "../../../shared/api";
 import { DEFAULT_SETTINGS } from "../../../shared/lib/constants";
 import type { Attachment } from "../../../shared/types";
-import { clearImagePrefetchCache } from "../model/imagePrefetch";
+import { clearImagePrefetchCache, markImagePrefetched } from "../model/imagePrefetch";
 import { Modal } from "../../../shared/ui";
 import { ImageViewer } from "./ImageViewer";
 
@@ -48,6 +49,30 @@ describe("image viewer comic mode", () => {
     clearImagePrefetchCache();
   });
 
+  it.each(["Escape", "close button"])("preserves application fullscreen on %s", async (action) => {
+    const setFullscreen = vi.fn().mockResolvedValue(undefined);
+    const win = vi.spyOn(windowApi, "currentWindow").mockReturnValue({
+      isFullscreen: async () => true, setFullscreen, onResized: async () => () => {},
+    } as unknown as ReturnType<typeof windowApi.currentWindow>);
+    try {
+      const close = vi.fn();
+      await act(async () => { render(<ImageViewer images={[image("a")]} index={0} onIndexChange={vi.fn()} onClose={close} />); });
+      if (action === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+      else fireEvent.click(screen.getByLabelText("Close viewer"));
+      expect(close).toHaveBeenCalledOnce();
+      expect(setFullscreen).not.toHaveBeenCalled();
+    } finally { win.mockRestore(); }
+  });
+
+  it("keeps fetched pages navigable during background post loading", () => {
+    const change = vi.fn();
+    render(<ImageViewer images={[image("a"), image("b")]} comicMode comicLoading index={0} onIndexChange={change} onClose={vi.fn()} />);
+    const next = screen.getByRole("button", {name:"Next image"});
+    fireEvent.click(next);
+    expect(change).toHaveBeenCalledWith(1);
+    expect(next.querySelector(".animate-spin")).toBeNull();
+  });
+
   it("leaves arrow keys to a dialog above the viewer", async () => {
     const change = vi.fn();
     render(
@@ -66,6 +91,18 @@ describe("image viewer comic mode", () => {
     await screen.findByAltText("one.jpg");
     fireEvent.keyDown(screen.getByLabelText("Password"), { key: "ArrowRight" });
     expect(change).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("avoids a loading flash while decoding a prefetched image (comic %s)", (comicMode) => {
+    vi.useFakeTimers();
+    try {
+      const page = image("page.jpg");
+      markImagePrefetched(page.url);
+      render(<ImageViewer images={[page]} index={0} comicMode={comicMode} onIndexChange={vi.fn()} onClose={vi.fn()} />);
+      act(() => vi.advanceTimersByTime(400));
+      expect(screen.queryByText(/Loading (page|image)/)).toBeNull();
+      fireEvent.load(screen.getByAltText(page.name));
+    } finally { vi.useRealTimers(); }
   });
 
   it("shows a loading overlay for slow images until they decode", async () => {

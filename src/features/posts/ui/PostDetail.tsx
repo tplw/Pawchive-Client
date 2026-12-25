@@ -34,6 +34,7 @@ import {
   firstImageOnlyForCreator,
 } from "../../../shared/lib/creatorFilters";
 import {
+  actionableMedia,
   availableImages,
   imageMedia,
   isArchiveAttachmentBlocked,
@@ -277,9 +278,7 @@ function PostDetailContent({
 
   const playPost = (attachment: Attachment) => {
     if (!detail || !guardAttachment(attachment)) return;
-    const entries = actionPlayable.filter(
-      (entry) => !entry.locked && !entry.unavailable,
-    );
+    const entries = actionableMedia(actionPlayable);
     if (entries.length === 0 && playable.some((entry) => entry.unavailable)) {
       toast(
         "error",

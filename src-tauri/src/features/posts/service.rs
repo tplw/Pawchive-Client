@@ -339,11 +339,15 @@ impl PostService {
                 pending += 1;
                 let attachment = &mut attachments[index];
                 let listed_image = !attachment.resolving && attachment.kind == MediaKind::Image;
+                let check_direct = attachment.resolving
+                    && crate::infra::providers::provider_for_url(&attachment.url)
+                        == crate::infra::providers::MediaProvider::External;
                 attachment.resolving = false;
                 if attachment.locked
                     || attachment.local_path.is_some()
-                    || crate::infra::providers::resolution_kind(&attachment.url)
-                        == crate::infra::providers::ResolutionKind::None
+                    || (!check_direct
+                        && crate::infra::providers::resolution_kind(&attachment.url)
+                            == crate::infra::providers::ResolutionKind::None)
                 {
                     continue;
                 }
@@ -364,6 +368,12 @@ impl PostService {
                 let gate = gate.clone();
                 jobs.spawn(async move {
                     let _permit = gate.acquire_owned().await.ok();
+                    if check_direct {
+                        // A share page may end in .mp4. Probe through the guarded
+                        // range client before offering it to the player.
+                        resolved.unavailable = state.remote.resolve(&resolved.url).await.is_err();
+                        return (index, resolved);
+                    }
                     match crate::infra::providers::resolve_attachment_metadata(
                         &state.mega,
                         &state.proton,

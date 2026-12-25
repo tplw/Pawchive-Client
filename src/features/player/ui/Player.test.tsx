@@ -1,3 +1,4 @@
+import * as windowApi from "../../../shared/lib/window";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../shared/api";
@@ -108,6 +109,30 @@ describe("player", () => {
     });
     vi.mocked(api.saveProgress).mockResolvedValue(undefined);
     vi.mocked(api.transcodeMedia).mockReset();
+  });
+
+  it("stops playback when a provider file has disappeared", async () => {
+    usePlayerStore.setState({queue:[providerItem], currentId:providerItem.id});
+    vi.mocked(api.resolveMedia).mockRejectedValueOnce({code:"not_found",message:"File unavailable",retryable:false});
+    render(<Player />);
+    await waitFor(() => expect(api.resolveMedia).toHaveBeenCalled());
+    await waitFor(() => expect(usePlayerStore.getState().playing).toBe(false));
+    expect(api.playNative).not.toHaveBeenCalled();
+  });
+
+  it.each(["Escape", "close button"])("preserves application fullscreen on %s", async (action) => {
+    const setFullscreen = vi.fn().mockResolvedValue(undefined);
+    const win = vi.spyOn(windowApi, "currentWindow").mockReturnValue({
+      isFullscreen: async () => true, setFullscreen, onResized: async () => () => {},
+    } as unknown as ReturnType<typeof windowApi.currentWindow>);
+    try {
+      usePlayerStore.setState({expanded:true});
+      await act(async () => { render(<Player />); });
+      if (action === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+      else fireEvent.click(screen.getByLabelText("Minimize player"));
+      expect(usePlayerStore.getState().expanded).toBe(false);
+      expect(setFullscreen).not.toHaveBeenCalled();
+    } finally { win.mockRestore(); }
   });
 
   it.each(["automatic", "native"] as const)("%s starts native playback and applies its failure policy", async (engine) => {

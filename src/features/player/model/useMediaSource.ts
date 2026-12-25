@@ -154,6 +154,7 @@ export function useMediaSource({
 
     const loadRemote = () => {
       if (item.offlineOnly) {
+        setPlaying(false);
         setLoading(false);
         setError("The downloaded file is missing or cannot be opened offline.");
         return;
@@ -184,6 +185,7 @@ export function useMediaSource({
             // The new source never loaded. Stop the outgoing media so it
             // cannot keep playing behind the error overlay.
             videoRef.current?.pause();
+            setPlaying(false);
             setLoading(false);
             setError(
               playbackErrorMessage(validationError, providerForUrl(item.url)),
@@ -199,6 +201,7 @@ export function useMediaSource({
         .catch((validationError) => {
           if (cancelled) return;
           videoRef.current?.pause();
+          setPlaying(false);
           setLoading(false);
           setError(
             playbackErrorMessage(validationError, providerForUrl(item.url)),
