@@ -771,27 +771,6 @@ pub async fn play_native(
 }
 
 #[tauri::command]
-pub async fn native_preview(
-    state: State<'_, AppState>,
-    request_id: String,
-) -> AppResult<Option<String>> {
-    Ok(MediaService::new(st(&state))
-        .native_preview(&request_id)
-        .await)
-}
-
-#[tauri::command]
-pub async fn native_tracks(
-    state: State<'_, AppState>,
-    request_id: String,
-    choice: Option<crate::infra::native_playback::TrackChoice>,
-) -> AppResult<Vec<crate::infra::native_playback::PlayerTrack>> {
-    MediaService::new(st(&state))
-        .native_tracks(&request_id, choice)
-        .await
-}
-
-#[tauri::command]
 pub async fn sync_native(
     state: State<'_, AppState>,
     request_id: String,

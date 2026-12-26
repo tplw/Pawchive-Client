@@ -527,16 +527,6 @@ export interface MediaCacheUsage {
 
 export type NativeFailure = "seek" | "frame" | "buffer" | "surface" | "startup";
 
-export interface TrackChoice {
-  kind: "audio" | "subtitle";
-  index: number;
-}
-
-export interface PlayerTrack extends TrackChoice {
-  label: string;
-  selected: boolean;
-}
-
 export interface NativeControls {
   togglePicture?: boolean;
   diagnostics?: boolean;

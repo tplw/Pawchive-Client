@@ -1,3 +1,4 @@
+mod hls;
 mod mime;
 mod remote_session;
 mod rewind;
@@ -60,6 +61,7 @@ pub struct RemoteSource {
 
 #[derive(Clone)]
 enum MediaSource {
+    Hls(Arc<hls::Stream>),
     File(Arc<PathBuf>),
     Mega(Arc<crate::infra::providers::mega::MegaStream>),
     Proton(Arc<crate::infra::providers::proton::ProtonStream>),
@@ -85,6 +87,7 @@ impl Registered {
         // HTTP handlers clone the source under the registry lock and keep
         // their Arc through the last write, including early disconnects.
         self.leased
+            || matches!(&self.source, MediaSource::Hls(_))
             || matches!(&self.source, MediaSource::File(file) if Arc::strong_count(file) > 1)
     }
 
@@ -301,7 +304,6 @@ impl LocalMediaServer {
     }
 
     /// Only a current registry entry can authorize a local stream handoff.
-    #[cfg(any(mobile, target_os = "macos", test))]
     pub(crate) fn owns_url(&self, url: &str) -> bool {
         let Ok(base) = self.base_url.read() else {
             return false;
@@ -552,16 +554,19 @@ async fn handle_connection(mut socket: TcpStream, server: LocalMediaServer) -> s
     let token = target
         .strip_prefix("/media/")
         .and_then(|rest| rest.split('?').next())
-        .unwrap_or_default()
-        .to_string();
+        .unwrap_or_default();
+    let (token, child) = token.split_once('/').unwrap_or((token, ""));
     let source = server.tokens.lock().ok().and_then(|tokens| {
-        tokens.get(&token).map(|registered| {
-            (
-                registered.source.clone(),
-                registered.buffer.clone(),
-                registered.counters.clone(),
-            )
-        })
+        tokens
+            .get(token)
+            .filter(|entry| child.is_empty() || matches!(entry.source, MediaSource::Hls(_)))
+            .map(|registered| {
+                (
+                    registered.source.clone(),
+                    registered.buffer.clone(),
+                    registered.counters.clone(),
+                )
+            })
     });
     let Some((source, buffer, counters)) = source else {
         return respond_status(&mut socket, "404 Not Found", "media not found").await;
@@ -620,6 +625,14 @@ async fn handle_connection(mut socket: TcpStream, server: LocalMediaServer) -> s
         }
         let priority = server.priority();
         match source {
+            MediaSource::Hls(stream) => {
+                let _slot = server
+                    .budget
+                    .acquire()
+                    .await
+                    .expect("server budget stays open");
+                stream.serve(socket, child, &method, &request).await
+            }
             MediaSource::File(path) => serve_file(socket, request, &method, path, priority).await,
             MediaSource::Mega(stream) => {
                 serve_mega(socket, request, &method, stream, server, buffer).await

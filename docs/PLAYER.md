@@ -39,22 +39,24 @@ Pawchive samples the growth of playable media over wall time and adjusts
 the target for playback speed and delivery rate. The preference ranges
 from 6 to 30 seconds on macOS and 6 to 16 seconds on iOS.
 
-## Seeking, tracks and mobile controls
+Pausing keeps the current media loaded. WebView keeps automatic preloading
+enabled. AVPlayer temporarily requests the maximum forward buffer above
+and restores the adaptive target on resume. Each engine can limit further
+reads based on memory, network conditions or the remaining media duration.
+The buffer indicator reflects reported data even while paused.
 
-Dragging the timeline changes the preview. Releasing commits one seek.
-Keyboard seeks remain immediate. Where the decoder exposes frames, the
-player keeps up to 48 thumbnails in memory sampled about five seconds
-apart. Unvisited times and MFPlay on Windows show the timestamp alone.
-Preview sampling never opens a second stream.
+Pawchive HLS video can contain many short segments. Native playback uses
+a local playlist that maps each signed variant and MPEG-TS segment to a
+session-local URL. The proxy accepts same-origin, unencrypted Pawchive
+playlists and releases the URLs when the player closes. Other HLS formats
+can still use WebView through Automatic.
 
-In the expanded mobile player, double-tap a side to skip by the configured
-interval, swipe horizontally to seek, or swipe vertically on the right
-to adjust volume. Lock the controls to prevent accidental input.
+## Seeking and mobile controls
 
-The track menu lists the audio and caption options exposed by the engine.
-Windows MFPlay only exposes audio choices. External UTF-8 SRT and WebVTT
-files up to 5 MiB are rendered as plain text in the expanded player for
-the selected item. They do not travel into a system PiP window.
+Click or tap the timeline to seek. Keyboard seeking remains available.
+Dragging the timeline or the video does not change playback or volume.
+On mobile, double-tap a side to skip by the configured interval or lock
+the controls to prevent accidental input.
 
 ## Playback diagnostics
 

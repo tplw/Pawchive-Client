@@ -1,8 +1,6 @@
-import { useContext, useEffect, useRef, useState } from "react";
-import { nearbyFrame, Timeline } from "../model/timeline";
+import { useRef } from "react";
 import {
   PictureInPicture2,
-  Captions,
   Expand,
   ListMusic,
   LoaderCircle,
@@ -37,24 +35,8 @@ export function SeekBar({
   onSeek: (value: number) => void;
   compact: boolean;
 }) {
-  const timeline = useContext(Timeline);
-  const pointer = useRef<number | null>(null);
-  const [draft, setDraft] = useState<number | null>(null);
-  const [hover, setHover] = useState<number | null>(null);
-  const time = draft ?? hover;
-  const preview = time != null && max > 0 ? time / max * 100 : null;
-  const frame = time === null ? null : nearbyFrame(timeline?.frames, time);
-  const setScrubbing = timeline?.setScrubbing;
-  useEffect(() => () => { setScrubbing?.(false); }, [setScrubbing]);
-  const finish = (id: number, commit: boolean) => {
-    if (pointer.current === null || pointer.current !== id) return;
-    pointer.current = null;
-    if (commit && draft !== null) onSeek(draft);
-    setDraft(null);
-    setHover(null);
-    setScrubbing?.(false);
-  };
-  const percent = max > 0 ? Math.min(((draft ?? value) / max) * 100, 100) : 0;
+  const press = useRef<{ id: number; x: number; y: number } | null>(null);
+  const percent = max > 0 ? Math.min((value / max) * 100, 100) : 0;
   const bufferedPercent = max > 0 ? Math.min((Math.max(0, buffered) / max) * 100, 100) : 0;
   return (
     <div className={cn("relative flex items-center", compact ? "h-3" : "h-5")}>
@@ -65,44 +47,37 @@ export function SeekBar({
           style={{ width: `${percent}%` }}
         />
       </div>
-      {preview !== null && time !== null && (
-        <div className="pointer-events-none absolute bottom-full z-20 mb-1 -translate-x-1/2 rounded-md bg-black/90 px-1.5 py-1 text-center text-[11px] tabular-nums text-white shadow-lg"
-          style={{left: frame ? `clamp(78px, ${preview}%, 100% - 78px)` : `clamp(30px, ${preview}%, 100% - 30px)`}}>
-          {frame && <canvas width={144} height={80} className="mb-1 block" ref={node => {
-            node?.getContext("2d")?.drawImage(frame, 0, 0);
-          }} />}
-          {formatDuration(time)}
-        </div>
-      )}
       <input
         type="range"
         min={0}
         max={Math.max(max, 0.01)}
         step={0.1}
-        value={Math.min(draft ?? value, max || 0)}
-        aria-valuetext={formatDuration(draft ?? value)}
-        onPointerDown={event => {
-          if (event.button > 0 || pointer.current !== null) return;
-          pointer.current = event.pointerId;
+        value={Math.min(value, max || 0)}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          if (event.button > 0 || press.current) return;
+          event.currentTarget.focus({ preventScroll: true });
           event.currentTarget.setPointerCapture?.(event.pointerId);
-          setScrubbing?.(true);
+          press.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
         }}
-        onPointerMove={event => {
-          if (event.pointerType !== "mouse" || pointer.current !== null) return;
-          const {left, width} = event.currentTarget.getBoundingClientRect();
-          if (width) setHover(Math.max(0, Math.min(1, (event.clientX - left) / width)) * max);
+        onPointerMove={(event) => {
+          const start = press.current;
+          if (start && start.id === event.pointerId &&
+              Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6) press.current = null;
         }}
-        onPointerLeave={() => setHover(null)}
-        onPointerUp={event => finish(event.pointerId, true)}
-        onPointerCancel={event => finish(event.pointerId, false)}
-        onLostPointerCapture={event => finish(event.pointerId, false)}
-        onChange={event => {
-          const next = Number(event.target.value);
-          if (pointer.current === null) onSeek(next);
-          else setDraft(next);
+        onPointerCancel={() => { press.current = null; }}
+        onLostPointerCapture={() => { press.current = null; }}
+        onPointerUp={(event) => {
+          const start = press.current;
+          press.current = null;
+          if (!start || start.id !== event.pointerId ||
+              Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6) return;
+          const { left, width } = event.currentTarget.getBoundingClientRect();
+          if (width && max > 0) onSeek(Math.max(0, Math.min(1, (start.x - left) / width)) * max);
         }}
+        onChange={(event) => onSeek(Number(event.target.value))}
         aria-label="Seek"
-        className="seek-range relative z-10 w-full touch-none"
+        className="seek-range relative z-10 w-full"
       />
     </div>
   );
@@ -216,7 +191,6 @@ export function CompactControls({
   return (
     <div className="flex flex-col gap-1.5">
       <SeekBar
-        key={usePlayerStore(state => state.currentId)}
         value={currentTime}
         max={duration}
         buffered={buffered}
@@ -312,7 +286,6 @@ export function ExpandedControls({
   onAddToPlaylist,
   fullscreen,
   onTogglePicture,
-  onTracks,
   onToggleFullscreen,
   onOpenPost,
   onOpenCreator,
@@ -339,7 +312,6 @@ export function ExpandedControls({
   onToggleQueue: () => void;
   onAddToPlaylist: () => void;
   fullscreen: boolean;
-  onTracks: () => void;
   onTogglePicture?: () => void;
   onToggleFullscreen: () => void;
   onOpenPost: () => void;
@@ -388,7 +360,6 @@ export function ExpandedControls({
             className="text-white/70 hover:bg-white/10 hover:text-white"
             onClick={onToggleQueue}
           />
-          <IconButton label="Audio and subtitles" icon={Captions} size="sm" onClick={onTracks} />
           {onTogglePicture && (
             <IconButton label="Picture-in-picture" icon={PictureInPicture2}
               size="sm" onClick={onTogglePicture} />
@@ -437,7 +408,6 @@ export function ExpandedControls({
           </div>
         </div>
         <SeekBar
-          key={usePlayerStore(state => state.currentId)}
           value={currentTime}
           max={duration}
           buffered={buffered}

@@ -25,7 +25,6 @@ vi.mock("../../../shared/api", () => ({
   api: {
     playNative: vi.fn(),
     syncNative: vi.fn(),
-    nativeTracks: vi.fn().mockResolvedValue([]),
     getMediaSize: vi.fn().mockResolvedValue(null),
     cacheMedia: vi.fn().mockResolvedValue(""),
     validateMedia: vi.fn(),
@@ -201,6 +200,38 @@ describe("player", () => {
         expect(video).not.toHaveAttribute("src");
       }
     } finally {
+      useAppStore.setState({ settings });
+    }
+  });
+
+  it("updates the native buffer while paused without seeking or resuming", async () => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 96, 56));
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "native" } });
+    vi.mocked(api.playNative).mockImplementation((_url, _time, _vol, _rate, _signal, start) => {
+      start("paused");
+      return new Promise(() => {});
+    });
+    let buffered = 15;
+    vi.mocked(api.syncNative).mockImplementation(async () => ({
+      waiting: false, position: 12, duration: 120, buffered, aspect: 1.5,
+    }));
+    const view = render(<Player />);
+    try {
+      await waitFor(() => expect(usePlayerStore.getState().buffered).toBe(15));
+      act(() => usePlayerStore.getState().setPlaying(false));
+      await waitFor(() => expect(api.syncNative).toHaveBeenLastCalledWith("paused", expect.objectContaining({ rate: 0 })));
+      buffered = 35;
+      await waitFor(() => expect(usePlayerStore.getState().buffered).toBe(35), { timeout: 2500 });
+      expect(usePlayerStore.getState()).toMatchObject({ playing: false, currentTime: 12 });
+      expect(api.syncNative).toHaveBeenLastCalledWith("paused", expect.objectContaining({ rate: 0, seek: null }));
+    } finally {
+      view.unmount();
+      layout.mockRestore();
+      vi.mocked(api.playNative).mockReset();
+      vi.mocked(api.syncNative).mockReset();
       useAppStore.setState({ settings });
     }
   });
@@ -436,13 +467,15 @@ describe("player", () => {
     }
   });
 
-  it("requests media data immediately only while playback is requested", async () => {
+  it("continues buffering the current source when paused", async () => {
     render(<Player />);
     const video = document.querySelector("video")!;
     await waitFor(() => expect(video.src).toBe(item.url));
     expect(video.preload).toBe("auto");
     act(() => usePlayerStore.getState().setPlaying(false));
-    expect(video.preload).toBe("metadata");
+    expect(video.preload).toBe("auto");
+    expect(video.src).toBe(item.url);
+    expect(usePlayerStore.getState().playing).toBe(false);
   });
 
   it("does not redownload a completed video to fill the cache", async () => {
@@ -730,6 +763,22 @@ describe("player", () => {
     expect(usePlayerStore.getState().muted).toBe(false);
     expect(usePlayerStore.getState().playing).toBe(true);
     input.remove();
+  });
+
+  it("ignores WebKit network stalls while paused or still able to play", async () => {
+    render(<Player />);
+    const video = document.querySelector("video")!;
+    await waitFor(() => expect(video.src).toBe(item.url));
+    fireEvent.loadedMetadata(video);
+    Object.defineProperty(video, "readyState", { configurable: true, value: 4 });
+    fireEvent.stalled(video);
+    expect(screen.queryByLabelText("Buffering")).toBeNull();
+    Object.defineProperty(video, "readyState", { configurable: true, value: 2 });
+    fireEvent.waiting(video);
+    expect(screen.getByLabelText("Buffering")).toBeVisible();
+    act(() => usePlayerStore.getState().setPlaying(false));
+    fireEvent.stalled(video);
+    expect(screen.queryByLabelText("Buffering")).toBeNull();
   });
 
   it("shows the buffering animation beside the media time", async () => {

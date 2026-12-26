@@ -28,16 +28,16 @@ it("double taps use the configured skip duration without toggling the overlay", 
   expect(toggle).not.toHaveBeenCalled();
 });
 
-it("swiping previews then seeks on release, and volume uses the right half", () => {
+it("ignores horizontal and vertical drags", () => {
   const { target } = surface();
   fireEvent.touchStart(target, { touches: [{ clientX: 140, clientY: 170 }] });
   fireEvent.touchMove(target, { touches: [{ clientX: 240, clientY: 170 }] });
   expect(usePlayerStore.getState().currentTime).toBe(40);
   fireEvent.touchEnd(target);
-  expect(usePlayerStore.getState().currentTime).toBeGreaterThan(40);
+  expect(usePlayerStore.getState().currentTime).toBe(40);
   fireEvent.touchStart(target, { touches: [{ clientX: 340, clientY: 350 }] });
   fireEvent.touchMove(target, { touches: [{ clientX: 340, clientY: 110 }] });
-  expect(usePlayerStore.getState().volume).toBeGreaterThan(0.5);
+  expect(usePlayerStore.getState().volume).toBe(0.5);
   fireEvent.touchEnd(target);
 });
 

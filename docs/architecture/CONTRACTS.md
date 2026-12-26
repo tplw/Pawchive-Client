@@ -45,7 +45,10 @@ Playback/progress: `save_progress`, `get_progress`, `open_in_vlc`, `play_native`
 
 `play_native` takes a resolved `source`, `position`,
 `volume`, `speed` and a cancellable `requestId`. Native playback only opens
-registered loopback streams. The result contains `reason` (`closed`,
+registered loopback streams. Pawchive HLS registrations use one token
+for the lifetime of the native request. Child paths contain numeric indices
+and extensions. The server resolves those indices against validated,
+same-origin links from the current playlist. The result contains `reason` (`closed`,
 `ended` or `failed`), `position` and `duration`. Failures may include a sanitized `failure` category
 (`startup`, `seek`, `frame`, `buffer` or `surface`).
 
@@ -63,12 +66,6 @@ A negative `buffered` means the engine cannot report a contiguous end.
 `stream_stats` takes a loopback `url` and returns null for an unknown
 registration or [received bytes, recent status code]. Zero means no recent
 issue, 200 denotes a sequential source, and 509 represents a quota response.
-
-`native_tracks` takes the current `requestId` and an optional `choice`
-with `kind` (audio or subtitle) and `index`. Subtitle index -1 disables
-captions. The returned list contains `kind`, `index`, `label` and `selected`.
-`native_preview` takes a `requestId` and returns a base64 JPEG of the
-decoded frame or null. The frontend discards frames at session changes.
 
 `open_in_vlc` takes `url`, nullable `localPath` and `audio`. On mobile it
 validates the source and returns unit after launching VLC or presenting the

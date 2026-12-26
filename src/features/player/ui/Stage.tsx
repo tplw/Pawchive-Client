@@ -10,7 +10,6 @@ import { Button } from "../../../shared/ui";
  */
 export function PlayerStage({
   expanded,
-  playing,
   isAudio,
   item,
   videoRef,
@@ -36,7 +35,6 @@ export function PlayerStage({
   onRetry,
 }: {
   expanded: boolean;
-  playing: boolean;
   isAudio: boolean;
   item: QueueItem;
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -126,7 +124,7 @@ export function PlayerStage({
         ref={videoRef}
         src={source ?? undefined}
         playsInline
-        preload={playing ? "auto" : "metadata"}
+        preload="auto"
         className={cn(
           "absolute inset-0 h-full w-full object-contain",
           isAudio && "hidden",

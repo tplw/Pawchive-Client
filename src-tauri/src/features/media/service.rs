@@ -153,7 +153,28 @@ impl MediaService {
         volume: f64,
         speed: f64,
     ) -> AppResult<crate::infra::native_playback::PlaybackResult> {
-        let url = if self.state.media_server.owns_url(source) {
+        // Keep the playlist registration alive across playback and release
+        // its signed segment table on cancellation, failure or completion.
+        let hls = url::Url::parse(source)
+            .ok()
+            .filter(|url| {
+                url.path().ends_with(".m3u8")
+                    && url
+                        .host_str()
+                        .is_some_and(|host| host.ends_with(".pawchive.pw"))
+            })
+            .map(|_| {
+                let root = crate::infra::media::validate_media_url(&self.state.cfg, source)?;
+                Ok::<_, AppError>(
+                    self.state
+                        .media_server
+                        .hls_session(self.state.remote.client().clone(), root),
+                )
+            })
+            .transpose()?;
+        let url = if let Some(session) = &hls {
+            session.url.clone()
+        } else if self.state.media_server.owns_url(source) {
             source.to_owned()
         } else {
             // Native players only contact the existing guarded loopback server.
@@ -166,18 +187,6 @@ impl MediaService {
             .await
             .map_err(|_| crate::shared::error::AppError::Playback("Native player busy".into()))?;
         crate::infra::native_playback::play(request_id, &url, position, volume, speed).await
-    }
-
-    pub(crate) async fn native_preview(&self, request_id: &str) -> Option<String> {
-        crate::infra::native_playback::preview(request_id).await
-    }
-
-    pub(crate) async fn native_tracks(
-        &self,
-        request_id: &str,
-        choice: Option<crate::infra::native_playback::TrackChoice>,
-    ) -> AppResult<Vec<crate::infra::native_playback::PlayerTrack>> {
-        crate::infra::native_playback::tracks(request_id, choice).await
     }
 
     pub(crate) async fn sync_native(

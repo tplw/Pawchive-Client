@@ -53,6 +53,21 @@ describe("stream recovery", () => {
     expect(view.retry).toHaveBeenCalledTimes(1);
   });
 
+  it("does not count a long pause as sustained playback after a retry", async () => {
+    const view = mount();
+    await advance(20000);
+    expect(view.retry).toHaveBeenCalledTimes(1);
+    view.video.current.currentTime = 1;
+    await advance(1000);
+    usePlayerStore.setState({ playing: false });
+    await advance(40000);
+    usePlayerStore.setState({ playing: true });
+    view.video.current.currentTime = 2;
+    await advance(21000);
+    expect(view.retry).toHaveBeenCalledTimes(1);
+    expect(view.stop).toHaveBeenCalledTimes(1);
+  });
+
   it("does not reload on pause, progress, or after switching queue items", async () => {
     const view = mount();
     usePlayerStore.setState({ playing: false });
@@ -79,7 +94,7 @@ describe("stream recovery", () => {
     await advance(3000);
     expect(view.result.current.stats).toContain("8.00 Mbps");
     expect(view.result.current.stats).toContain("Dropped frames  4");
-    expect(view.result.current.label).toContain("quota");
+    expect(view.result.current.stats).toContain("quota");
     await advance(18000);
     expect(view.retry).not.toHaveBeenCalled();
     expect(view.stop).toHaveBeenCalledWith(providerHealth(509));

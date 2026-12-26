@@ -44,9 +44,6 @@ fn main() {
             "WebKit",
             "QuartzCore",
             "AVFoundation",
-            "CoreImage",
-            "CoreVideo",
-            "CoreGraphics",
             "CoreMedia",
             if os == "ios" { "UIKit" } else { "AppKit" },
         ] {

@@ -4,8 +4,6 @@ import type {
   Announcement,
   MediaCacheUsage,
   NativeFailure,
-  PlayerTrack,
-  TrackChoice,
   NativeControls,
   NativeSnapshot,
   AccountState,
@@ -419,9 +417,6 @@ export const api = {
       onStart(requestId);
       return result;
     }),
-  nativePreview: (requestId: string) => call<string | null>("native_preview", { requestId }),
-  nativeTracks: (requestId: string, choice?: TrackChoice) =>
-    call<PlayerTrack[]>("native_tracks", {requestId, choice}),
   syncNative: (requestId: string, controls: NativeControls) =>
     call<NativeSnapshot | null>("sync_native", { requestId, controls }),
   resolveMedia: (url: string, refresh = false, signal?: AbortSignal, cachePlayback = false, prime = false) =>

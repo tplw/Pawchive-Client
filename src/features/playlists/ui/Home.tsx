@@ -6,8 +6,7 @@ import { errorMessage } from "../../../shared/lib/constants";
 import { isCreatorBlocked } from "../../../shared/lib/blockedCreators";
 import { queryKeys } from "../../../shared/query/keys";
 import { cn } from "../../../shared/lib/format";
-import { CardGrid } from "../../../shared/CardGrid";
-import { creatorGridMetrics, postGridMetrics } from "../../../shared/lib/layout";
+import { postGridMetrics } from "../../../shared/lib/layout";
 import { navigate } from "../../../shared/lib/router";
 import { useAppStore } from "../../../app/store";
 import { usePlayerStore } from "../../player/model/store";
@@ -29,9 +28,6 @@ import {
   Skeleton,
 } from "../../../shared/ui";
 import type { Playlist } from "../../../shared/types";
-
-// 16:9 cover plus title, two description lines and controls.
-const playlistRowHeight = (width: number) => Math.ceil(width * 9 / 16) + 136;
 
 function PlaylistCard({
   playlist,
@@ -211,7 +207,6 @@ export function HomePage() {
   const { downloadPlaylist: startPlaylistDownload } = useDownloadActions();
   const playItems = usePlayerStore((state) => state.playItems);
   const cardSize = useAppStore((state) => state.settings.postCardSize);
-  const creatorMetrics = creatorGridMetrics(cardSize);
   const playlistMetrics = postGridMetrics(cardSize);
   const playlistGridStyle = {
     gridTemplateColumns: `repeat(auto-fill, minmax(${playlistMetrics.minColumnWidth}px, 1fr))`,
@@ -324,20 +319,17 @@ export function HomePage() {
             }
           />
         ) : playlists.data && playlists.data.length > 0 ? (
-          <CardGrid
-            items={playlists.data}
-            minColumnWidth={playlistMetrics.minColumnWidth}
-            itemHeight={cardSize === "small" ? playlistMetrics.rowHeight : playlistRowHeight}
-            getKey={(playlist) => String(playlist.id)}
-            renderItem={(playlist) => (
+          <div className="grid gap-4" style={playlistGridStyle}>
+            {playlists.data.map((playlist) => (
               <PlaylistCard
+                key={playlist.id}
                 playlist={playlist}
                 busy={busyId === playlist.id}
                 onPlay={() => void playPlaylist(playlist)}
                 onDownload={() => void downloadPlaylist(playlist)}
               />
-            )}
-          />
+            ))}
+          </div>
         ) : (
           <EmptyState
             icon={Play}
@@ -372,13 +364,14 @@ export function HomePage() {
             }
           />
         ) : favorites.data && favorites.data.length > 0 ? (
-          <CardGrid
-            items={favorites.data}
-            minColumnWidth={creatorMetrics.minColumnWidth}
-            itemHeight={creatorMetrics.rowHeight}
-            getKey={(creator) => `${creator.service}:${creator.id}`}
-            renderItem={(creator) => <CreatorCard creator={creator} />}
-          />
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            {favorites.data.map((creator) => (
+              <CreatorCard
+                key={`${creator.service}:${creator.id}`}
+                creator={creator}
+              />
+            ))}
+          </div>
         ) : (
           <EmptyState
             icon={Star}

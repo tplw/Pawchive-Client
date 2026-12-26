@@ -71,5 +71,5 @@ jobs:
         run: |
           clang -arch arm64 -mmacosx-version-min=11.0 -O3 -fobjc-arc -dynamiclib -nodefaultlibs \
             native/NativePlayback.m -framework Foundation -framework AVFoundation \
-            -framework AppKit -framework AVKit -framework CoreImage -framework CoreVideo -framework CoreGraphics -framework QuartzCore -framework WebKit -framework CoreMedia \
+            -framework AppKit -framework AVKit -framework QuartzCore -framework WebKit -framework CoreMedia \
             -lobjc -lSystem -o "$RUNNER_TEMP/playback.dylib"

@@ -1,4 +1,3 @@
-#import <CoreImage/CoreImage.h>
 #import <AVFoundation/AVFoundation.h>
 #import <WebKit/WebKit.h>
 #import <AVKit/AVKit.h>
@@ -49,8 +48,8 @@ static WKWebView *appWebView(void) {
 @property(nonatomic) AVPictureInPictureController *picture;
 @property(nonatomic) BOOL pictureFailed;
 @property(nonatomic) NSString *identifier;
-@property(nonatomic) AVPlayerItemVideoOutput *previewOutput;
 @property(nonatomic) AVPlayer *player;
+@property(nonatomic) double playingBuffer;
 @property(nonatomic) AVPlayerLayer *video;
 @property(nonatomic) HostView *surface;
 @property(nonatomic, weak) WKWebView *web;
@@ -126,12 +125,6 @@ static PawchivePlayback *current;
         self.surface.wantsLayer = YES;
         [web.superview addSubview:self.surface positioned:NSWindowBelow relativeTo:web];
 #endif
-        // Adding a video output during playback can restart multi-track files.
-        // Configure it before the first frame, and never reconfigure a playing item.
-        if (!self.started) {
-            self.previewOutput = [[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:nil];
-            [self.player.currentItem addOutput:self.previewOutput];
-        }
         self.video = [AVPlayerLayer playerLayerWithPlayer:self.player];
         self.video.backgroundColor = [HostColor blackColor].CGColor;
         [self.surface.layer addSublayer:self.video];
@@ -372,6 +365,17 @@ void pawchive_native_sync(const char *identifier, double rate, double volume, do
             session.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
             session.retried = NO;
         }
+        // Keep a bounded forward buffer during pause. Restore the adaptive
+        // target on resume, including when the user pauses from PiP.
+        if (changed && rate == 0) {
+            session.playingBuffer = item.preferredForwardBufferDuration;
+            item.preferredForwardBufferDuration = TARGET_OS_IPHONE ? 16 : 30;
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = YES;
+        } else if (changed && session.playingBuffer > 0) {
+            item.preferredForwardBufferDuration = session.playingBuffer;
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = NO;
+            session.playingBuffer = 0;
+        }
         session.speed = rate;
         if (seek >= 0) {
             session.position = seek;
@@ -469,81 +473,5 @@ void pawchive_native_stop(const char *identifier) {
     NSString *key = [NSString stringWithUTF8String:identifier];
     dispatch_async(dispatch_get_main_queue(), ^{
         if ([current.identifier isEqualToString:key]) [current finish:0];
-    });
-}
-
-// Query only when the user opens the track menu. Never wait on remote
-// asset metadata on the main queue or apply a selection to a later item.
-void pawchive_tracks(const char *identifier, int kind, int index,
-                     void (*reply)(void *, const char *), void *context) {
-    NSString *key = [NSString stringWithUTF8String:identifier];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (![current.identifier isEqualToString:key]) { reply(context, NULL); return; }
-        AVPlayerItem *item = current.player.currentItem;
-        AVAsset *asset = item.asset;
-        if (!asset) { reply(context, NULL); return; }
-        NSString *property = @"availableMediaCharacteristicsWithMediaSelectionOptions";
-        [asset loadValuesAsynchronouslyForKeys:@[property] completionHandler:^{
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (current.player.currentItem != item ||
-                    [asset statusOfValueForKey:property error:nil] != AVKeyValueStatusLoaded) {
-                    reply(context, NULL);
-                    return;
-                }
-                NSMutableArray *tracks = [NSMutableArray array];
-                for (int groupID = 0; groupID < 2; ++groupID) {
-                    AVMediaSelectionGroup *group = [asset mediaSelectionGroupForMediaCharacteristic:
-                        groupID ? AVMediaCharacteristicLegible : AVMediaCharacteristicAudible];
-                    NSArray *options = group.options;
-                    if (kind == groupID) {
-                        if ((index < 0 && !group.allowsEmptySelection) || index >= (int)options.count) {
-                            reply(context, NULL);
-                            return;
-                        }
-                        [item selectMediaOption:index < 0 ? nil : options[index] inMediaSelectionGroup:group];
-                    }
-                    if (!group) continue;
-                    AVMediaSelectionOption *active = [item.currentMediaSelection selectedMediaOptionInMediaSelectionGroup:group];
-                    for (NSUInteger i = 0; i < MIN(options.count,256); ++i) {
-                        AVMediaSelectionOption *option = options[i];
-                        [tracks addObject:@{@"kind": groupID ? @"subtitle" : @"audio", @"index": @(i),
-                            @"label": option.displayName ?: @"", @"selected": @((BOOL)(kind == groupID ?
-                                (int)i == index : [option isEqual:active]))}];
-                    }
-                }
-                NSData *json = [NSJSONSerialization dataWithJSONObject:tracks options:0 error:nil];
-                reply(context, [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
-            });
-        }];
-    });
-}
-
-// Only sample the presented frame. A missing frame is a normal miss.
-void pawchive_preview(const char *identifier, void (*reply)(void *, const char *), void *context) {
-    NSString *key = [NSString stringWithUTF8String:identifier];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        AVPlayerItem *item = current.player.currentItem;
-        if (!item || !current.previewOutput || ![current.identifier isEqualToString:key] || current.seeking) {
-            reply(context, NULL);
-            return;
-        }
-        CVPixelBufferRef frame = [current.previewOutput copyPixelBufferForItemTime:item.currentTime
-            itemTimeForDisplay:NULL];
-        if (!frame) { reply(context, NULL); return; }
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            @autoreleasepool {
-                static CIContext *renderer;
-                static dispatch_once_t once;
-                dispatch_once(&once, ^{renderer = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];});
-                CIImage *image = [CIImage imageWithCVPixelBuffer:frame];
-                CGFloat scale = MIN(144.0 / image.extent.size.width, 80.0 / image.extent.size.height);
-                CIImage *preview = [image imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
-                CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-                NSData *data = [renderer JPEGRepresentationOfImage:preview colorSpace:rgb options:@{}];
-                CGColorSpaceRelease(rgb);
-                CVPixelBufferRelease(frame);
-                reply(context, [data base64EncodedStringWithOptions:0].UTF8String);
-            }
-        });
     });
 }

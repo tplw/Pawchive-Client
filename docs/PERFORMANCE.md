@@ -331,12 +331,11 @@ ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 12 \
   -c:v libx264 -preset ultrafast -g 30 -b:v 20M -pix_fmt yuv420p "$PAW_CLIP"
 xcrun clang -fobjc-arc scripts/test-cloud-player.m -framework AppKit \
   -framework AVKit -framework WebKit -framework AVFoundation -framework CoreMedia \
-  -framework CoreImage -framework CoreGraphics -framework CoreVideo \
   -framework QuartzCore -o "$PAW_PROBE"
 (cd src-tauri && cargo test --lib compare_cloud_players -- --ignored --nocapture)
 ```
 
 Keep the test window visible. The probe samples progress every 100 ms,
-seeks to six seconds and checks for completion. It also verifies native
-JPEG previews. Compare multiple runs on the same machine before using
+pauses for four seconds, reports buffer growth, resumes, seeks to six
+seconds and checks for completion. Compare multiple runs before using
 these numbers to evaluate a playback default.

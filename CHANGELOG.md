@@ -8,8 +8,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Choose available audio and subtitle tracks, or load a local SRT or WebVTT file in the expanded player.
-- Preview timestamps and recently decoded frames while dragging the timeline. On mobile, double-tap to skip, swipe to seek or adjust volume, and lock the controls.
+- Double-tap to skip and lock the controls on mobile.
 - See cloud provider problems, transfer speed and dropped frames when available. Downloads now identifies missing, incomplete, disconnected and inaccessible files and offers repair options.
 
 - Use native picture-in-picture for supported videos and experimental embedded playback on Android, Windows and Linux.
@@ -21,7 +20,8 @@ project follows [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Recover interrupted streams and expired links, adapt read-ahead to available bandwidth, and reuse recent media when rewinding. Playback takes priority over background transfers while buffering.
-- Load visible Home and playlist rows on demand, page download history, and update active transfers separately.
+- Keep buffering the current item while paused and show the buffered range on the timeline.
+- Load visible playlist rows on demand, page download history, and update active transfers separately.
 
 - Play native video directly in Pawchive’s compact and expanded players on macOS and iOS.
 - Show cached previews during fast scrolling, prioritize visible images and share visibility observers across large galleries.
@@ -33,6 +33,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Play segmented Pawchive HLS video through the native player and suppress false WebKit buffering indicators when playback is ready or paused.
+- Keep a long pause from resetting the automatic retry limit after a stall.
 - Preserve app fullscreen when closing the image viewer or minimizing a video.
 - Keep fetched pages navigable during background comic loading and avoid flashing a spinner during cached image decoding.
 - Check external audio and video links before offering playback, skip unresolved queue entries and stop playback when a source lookup fails.

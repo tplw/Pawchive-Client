@@ -264,8 +264,6 @@ pub fn run() {
             commands::open_in_vlc,
             commands::play_native,
             commands::sync_native,
-            commands::native_preview,
-            commands::native_tracks,
             commands::resolve_media,
             commands::get_media_size,
             commands::get_card_artwork,

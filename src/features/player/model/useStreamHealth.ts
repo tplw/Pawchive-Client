@@ -37,26 +37,25 @@ type Options = {
   video: RefObject<HTMLVideoElement | null>;
   native: boolean;
   waiting: boolean;
-  playing: boolean;
   diagnostics: boolean;
   retry: () => void;
   stop: (message: string) => void;
 };
 
 export function useStreamHealth(options: Options) {
-  const { id, source, native, playing, video, waiting, diagnostics } = options;
+  const { id, source, native, video, diagnostics } = options;
   const actions = useRef(options);
   useEffect(() => {
     actions.current = options;
   });
-  const [health, setHealth] = useState({ message: "", stats: "" });
+  const [statsText, setStatsText] = useState("");
   const recovery = useRef({ attempted: false, since: 0 });
   useEffect(() => {
     recovery.current = { attempted: false, since: 0 };
   }, [id]);
 
   useEffect(() => {
-    setHealth({ message: "", stats: "" });
+    setStatsText("");
     if (!id || !source) return;
     const loopback = source.startsWith("http://127.0.0.1:");
     let active = true;
@@ -74,6 +73,7 @@ export function useStreamHealth(options: Options) {
     };
     const reset = () => {
       advanced = Date.now();
+      recovery.current.since = 0;
     };
     const poll = () => {
       if (!active || usePlayerStore.getState().currentId !== id) return;
@@ -81,6 +81,9 @@ export function useStreamHealth(options: Options) {
       const now = Date.now();
       const element = video.current;
       const time = native ? state.currentTime : (element?.currentTime ?? 0);
+      // Only continuous progress earns another recovery attempt. A long
+      // pause or a second stall must not reset the retry limit.
+      if (!state.playing || now - advanced > 2000) recovery.current.since = 0;
       if (time !== position || !state.playing || (!native && element?.ended)) {
         position = time;
         advanced = now;
@@ -125,29 +128,18 @@ export function useStreamHealth(options: Options) {
             polling = false;
           });
       }
-      const ahead = state.buffered - time;
-      const message =
-        (stalled || actions.current.waiting || actions.current.diagnostics
-          ? providerHealth(issue)
-          : "") ||
-        (stalled && ahead > 2
-          ? "Waiting for the decoder"
-          : stalled && rate === 0
-            ? "Waiting for the provider"
-            : stalled
-              ? "Slow stream · buffering"
-              : "");
-      const dropped = !native ? element?.getVideoPlaybackQuality?.().droppedVideoFrames : undefined;
+      const dropped = !native && actions.current.diagnostics
+        ? element?.getVideoPlaybackQuality?.().droppedVideoFrames : undefined;
       const stats = actions.current.diagnostics
         ? [
             loopback && rate !== undefined ? "Network  " + rate.toFixed(2) + " Mbps" : "",
             dropped !== undefined ? "Dropped frames  " + dropped : "",
-            message,
+            providerHealth(issue),
           ]
             .filter(Boolean)
             .join("\n")
         : "";
-      setHealth((old) => (old.message === message && old.stats === stats ? old : { message, stats }));
+      setStatsText(stats);
       // Native drivers have their own decoder watchdog. Let Automatic
       // switch engines before applying the WebView retry limit.
       if (!native && stalled && idle >= 20000) {
@@ -173,12 +165,5 @@ export function useStreamHealth(options: Options) {
     };
   }, [id, source, native, video]);
 
-  const label = !playing
-    ? ""
-    : !source && waiting
-      ? recovery.current.attempted
-        ? "Reconnecting…"
-        : "Connecting…"
-      : (diagnostics && !waiting ? "" : health.message) || (waiting ? "Buffering…" : "");
-  return { label, stats: diagnostics ? health.stats : "" };
+  return { stats: diagnostics ? statsText : "" };
 }
