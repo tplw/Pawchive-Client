@@ -124,7 +124,9 @@ version, IPA URL and file size live in
 
 - Browsing, search, creator profiles and post detail.
 - Playlists, queue, favorites and settings.
-- Native WKWebView audio/video playback with the site's file host.
+- WKWebView playback by default. The experimental AVPlayer engine supports
+  picture-in-picture on compatible devices through AVKit and the audio
+  background mode.
 - Image viewer and fullscreen overlay with swipe navigation.
 - Optional Pawchive login and favorite sync from Settings (the Account page and
   Account tab have been removed). Favorite creators can sync automatically on
@@ -215,8 +217,8 @@ Platform-specific behavior:
   access Downloads and exported backups.
 - Window dragging/fullscreen is a desktop concern; mobile uses the system
   full-screen window.
-- Codec support is the same WKWebView limitation as macOS (MKV/AVI are not
-  guaranteed).
+- Codec support depends on the selected system engine. MKV and AVI playback
+  can fail on either engine.
 
 ## Regenerating the Xcode project
 

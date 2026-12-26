@@ -1,5 +1,6 @@
 #import <AVFoundation/AVFoundation.h>
 #import <WebKit/WebKit.h>
+#import <AVKit/AVKit.h>
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
 #define HostView UIView
@@ -43,7 +44,9 @@ static WKWebView *appWebView(void) {
 #endif
 }
 
-@interface PawchivePlayback : NSObject
+@interface PawchivePlayback : NSObject <AVPictureInPictureControllerDelegate>
+@property(nonatomic) AVPictureInPictureController *picture;
+@property(nonatomic) BOOL pictureFailed;
 @property(nonatomic) NSString *identifier;
 @property(nonatomic) AVPlayer *player;
 @property(nonatomic) AVPlayerLayer *video;
@@ -68,10 +71,16 @@ static WKWebView *appWebView(void) {
 @property(nonatomic) BOOL seeking;
 @property(nonatomic) BOOL configured;
 @property(nonatomic) BOOL retried;
+@property(nonatomic) BOOL requestedPreroll;
 @property(nonatomic) BOOL waitingForFrame;
 @property(nonatomic) NSUInteger seekGeneration;
+@property(nonatomic) BOOL retriedSeek;
 @property(nonatomic) double confirmedPosition;
 @property(nonatomic) NSTimeInterval lastProgressAt;
+@property(nonatomic) NSTimeInterval seekStartedAt;
+@property(nonatomic) NSTimeInterval sampledAt;
+@property(nonatomic) double sampledEnd;
+@property(nonatomic) double deliveryRate;
 @property(nonatomic) double bitrate;
 @property(nonatomic) uint32_t codec;
 @property(nonatomic) BOOL measuredTracks;
@@ -118,6 +127,10 @@ static PawchivePlayback *current;
         self.video = [AVPlayerLayer playerLayerWithPlayer:self.player];
         self.video.backgroundColor = [HostColor blackColor].CGColor;
         [self.surface.layer addSublayer:self.video];
+        if ([AVPictureInPictureController isPictureInPictureSupported]) {
+            self.picture = [[AVPictureInPictureController alloc] initWithPlayerLayer:self.video];
+            self.picture.delegate = self;
+        }
     }
     WKWebView *web = self.web;
 #if !TARGET_OS_IPHONE
@@ -134,11 +147,24 @@ static PawchivePlayback *current;
     return YES;
 }
 
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller
+        failedToStartPictureInPictureWithError:(NSError *)error {
+    self.pictureFailed = YES;
+}
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller
+        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completion {
+#if !TARGET_OS_IPHONE
+    [self.web.window makeKeyAndOrderFront:nil];
+#endif
+    completion(self.web.window != nil);
+}
+
 // An item can be ready while its video layer still has no decoded frame.
 // Audio sessions are configured with a zero rectangle and need no layer.
 - (BOOL)canPresent {
     return self.configured && self.started && !self.seeking &&
-        (!self.video || (self.surface.window && self.video.readyForDisplay));
+        (!self.video || self.picture.pictureInPictureActive || (self.surface.window && self.video.readyForDisplay));
 }
 
 - (void)applyRate {
@@ -147,12 +173,20 @@ static PawchivePlayback *current;
     if (self.player.rate != rate) self.player.rate = rate;
 }
 
-- (void)seek {
+- (void)seekWithRecovery:(BOOL)recover {
+    self.sampledAt = 0;
+    self.seekStartedAt = NSProcessInfo.processInfo.systemUptime;
+    self.requestedPreroll = NO;
+    self.retriedSeek = recover;
     self.seeking = YES;
     [self.player pause];
     NSUInteger generation = ++self.seekGeneration;
+    // Long-GOP streams can buffer beyond the target without completing a
+    // frame-exact seek. Prefer a nearby sync sample, then allow an earlier
+    // keyframe on a single retry. Never jump far ahead of the requested time.
+    CMTime nearby = self.video ? CMTimeMake(1, 2) : kCMTimeZero;
     [self.player seekToTime:CMTimeMakeWithSeconds(self.position, 600)
-        toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero
+        toleranceBefore:(recover ? CMTimeMake(12, 1) : nearby) toleranceAfter:nearby
         completionHandler:^(BOOL finished) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (current != self || generation != self.seekGeneration) return;
@@ -161,6 +195,40 @@ static PawchivePlayback *current;
                 [self applyRate];
             });
         }];
+}
+
+- (double)bufferEnd {
+    CMTime time = self.player.currentTime;
+    for (NSValue *value in self.player.currentItem.loadedTimeRanges) {
+        CMTimeRange range = value.CMTimeRangeValue;
+        if (CMTimeRangeContainsTime(range, time)) {
+            double end = CMTimeGetSeconds(CMTimeRangeGetEnd(range));
+            if (isfinite(end)) return end;
+        }
+    }
+    return 0;
+}
+
+// Measure playable seconds delivered per wall second. This includes the
+// actual encoded bitrate, even for progressive files without access logs.
+- (void)adaptBuffer:(double)end ahead:(double)ahead now:(NSTimeInterval)now {
+    AVPlayerItem *item = self.player.currentItem;
+    if (!end || item.playbackBufferFull || ahead >= item.preferredForwardBufferDuration * 0.9) {
+        self.sampledAt = 0;
+        return;
+    }
+    if (self.sampledAt && now - self.sampledAt < 2) return;
+    if (self.sampledAt && end >= self.sampledEnd) {
+        double sample = (end - self.sampledEnd) / (now - self.sampledAt);
+        self.deliveryRate = 0.65 * self.deliveryRate + 0.35 * MIN(sample, 4 * self.speed);
+        double ratio = self.deliveryRate / self.speed;
+        double target = self.speed * (ratio < 1.2 ? 20 : ratio < 2 ? 12 : 8);
+        target = MAX(6, MIN(target, TARGET_OS_IPHONE ? 16 : 30));
+        if (fabs(target - item.preferredForwardBufferDuration) >= 2)
+            item.preferredForwardBufferDuration = target;
+    }
+    self.sampledAt = now;
+    self.sampledEnd = end;
 }
 
 - (void)tick {
@@ -172,14 +240,38 @@ static PawchivePlayback *current;
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     if (self.configured && !self.started && item.status == AVPlayerItemStatusReadyToPlay) {
         self.started = YES;
-        if (self.position > 0) [self seek];
+        if (self.position > 0) [self seekWithRecovery:NO];
         else [self applyRate];
         self.lastProgressAt = now;
+    }
+    if (self.video && self.seeking && !self.retriedSeek &&
+        now - self.seekStartedAt >= 4 && !item.playbackBufferEmpty) {
+        [self seekWithRecovery:YES];
+    }
+    // A completed seek can still leave the layer without its first frame.
+    // Ask AVPlayer to decode while paused, once per seek. Give late data a
+    // bounded grace period without treating download progress as playback.
+    if (self.video && self.started && !self.seeking && !self.video.readyForDisplay &&
+        self.speed > 0 && !self.requestedPreroll && self.player.rate == 0 &&
+        self.player.status == AVPlayerStatusReadyToPlay && [self bufferEnd] > 0) {
+        self.requestedPreroll = YES;
+        self.lastProgressAt = MAX(self.lastProgressAt, now - 8);
+        [self.player prerollAtRate:self.speed completionHandler:nil];
+    }
+    // System PiP controls can pause/resume without a React command.
+    if (self.picture.pictureInPictureActive && !self.seeking && self.started) {
+        // Leave the requested speed untouched until React acknowledges
+        // a change from the floating window.
+        if (!self.speed || self.player.timeControlStatus == AVPlayerTimeControlStatusPaused) {
+            self.lastProgressAt = now;
+            return;
+        }
     }
     BOOL ready = [self canPresent];
     if (!ready || !self.speed) {
         if (self.player.rate != 0) [self applyRate];
-        if (!self.speed) self.lastProgressAt = now;
+        self.sampledAt = 0;
+        if (!self.speed && !self.seeking) self.lastProgressAt = now;
     } else {
         if (self.waitingForFrame) [self applyRate];
         double time = CMTimeGetSeconds(self.player.currentTime);
@@ -189,10 +281,17 @@ static PawchivePlayback *current;
             self.lastProgressAt = now;
             self.retried = NO;
         }
-        if (now - self.lastProgressAt >= 3 && !self.retried && !item.playbackBufferEmpty &&
-            self.player.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate) {
+        double end = [self bufferEnd];
+        double ahead = isfinite(time) ? MAX(0, end - time) : 0;
+        [self adaptBuffer:end ahead:ahead now:now];
+        // Avoid forcing an immediate restart on a few packets of 4K video.
+        // Retain a bounded fallback for streams without usable range data.
+        if ((ahead >= 2 * self.speed || (end == 0 && now - self.lastProgressAt >= 8)) &&
+            now - self.lastProgressAt >= 3 && !self.retried && !item.playbackBufferEmpty &&
+            self.player.timeControlStatus != AVPlayerTimeControlStatusPlaying) {
             // Some streams never satisfy AVPlayer's predictive buffering threshold.
             self.retried = YES;
+            self.lastProgressAt = MAX(self.lastProgressAt, now - 14);
             [self.player playImmediatelyAtRate:self.speed];
         }
     }
@@ -209,6 +308,9 @@ static PawchivePlayback *current;
     current = nil;
     double time = CMTimeGetSeconds(session.player.currentTime);
     double duration = CMTimeGetSeconds(session.player.currentItem.duration);
+    session.picture.delegate = nil;
+    [session.picture stopPictureInPicture];
+    session.picture = nil;
     [session.player pause];
     [session.timer invalidate];
     [NSNotificationCenter.defaultCenter removeObserver:session.ended];
@@ -216,6 +318,7 @@ static PawchivePlayback *current;
     session.video.player = nil;
     [session.surface removeFromSuperview];
 #if TARGET_OS_IPHONE
+    [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
     session.web.opaque = session.opaque;
     session.web.backgroundColor = session.background;
     session.web.scrollView.backgroundColor = session.scrollBackground;
@@ -234,7 +337,7 @@ static PawchivePlayback *current;
 // can be a poll during source resolution or a late update from a previous item.
 void pawchive_native_sync(const char *identifier, double rate, double volume, double seek,
                           double x, double y, double width, double height,
-                          int diagnostics, Snapshot reply, void *context) {
+                          int diagnostics, int togglePicture, Snapshot reply, void *context) {
     NSString *key = [NSString stringWithUTF8String:identifier];
     dispatch_async(dispatch_get_main_queue(), ^{
         PawchivePlayback *session = current;
@@ -250,6 +353,11 @@ void pawchive_native_sync(const char *identifier, double rate, double volume, do
         AVPlayer *player = session.player;
         AVPlayerItem *item = player.currentItem;
         if (player.volume != (float)volume) player.volume = volume;
+        if (togglePicture) {
+            if (session.picture.pictureInPictureActive) [session.picture stopPictureInPicture];
+            else if (session.picture.pictureInPicturePossible) [session.picture startPictureInPicture];
+            else session.pictureFailed = YES;
+        }
         BOOL changed = !session.configured || session.speed != (float)rate;
         session.configured = YES;
         if (changed || seek >= 0) {
@@ -259,20 +367,13 @@ void pawchive_native_sync(const char *identifier, double rate, double volume, do
         session.speed = rate;
         if (seek >= 0) {
             session.position = seek;
-            if (session.started) [session seek];
+            if (session.started) [session seekWithRecovery:NO];
         }
         if (changed) [session applyRate];
         double time = CMTimeGetSeconds(player.currentTime);
         if (!session.started || session.seeking || !isfinite(time)) time = session.position;
         double duration = CMTimeGetSeconds(item.duration);
-        double buffered = 0;
-        for (NSValue *value in item.loadedTimeRanges) {
-            CMTimeRange range = value.CMTimeRangeValue;
-            if (CMTimeRangeContainsTime(range, player.currentTime)) {
-                buffered = CMTimeGetSeconds(CMTimeRangeGetEnd(range));
-                break;
-            }
-        }
+        double buffered = session.seeking ? 0 : [session bufferEnd];
         CGSize size = item.presentationSize;
         if (diagnostics && session.started && !session.measuredTracks && item.tracks.count) {
             // Inspect the enabled tracks once, after AVPlayer has prepared the asset.
@@ -293,7 +394,16 @@ void pawchive_native_sync(const char *identifier, double rate, double volume, do
         BOOL waiting = ![session canPresent] ||
             (rate > 0 && player.timeControlStatus != AVPlayerTimeControlStatusPlaying);
         if (waiting) time = session.confirmedPosition;
-        reply(context, waiting ? 1 : 2, time, isfinite(duration) ? duration : 0,
+        int status = waiting ? 1 : 2;
+        if (session.picture.pictureInPicturePossible || session.picture.pictureInPictureActive) status |= 4;
+        if (session.pictureFailed) { status |= 8; session.pictureFailed = NO; }
+        if (session.picture.pictureInPictureActive) {
+            status |= 16;
+            BOOL paused = changed || session.seeking ? rate == 0 :
+                player.timeControlStatus == AVPlayerTimeControlStatusPaused;
+            if (paused) status |= 32;
+        }
+        reply(context, status, time, isfinite(duration) ? duration : 0,
               isfinite(buffered) ? buffered : 0, size.height > 0 ? size.width / size.height : 0,
               size.width, size.height, session.bitrate, session.codec);
     });
@@ -317,7 +427,14 @@ void pawchive_native_play(const char *identifier, const char *source, double pos
         session.speed = speed;
         session.confirmedPosition = position;
         session.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
+#if TARGET_OS_IPHONE
+        AVAudioSession *audio = AVAudioSession.sharedInstance;
+        [audio setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
+        [audio setActive:YES error:nil];
+#endif
         AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+        session.deliveryRate = speed;
+        item.preferredForwardBufferDuration = 12;
         session.player = [AVPlayer playerWithPlayerItem:item];
         session.player.volume = volume;
         __weak PawchivePlayback *weakSession = session;

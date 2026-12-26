@@ -234,9 +234,10 @@ keystore copies and the recovery password in separate, backed-up locations.
 - Local release APKs need signing before installation.
 - App-specific downloads are removed when the app is uninstalled and are not
   exposed through the system Files app on all devices.
-- Watch progress is saved when the app is backgrounded. Picture-in-picture
-  requires a compatible WebView API. There is no native Android background
-  playback service or separate native picture-in-picture activity.
+- Watch progress is saved when the app is backgrounded. Experimental native
+  playback uses Android MediaPlayer with a TextureView. On Android 8 and
+  later, supported devices can put the same activity into picture-in-picture.
+  WebView playback requires a compatible WebView API for this feature.
 - A foreground service with a quiet notification supports active downloads.
   It stops on system timeout and can restart for pending work on resume.
   See [background limits and recovery](BACKGROUND_DOWNLOADS.md). The option can be

@@ -1,6 +1,42 @@
 fn main() {
     tauri_build::build();
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if os == "windows" {
+        println!("cargo:rerun-if-changed=native/WindowsPlayback.c");
+        cc::Build::new()
+            .file("native/WindowsPlayback.c")
+            .compile("pawchive_mf");
+        for lib in ["mfplay", "mfuuid", "user32", "ole32", "uuid"] {
+            println!("cargo:rustc-link-lib={lib}");
+        }
+    }
+    if os == "linux" {
+        println!("cargo:rerun-if-changed=native/LinuxPlayback.c");
+        let flags = std::process::Command::new("pkg-config")
+            .args(["--cflags", "gtk+-3.0", "gstreamer-1.0"])
+            .output()
+            .expect("pkg-config");
+        assert!(
+            flags.status.success(),
+            "Install GTK3 and GStreamer development headers"
+        );
+        let mut build = cc::Build::new();
+        for flag in String::from_utf8_lossy(&flags.stdout).split_whitespace() {
+            build.flag(flag);
+        }
+        build.file("native/LinuxPlayback.c").compile("pawchive_gst");
+        for lib in [
+            "gstreamer-1.0",
+            "gtk-3",
+            "gdk-3",
+            "gdk_pixbuf-2.0",
+            "cairo",
+            "gobject-2.0",
+            "glib-2.0",
+        ] {
+            println!("cargo:rustc-link-lib={lib}");
+        }
+    }
     if matches!(os.as_str(), "macos" | "ios") {
         println!("cargo:rerun-if-changed=native/NativePlayback.m");
         for framework in [

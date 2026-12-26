@@ -593,7 +593,7 @@ export function Player() {
       onToggleQueue={() => setShowQueue((value) => !value)}
       onAddToPlaylist={openPlaylistPicker}
       fullscreen={fullscreen}
-      onTogglePicture={!useNative && !isAudio && videoReady && canFloat(videoRef.current) ? () => {
+      onTogglePicture={useNative ? nativePlayback.togglePicture : !isAudio && videoReady && canFloat(videoRef.current) ? () => {
         const video = videoRef.current;
         if (video) void togglePicture(video).catch(() =>
           useAppStore.getState().toast("error", "Could not open picture-in-picture"));

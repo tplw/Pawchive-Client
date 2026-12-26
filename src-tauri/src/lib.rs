@@ -22,6 +22,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            #[cfg(any(windows, target_os = "linux"))]
+            infra::native_playback::desktop::init(app.handle().clone());
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             #[cfg(desktop)]
@@ -268,9 +270,7 @@ pub fn run() {
             commands::unlock_provider_link,
             #[cfg(mobile)]
             commands::open_in_vlc,
-            #[cfg(target_vendor = "apple")]
             commands::play_native,
-            #[cfg(target_vendor = "apple")]
             commands::sync_native,
             commands::resolve_media,
             commands::get_media_size,

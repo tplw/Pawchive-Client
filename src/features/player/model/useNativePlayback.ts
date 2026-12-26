@@ -50,6 +50,12 @@ export function useNativePlayback({
   const native = wantsNativePlayback(engine, supportsNativePlayback) && !(engine === "automatic" && failed);
   const [waiting, setWaiting] = useState(false);
   const [track, setTrack] = useState<TrackInfo>({});
+  const [pictureAvailable, setPictureAvailable] = useState(false);
+  const pictureRequest = useRef(false);
+  const togglePicture = useCallback(() => {
+    pictureRequest.current = true;
+    refresh.current();
+  }, []);
   const [aspect, setAspect] = useState(0);
   const refresh = useRef<() => void>(() => {});
   const expanded = usePlayerStore(state => state.expanded);
@@ -59,6 +65,8 @@ export function useNativePlayback({
   useEffect(() => {
     setAspect(0);
     setTrack({});
+    setPictureAvailable(false);
+    pictureRequest.current = false;
     setWaiting(false);
     if (!native || failed || !source || !itemId) return;
     const stage = videoRef.current?.parentElement;
@@ -82,6 +90,7 @@ export function useNativePlayback({
     let lastSave = Date.now();
     let lastBand = -1;
     let awaitingReady = false;
+    let inPicture = false;
     let details: TrackInfo = {};
 
     const save = () => {
@@ -124,7 +133,10 @@ export function useNativePlayback({
         const rect: NativeControls["rect"] = stage && !audio ? bounds(stage) : [0, 0, 0, 0];
         // A zero rectangle tells the bridge to start an audio-only session.
         if (!audio && (!rect[2] || !rect[3])) return;
+        const togglePicture = pictureRequest.current;
+        pictureRequest.current = false;
         const snapshot = await api.syncNative(id, {
+          ...(togglePicture && { togglePicture }),
           rate: player.playing ? player.speed : 0,
           volume: player.muted ? 0 : player.volume,
           seek: pending?.id === itemId ? pending.time : null,
@@ -140,6 +152,11 @@ export function useNativePlayback({
           if (root.dataset.nativeVideo !== mode) root.dataset.nativeVideo = mode;
         }
         pendingSeek.current = null;
+        setPictureAvailable(Boolean(snapshot.pictureAvailable));
+        if (snapshot.pictureFailed) useAppStore.getState().toast("error", "Could not open picture-in-picture");
+        inPicture = snapshot.picturePlaying != null;
+        if (snapshot.picturePlaying != null && snapshot.picturePlaying !== player.playing &&
+            player.playing === usePlayerStore.getState().playing) player.setPlaying(snapshot.picturePlaying);
         // A pending seek or buffered range is not a watched position.
         if (!snapshot.waiting) {
           latest = snapshot;
@@ -198,6 +215,7 @@ export function useNativePlayback({
       if (signal.aborted || !active()) return;
       requestId = undefined;
       restoreStage();
+      setPictureAvailable(false);
       setAspect(0);
       setWaiting(false);
       if (result.reason === "failed") return fail(result.failure);
@@ -227,7 +245,7 @@ export function useNativePlayback({
     window.addEventListener("pawchive:save-progress", save);
     window.addEventListener("pagehide", save);
     const timer = window.setInterval(() => {
-      if (requestId && (usePlayerStore.getState().playing || awaitingReady || !latest || pendingSeek.current)) void sync();
+      if (requestId && (usePlayerStore.getState().playing || inPicture || awaitingReady || !latest || pendingSeek.current)) void sync();
     }, 250);
     void run().catch(() => fail());
     return () => {
@@ -246,5 +264,5 @@ export function useNativePlayback({
     };
   }, [audio, engine, failed, itemId, native, pendingSeek, progressKey, resumeRef, source, videoRef]);
 
-  return { native, waiting, aspect, track, error: native && failed ? "The native player could not play this item." : null, retry };
+  return { native, togglePicture: pictureAvailable ? togglePicture : undefined, waiting, aspect, track, error: native && failed ? "The native player could not play this item." : null, retry };
 }

@@ -35,12 +35,30 @@ class MainActivity : TauriActivity() {
     DownloadServiceController.resume(applicationContext)
   }
 
+  override fun onDestroy() {
+    NativePlayback.destroy(this)
+    super.onDestroy()
+  }
+
   override fun onPause() {
     if (current === this) current = null
     super.onPause()
   }
 
-  override fun onWebViewCreate(webView: WebView) {    webView.setBackgroundColor(Color.TRANSPARENT)
+  private var playbackWebView: WebView? = null
+
+  override fun onPictureInPictureModeChanged(
+    isInPictureInPictureMode: Boolean,
+    newConfig: android.content.res.Configuration,
+  ) {
+    super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+    playbackWebView?.alpha = if (isInPictureInPictureMode) 0f else 1f
+    NativePlayback.resize(isInPictureInPictureMode)
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    playbackWebView = webView
+    webView.setBackgroundColor(Color.TRANSPARENT)
     showSplashOverlay()
     webView.addJavascriptInterface(
       object {

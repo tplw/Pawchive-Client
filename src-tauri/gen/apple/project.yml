@@ -45,6 +45,7 @@ targets:
       path: pawchive-client_iOS/Info.plist
       properties:
         LSRequiresIPhoneOS: true
+        UIBackgroundModes: [audio]
         UIViewControllerBasedStatusBarAppearance: false
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]

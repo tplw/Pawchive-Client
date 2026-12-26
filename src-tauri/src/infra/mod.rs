@@ -16,5 +16,4 @@ pub(crate) mod transfer;
 #[cfg(any(mobile, test))]
 pub(crate) mod vlc;
 
-#[cfg(target_vendor = "apple")]
 pub(crate) mod native_playback;

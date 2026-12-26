@@ -245,7 +245,7 @@ describe("player", () => {
       return new Promise(() => {});
     });
     vi.mocked(api.syncNative).mockImplementation(async (_, controls) => ({
-      waiting: false, position: controls.seek ?? 42, duration: 120, buffered: 80, aspect: 1.5, width: 1920, height: 1280, bitrate: 4000000, codec: "avc1",
+      pictureAvailable: true, waiting: false, position: controls.seek ?? 42, duration: 120, buffered: 80, aspect: 1.5, width: 1920, height: 1280, bitrate: 4000000, codec: "avc1",
     }));
     const view = render(<Player />);
     try {
@@ -258,6 +258,8 @@ describe("player", () => {
       expect(stats).toHaveTextContent("4.00 Mbps");
       expect(stats).toHaveTextContent("38.0 s · full");
       expect(stats).toHaveTextContent("AVPlayer / H.264");
+      fireEvent.click(screen.getByLabelText("Picture-in-picture"));
+      await waitFor(() => expect(api.syncNative).toHaveBeenCalledWith("session", expect.objectContaining({togglePicture:true})));
       fireEvent.click(screen.getByLabelText("Minimize player"));
       act(() => usePlayerStore.getState().setPlaying(false));
       await waitFor(() => expect(api.syncNative).toHaveBeenCalledWith("session", expect.objectContaining({ rate: 0 })));

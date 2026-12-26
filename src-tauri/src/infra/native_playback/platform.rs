@@ -1,0 +1,145 @@
+#[cfg(target_os = "android")]
+use super::android as driver;
+#[cfg(not(target_os = "android"))]
+use super::desktop as driver;
+use super::*;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex,
+};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+type Request = (Controls, oneshot::Sender<Option<Snapshot>>);
+static ACTIVE: Mutex<Option<(String, mpsc::Sender<Request>)>> = Mutex::new(None);
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+struct Session(u64);
+impl Drop for Session {
+    fn drop(&mut self) {
+        driver::stop(self.0);
+        if let Ok(mut active) = ACTIVE.lock() {
+            *active = None;
+        }
+    }
+}
+
+fn disconnected() -> AppError {
+    AppError::Playback("Native player unavailable".into())
+}
+
+pub(crate) async fn sync(id: &str, controls: Controls) -> AppResult<Option<Snapshot>> {
+    if controls.rect.iter().any(|v| v.abs() > 65536.)
+        || controls.rect[2] < 0.
+        || controls.rect[3] < 0.
+    {
+        return Err(AppError::Validation("invalid player bounds".into()));
+    }
+    let sender = ACTIVE
+        .lock()
+        .map_err(|_| disconnected())?
+        .as_ref()
+        .filter(|(key, _)| key == id)
+        .map(|(_, tx)| tx.clone());
+    let Some(sender) = sender else {
+        return Ok(None);
+    };
+    let (tx, rx) = oneshot::channel();
+    sender
+        .try_send((controls, tx))
+        .map_err(|_| disconnected())?;
+    Ok(rx.await.unwrap_or(None))
+}
+
+// The first layout supplies the surface and the latest playback intent.
+// One task owns the session, including cancellation during startup.
+pub(crate) async fn play(
+    id: &str,
+    source: &str,
+    position: f64,
+    _volume: f64,
+    _speed: f64,
+) -> AppResult<PlaybackResult> {
+    let (tx, mut rx) = mpsc::channel(2);
+    {
+        let mut active = ACTIVE.lock().map_err(|_| disconnected())?;
+        if active.is_some() {
+            return Err(disconnected());
+        }
+        *active = Some((id.into(), tx));
+    }
+    let session = Session(NEXT.fetch_add(1, Ordering::Relaxed));
+    let mut initial = Some(source.to_owned());
+    let mut progress = position;
+    let mut paused = false;
+    let mut advanced = Instant::now();
+    loop {
+        let next = if initial.is_some() {
+            tokio::time::timeout(Duration::from_secs(15), rx.recv())
+                .await
+                .map_err(|_| disconnected())?
+        } else {
+            rx.recv().await
+        };
+        let (c, reply) = next.ok_or_else(disconnected)?;
+        let [x, y, w, h] = c.rect;
+        let seek = c
+            .seek
+            .or(initial.as_ref().map(|_| position))
+            .map_or(-1., |v| v.clamp(0., 1e10));
+        let rate = c.rate.clamp(0., 4.);
+        let args = [
+            rate,
+            c.volume.clamp(0., 1.),
+            seek,
+            x,
+            y,
+            w,
+            h,
+            f64::from(c.toggle_picture),
+            f64::from(c.diagnostics),
+        ];
+        let result = tokio::time::timeout(
+            Duration::from_secs(8),
+            driver::update(session.0, initial.take(), args),
+        )
+        .await
+        .map_err(|_| disconnected())?
+        .ok_or_else(disconnected)?;
+        let [status, time, duration, buffered, width, height, picture] = result;
+        if !result.iter().all(|v| v.is_finite()) || status < 0. {
+            return Err(disconnected());
+        }
+        if status == 3. {
+            return Ok(PlaybackResult {
+                reason: "ended",
+                failure: None,
+                position: time,
+                duration,
+            });
+        }
+        // A paused player may have gone minutes without a poll.
+        if paused || rate == 0. || seek >= 0. || (status == 2. && time != progress) {
+            advanced = Instant::now();
+            progress = time;
+        }
+        paused = rate == 0.;
+        if advanced.elapsed() > Duration::from_secs(20) {
+            return Err(disconnected());
+        }
+        let _ = reply.send(Some(Snapshot {
+            waiting: status != 2.,
+            position: time,
+            duration,
+            buffered,
+            aspect: if height > 0. { width / height } else { 0. },
+            width: width as u32,
+            height: height as u32,
+            bitrate: 0,
+            codec: None,
+            picture_available: picture > 0.,
+            picture_failed: picture < 0.,
+            picture_playing: None,
+        }));
+    }
+}

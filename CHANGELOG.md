@@ -8,6 +8,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Use native picture-in-picture for supported videos and experimental embedded playback on Android, Windows and Linux.
 - Show optional playback statistics in the expanded player and a copyable report of the latest playback failure in Player settings.
 - Show media cache usage, file count and temporary storage separately in Storage settings.
 
@@ -20,7 +21,7 @@ project follows [Semantic Versioning](https://semver.org/).
 - Speed up date sorting, repeated creator search pages and refreshes of unchanged creators. Keep directory browsing available during background sync.
 - Load the player on demand, limit session memory and speed up matching creator names and IDs.
 - With Cache viewed media enabled, reuse resized public card images across visits.
-- Preload the start of the next eligible cloud item when autoplay is enabled.
+- Adapt native buffering to playback speed and delivery rate. Preload the start of the next eligible cloud item when autoplay is enabled.
 - Reuse recent byte ranges during seeks and give playback more bandwidth when the buffer is low.
 
 ### Fixed
@@ -28,6 +29,7 @@ project follows [Semantic Versioning](https://semver.org/).
 - Preserve app fullscreen when closing the image viewer or minimizing a video.
 - Keep fetched pages navigable during background comic loading and avoid flashing a spinner during cached image decoding.
 - Check external audio and video links before offering playback, skip unresolved queue entries and stop playback when a source lookup fails.
+- Recover native video playback when a seek stalls between widely spaced keyframes.
 - Wait for native video to display before advancing playback, recover from stalled streams and keep buffering from moving the saved resume point.
 - Fix the Apple Silicon release build failing to link the embedded player.
 - Keep creator artwork placeholders black and prevent white avatar outlines while scrolling.

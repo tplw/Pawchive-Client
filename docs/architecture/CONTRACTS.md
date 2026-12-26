@@ -35,8 +35,8 @@ Account: `login`, `get_account_state`, `logout`, `sync_account_favorites`.
 
 Playback/progress: `save_progress`, `get_progress`, `open_in_vlc`, `play_native`.
 
-On macOS and iOS, `play_native` takes a resolved `source`, `position`,
-`volume`, `speed` and a cancellable `requestId`. AVPlayer only opens
+`play_native` takes a resolved `source`, `position`,
+`volume`, `speed` and a cancellable `requestId`. Native playback only opens
 registered loopback streams. The result contains `reason` (`closed`,
 `ended` or `failed`), `position` and `duration`. Failures may include a sanitized `failure` category
 (`startup`, `seek`, `frame`, `buffer` or `surface`).
@@ -45,7 +45,9 @@ registered loopback streams. The result contains `reason` (`closed`,
 (zero pauses), `volume`, nullable `seek` in seconds and `rect` as [left, top,
 width, height] in WebView points. Audio uses a zero rectangle. It returns
 null for an inactive request or `waiting`, `position`, `duration`, `buffered`
-and `aspect` for the matching session. The optional `diagnostics` control
+and `aspect` for the matching session. Optional `togglePicture` requests
+one picture-in-picture transition. Snapshots report `pictureAvailable`,
+`pictureFailed` and nullable `picturePlaying` for system playback changes. The optional `diagnostics` control
 requests track inspection. Snapshots include `width`, `height`, `bitrate`
 (bits per second, zero when unknown) and nullable FourCC `codec`.
 

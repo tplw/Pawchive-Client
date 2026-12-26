@@ -36,7 +36,7 @@ import {
   invalidateFeedFilters,
 } from "../../../shared/query/invalidation";
 import type { PlaybackEngine } from "../../../shared/types";
-import { isAndroid, isIos, isMobile, supportsNativePlayback } from "../../../shared/lib/platform";
+import { isAndroid, isIos, isMobile, nativePlayerName, supportsNativePlayback } from "../../../shared/lib/platform";
 import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
 import { AccountPanel } from "../../account/ui/AccountPanel";
@@ -527,8 +527,8 @@ export function SettingsPage() {
             </label>
             <p className="pb-1 text-[10px] text-muted">
               {supportsNativePlayback
-                ? "Native uses AVPlayer inside Pawchive. Automatic uses WebView if native playback fails."
-                : "Automatic uses WebView on this platform. Native playback is available on macOS and iOS."}
+                ? `Native uses ${nativePlayerName} inside Pawchive. Automatic uses WebView if native playback fails.`
+                : "Automatic uses WebView on this platform."}
             </p>
             <Toggle
               compact

@@ -145,7 +145,6 @@ impl MediaService {
         Ok(stream)
     }
 
-    #[cfg(target_vendor = "apple")]
     pub(crate) async fn play_native(
         &self,
         request_id: &str,
@@ -157,13 +156,12 @@ impl MediaService {
         let url = if self.state.media_server.owns_url(source) {
             source.to_owned()
         } else {
-            // AVPlayer only contacts the existing guarded loopback server.
+            // Native players only contact the existing guarded loopback server.
             self.resolve(source, false, false).await?.url
         };
         crate::infra::native_playback::play(request_id, &url, position, volume, speed).await
     }
 
-    #[cfg(target_vendor = "apple")]
     pub(crate) async fn sync_native(
         &self,
         request_id: &str,

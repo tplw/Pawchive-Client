@@ -1,27 +1,43 @@
 # Player Engine Evaluation
 
 Pawchive uses the system WebView by default and offers an experimental
-AVPlayer engine on Apple platforms. Both use the same player interface.
+native engine. Both use the same player interface.
 
 ## Choosing a playback engine
 
 Choose **Settings → Player → Playback engine**. WebView is the default.
-On macOS and iOS, Native (Experimental) uses AVPlayer inside Pawchive’s
-compact and expanded players. Automatic tries AVPlayer and falls back to
-WebView if it fails. On other platforms, Automatic uses WebView.
+Native (Experimental) uses AVPlayer on macOS and iOS, MediaPlayer on
+Android, Media Foundation on Windows and GStreamer on Linux. Automatic
+tries the native engine and falls back to WebView on failure. The Linux
+video surface uses the gdkpixbufsink plugin from GStreamer Good.
 
 Pawchive keeps its controls, queue and keyboard shortcuts in both modes.
 A native video layer sits behind a transparent part of the WebView. Resizing,
 expanding and minimizing move that layer without restarting playback. Audio
-keeps the existing artwork. Picture-in-picture requires WebView playback.
+keeps the existing artwork. Closing an expanded video or image releases
+window fullscreen only when that viewer entered it.
 On macOS, transparency relies on WebKit’s private `drawsBackground` key,
 which may change in a future OS release.
 
-Native video waits for the player surface and the first displayable frame.
-Buffering and unfinished seeks do not advance saved progress. After three
-seconds of waiting with data available, Pawchive asks AVPlayer to start
-immediately. After 20 seconds without progress during playback, Automatic
-falls back to WebView and Native offers Retry. Pausing suspends that timeout.
+Apple native video waits for the player surface and the first displayable frame.
+Video seeks allow a keyframe within half a second of the target. If a seek
+is still pending after four seconds with data available, AVPlayer gets one
+retry that can replay up to 12 seconds from an earlier keyframe. This helps
+4K streams with widely spaced keyframes. Audio seeks remain exact.
+
+Buffering and unfinished seeks do not advance saved progress. If data
+arrives without a first frame, Pawchive asks AVPlayer to decode while
+paused. After three seconds of waiting, it can restart playback with two
+seconds of playable data. If range information is missing, it waits eight
+seconds before trying a nonempty buffer. The usual 20-second timeout
+allows extra time for late decoding and a restart. If recovery fails,
+Automatic falls back to WebView and Native offers Retry. Pausing suspends
+the timeout unless a seek is pending.
+
+AVPlayer starts with a 12-second forward buffer preference. During a refill,
+Pawchive samples the growth of playable media over wall time and adjusts
+the target for playback speed and delivery rate. The preference ranges
+from 6 to 30 seconds on macOS and 6 to 16 seconds on iOS.
 
 ## Playback diagnostics
 
@@ -182,7 +198,11 @@ media player.
 ## Picture-in-picture
 
 For supported videos, expand the player and choose Picture-in-picture.
-The system controls the native window and its buttons.
+Apple platforms use AVKit when the video layer and device support it.
+Android uses system picture-in-picture on supported devices running Android
+8 or later. Windows and Linux move the video to a floating window. Close
+the floating window to return to the embedded video. The session stays
+attached to the same queue entry.
 
 Settings → Player → Skip interval sets how far the expanded player’s left
 and right arrow keys seek. System seek commands also use this interval
@@ -205,6 +225,19 @@ range or fetch only the missing suffix after a cached prefix. A low buffer
 report triples the background transfer delay for up to ten seconds while
 playing. A healthy report ends that extra delay. Ending the last stream
 wakes queued transfers immediately.
+
+## Native picture-in-picture regression check
+
+On a Mac with picture-in-picture support, use a local ten-second H.264
+clip. The check opens the embedded layer, enters picture-in-picture, pauses
+and resumes through AVPlayer, returns inline and waits for completion.
+
+```bash
+xcrun clang -fobjc-arc scripts/test-native-picture.m -framework AppKit \
+  -framework AVKit -framework AVFoundation -framework WebKit \
+  -framework CoreMedia -framework QuartzCore -o /tmp/paw-picture-check
+/tmp/paw-picture-check /absolute/path/to/clip.mp4
+```
 
 ## Standalone macOS AVPlayer experiment
 

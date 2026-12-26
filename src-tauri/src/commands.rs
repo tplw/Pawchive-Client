@@ -730,7 +730,6 @@ pub async fn open_in_vlc(
         .await
 }
 
-#[cfg(target_vendor = "apple")]
 #[tauri::command]
 pub async fn play_native(
     state: State<'_, AppState>,
@@ -749,7 +748,6 @@ pub async fn play_native(
         .await
 }
 
-#[cfg(target_vendor = "apple")]
 #[tauri::command]
 pub async fn sync_native(
     state: State<'_, AppState>,

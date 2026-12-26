@@ -1,3 +1,4 @@
+import { nativePlayerName } from "../../../shared/lib/platform";
 import { APP_VERSION } from "../../../shared/lib/version";
 import { create } from "zustand";
 import type { NativeFailure, NativeSnapshot, QueueItem } from "../../../shared/types";
@@ -21,7 +22,7 @@ export function playbackStats(
   const codec = track.codec && /^[A-Za-z0-9]{1,4}$/.test(track.codec)
     ? " / " + (formats.get(track.codec) ?? track.codec) : "";
   return [
-    "Decoder  " + (native ? "AVPlayer" : "WebView") + codec,
+    "Decoder  " + (native ? nativePlayerName : "WebView") + codec,
     item.mediaKind === "audio" ? "Audio only" : "Resolution  " + (track.width && track.height ? track.width + " × " + track.height : "—"),
     "Est. bitrate  " + (bitrate ? (bitrate / 1e6).toFixed(2) + " Mbps" : "—"),
     "Buffer  " + seconds.toFixed(1) + " s · " + health,
