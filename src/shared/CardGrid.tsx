@@ -11,9 +11,10 @@ import { useAppStore } from "../app/store";
 
 interface CardGridProps<T> {
   items: T[];
-  renderItem: (item: T) => ReactNode;
+  renderItem: (item: T, index: number) => ReactNode;
   getKey?: (item: T) => string;
   minColumnWidth?: number;
+  singleColumn?: boolean;
   gap?: number;
   itemHeight?: number | ((columnWidth: number) => number);
   className?: string;
@@ -30,6 +31,7 @@ export function CardGrid<T>({
   renderItem,
   getKey,
   minColumnWidth = 160,
+  singleColumn = false,
   gap = 16,
   itemHeight,
   className,
@@ -60,7 +62,7 @@ export function CardGrid<T>({
         );
         return;
       }
-      const columns = Math.max(1, Math.floor((width + gap) / (minColumnWidth + gap)));
+      const columns = singleColumn ? 1 : Math.max(1, Math.floor((width + gap) / (minColumnWidth + gap)));
       const columnWidth = (width - gap * (columns - 1)) / columns;
       const height = typeof itemHeight === "function" ? itemHeight(columnWidth) : itemHeight;
       const stride = height + gap;
@@ -108,7 +110,7 @@ export function CardGrid<T>({
       root.removeEventListener("scroll", scroll);
       window.removeEventListener("resize", measure);
     };
-  }, [count, gap, itemHeight, minColumnWidth]);
+  }, [count, gap, itemHeight, minColumnWidth, singleColumn]);
 
   const sentinelRef = useRef<HTMLDivElement>(null);
   const loadAheadPages = useAppStore((state) => state.settings.loadAheadPages ?? 1);
@@ -131,7 +133,7 @@ export function CardGrid<T>({
   const { first, end, columns, height } = range;
   const start = columns ? first * columns : 0;
   // Avoid mounting an entire restored feed before the first layout pass.
-  const stop = columns ? end * columns : Math.min(count, 24);
+  const stop = columns ? end * columns : singleColumn ? 0 : Math.min(count, 24);
   const rows = columns ? Math.ceil(count / columns) : 0;
   return (
     <div
@@ -139,7 +141,7 @@ export function CardGrid<T>({
       data-grid-count={count}
       className={cn("relative grid", className)}
       style={{
-        gridTemplateColumns: height
+        gridTemplateColumns: singleColumn ? "minmax(0, 1fr)" : height
           ? `repeat(${columns}, minmax(0, 1fr))`
           : `repeat(auto-fill, minmax(min(100%, ${minColumnWidth}px), 1fr))`,
         gridAutoRows: height || undefined,
@@ -152,7 +154,7 @@ export function CardGrid<T>({
       <DeferGridImages value={jumping}>
         {items.slice(start, stop).map((item, index) => (
           <div key={getKey ? getKey(item) : start + index} className="card-grid-item min-w-0">
-            {renderItem(item)}
+            {renderItem(item, start + index)}
           </div>
         ))}
       </DeferGridImages>

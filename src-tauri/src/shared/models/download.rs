@@ -74,3 +74,46 @@ pub struct DownloadRequest {
     #[serde(default)]
     pub folder: Option<String>,
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadFilter {
+    pub search: String,
+    pub status: String,
+    pub media: String,
+    pub sort: String,
+    pub offset: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileHealth {
+    Missing,
+    Incomplete,
+    Disconnected,
+    Inaccessible,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadRow {
+    #[serde(flatten)]
+    pub record: DownloadRecord,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_health: Option<FileHealth>,
+}
+
+#[derive(Serialize)]
+pub struct DownloadPage {
+    pub items: Vec<DownloadRow>,
+    pub counts: std::collections::BTreeMap<String, u32>,
+    pub total: u32,
+}
+
+impl DownloadRecord {
+    pub(crate) fn expected_bytes(&self) -> Option<i64> {
+        self.total_bytes
+            .filter(|n| *n > 0)
+            .or_else(|| (self.downloaded_bytes > 0).then_some(self.downloaded_bytes))
+    }
+}

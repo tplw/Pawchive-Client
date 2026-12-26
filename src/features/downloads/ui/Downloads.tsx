@@ -1,5 +1,5 @@
 import { useDownloadReconciliation } from "../model/useDownloadReconciliation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   CalendarClock,
@@ -12,12 +12,11 @@ import {
   Search,
   Users,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib/constants";
-import { isCreatorBlocked } from "../../../shared/lib/blockedCreators";
 import { cn } from "../../../shared/lib/format";
-import { compareDownloads, matchesMedia, type DownloadSort, type MediaFilter } from "../model/downloadFilters";
+import { type DownloadSort, type MediaFilter } from "../model/downloadFilters";
 import { DownloadFilters } from "./DownloadFilters";
 import { OfflineLibrary } from "./OfflineLibrary";
 import { DownloadRow } from "./DownloadRow";
@@ -36,7 +35,7 @@ import { Button, ConfirmDialog, EmptyState } from "../../../shared/ui";
 import type { PlaylistItemInput } from "../../../shared/types";
 
 const DOWNLOAD_CHUNK = 80;
-let savedDownloadsVisible = DOWNLOAD_CHUNK;
+
 
 type StatusFilter = "all" | "active" | "completed" | "failed" | "cancelled" | "paused";
 const STATUS_LABELS: Record<StatusFilter, string> = {
@@ -66,21 +65,54 @@ export function DownloadsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>("all");
   const [sort, setSort] = useState<DownloadSort>("newest");
-  const [visibleCount, setVisibleCount] = useState(savedDownloadsVisible);
-  const sentinelRef = useRef<HTMLDivElement>(null);
+  const [offset, setOffset] = useState(0);
   const schedules = useDownloadSchedules();
-
-  useEffect(() => {
-    savedDownloadsVisible = visibleCount;
-  }, [visibleCount]);
-
+  const filter = { offset, media: mediaFilter, status: statusFilter, search: search.trim(), sort };
+  const hasFilters = Boolean(filter.search) || statusFilter !== "all" || mediaFilter !== "all";
   const downloads = useQuery({
     enabled: !offline,
-    queryKey: queryKeys.downloads(),
-    queryFn: () => api.listDownloads(),
+    queryKey: [...queryKeys.downloadHistory(), filter, blockedCreators],
+    queryFn: () => api.downloadHistory(filter),
+    placeholderData: keepPreviousData,
     refetchOnWindowFocus: "always",
-    staleTime: 15_000,
+    refetchInterval: query =>
+      query.state.data?.items.some(row => row.fileHealth === "disconnected") ? 15_000 : false,
+    staleTime: 0,
   });
+  const active = useQuery({
+    enabled: !offline,
+    queryKey: queryKeys.activeDownloads(),
+    queryFn: () => api.listDownloads(false, true),
+    refetchOnWindowFocus: "always",
+  });
+  const progress = useMemo(() => new Map(active.data?.map((row) => [row.id, row])), [active.data]);
+  const counts = downloads.data?.counts ?? {};
+  const total = downloads.data?.total ?? 0;
+  const visibleItems = downloads.data?.items ?? [];
+
+  // The last entry on a page can disappear when completed or removed.
+  useEffect(() => {
+    if (downloads.data && !downloads.isPlaceholderData && offset > 0 && offset >= total) {
+      setOffset(Math.max(0, Math.ceil(total / DOWNLOAD_CHUNK) - 1) * DOWNLOAD_CHUNK);
+    }
+  }, [downloads.data, downloads.isPlaceholderData, offset, total]);
+
+  const changePage = (next: number) => {
+    setOffset(next);
+    document.getElementById("main-scroll")?.scrollTo({ top: 0 });
+  };
+
+  // Bulk actions deliberately cover the whole library, independent of the
+  // current page or filter. Collect all pages before mutating queue membership.
+  const collect = async (status: "failed" | "completed") => {
+    const rows = [];
+    let page;
+    do {
+      page = await api.downloadHistory({ status, search: "", media: "all", sort: "newest", offset: rows.length });
+      rows.push(...page.items);
+    } while (page.items.length && rows.length < page.total);
+    return rows;
+  };
 
   useDownloadReconciliation(offline);
 
@@ -102,36 +134,9 @@ export function DownloadsPage() {
     onError: (error) => reportError(error, "Could not open downloads folder"),
   });
 
-  const allItems = useMemo(
-    () =>
-      (downloads.data ?? []).filter(
-        (item) =>
-          !isCreatorBlocked(blockedCreators, item.service, item.creatorId),
-      ),
-    [blockedCreators, downloads.data],
-  );
-  const activeItems = useMemo(
-    () =>
-      allItems.filter(
-        (item) => item.status === "queued" || item.status === "downloading",
-      ),
-    [allItems],
-  );
-  const completedItems = useMemo(
-    () => allItems.filter((item) => item.status === "completed"),
-    [allItems],
-  );
-  const failedItems = useMemo(
-    () =>
-      allItems.filter(
-        (item) => item.status === "failed",
-      ),
-    [allItems],
-  );
-
   const retryFailed = useMutation({
     mutationFn: async () => {
-      const items = [...failedItems];
+      const items = await collect("failed");
       let retried = 0;
       let failed = 0;
       for (const item of items) {
@@ -159,91 +164,43 @@ export function DownloadsPage() {
     onError: (error) =>
       reportError(error, "Could not retry failed downloads"),
   });
-  const searchText = search.trim().toLowerCase();
-  const hasFilters =
-    searchText.length > 0 || statusFilter !== "all" || mediaFilter !== "all";
-
-  const filteredItems = useMemo(() => {
-    const matches = allItems.filter((item) => {
-      if (searchText) {
-        const haystack = `${item.title} ${item.fileName} ${item.creatorName}`.toLowerCase();
-        if (!haystack.includes(searchText)) return false;
-      }
-      if (statusFilter === "active") {
-        if (item.status !== "queued" && item.status !== "downloading") {
-          return false;
+  const addAllToPlaylist = useMutation({
+    mutationFn: () => collect("completed"),
+    onError: (error) => reportError(error, "Could not read downloads"),
+    onSuccess: (completedItems) => {
+      const entries = completedItems.map((record): PlaylistItemInput => {
+        let mediaPath = record.url;
+        try {
+          const url = new URL(record.url);
+          if (url.pathname.startsWith("/data/")) {
+            mediaPath = decodeURIComponent(url.pathname)
+              .replace(/^\/data\/?/, "")
+              .replace(/^\/+/, "");
+          }
+        } catch {
+          // Keep the full URL as a unique playlist key if parsing fails.
         }
-      } else if (statusFilter === "completed") {
-        if (item.status !== "completed") return false;
-      } else if (statusFilter === "failed" || statusFilter === "cancelled" || statusFilter === "paused") {
-        if (item.status !== statusFilter) {
-          return false;
-        }
-      }
-      return matchesMedia(item, mediaFilter);
-    });
-    return matches.sort(compareDownloads(sort));
-  }, [allItems, mediaFilter, searchText, sort, statusFilter]);
-
-  const visibleItems = filteredItems.slice(0, visibleCount);
-
-  useEffect(() => {
-    setVisibleCount(DOWNLOAD_CHUNK);
-  }, [mediaFilter, search, sort, statusFilter]);
-
-  const addAllToPlaylist = () => {
-    const entries = completedItems.map((record): PlaylistItemInput => {
-      let mediaPath = record.url;
-      try {
-        const url = new URL(record.url);
-        if (url.pathname.startsWith("/data/")) {
-          mediaPath = decodeURIComponent(url.pathname)
-            .replace(/^\/data\/?/, "")
-            .replace(/^\/+/, "");
-        }
-      } catch {
-        // Keep the full URL as a unique playlist key if parsing fails.
-      }
-      return {
-        service: record.service,
-        creatorId: record.creatorId,
-        postId: record.postId,
-        mediaPath,
-        mediaUrl: record.url,
-        title: record.title || record.fileName,
-        creatorName: record.creatorName,
-        thumbnailUrl:
-          record.thumbnailUrl ??
-          (record.mediaKind === "image" ? record.url : null),
-        mediaKind: record.mediaKind,
-      };
-    });
-    setPlaylistItems(entries);
-    setPlaylistOpen(true);
-  };
-
-  useEffect(() => {
-    if (visibleCount >= filteredItems.length) return;
-    const sentinel = sentinelRef.current;
-    if (!sentinel || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisibleCount((count) =>
-            Math.min(count + DOWNLOAD_CHUNK, filteredItems.length),
-          );
-        }
-      },
-      {
-        root: document.getElementById("main-scroll"),
-        rootMargin: "600px 0px",
-      },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [filteredItems.length, visibleCount]);
+        return {
+          service: record.service,
+          creatorId: record.creatorId,
+          postId: record.postId,
+          mediaPath,
+          mediaUrl: record.url,
+          title: record.title || record.fileName,
+          creatorName: record.creatorName,
+          thumbnailUrl:
+            record.thumbnailUrl ??
+            (record.mediaKind === "image" ? record.url : null),
+          mediaKind: record.mediaKind,
+        };
+      });
+      setPlaylistItems(entries);
+      setPlaylistOpen(true);
+    },
+  });
 
   const clearFilters = () => {
+    setOffset(0);
     setSearch("");
     setStatusFilter("all");
     setMediaFilter("all");
@@ -309,7 +266,7 @@ export function DownloadsPage() {
             </Button>
           }
         />
-      ) : allItems.length === 0 ? (
+      ) : !counts.all ? (
         <EmptyState
           icon={Download}
           title="No downloads yet"
@@ -323,33 +280,24 @@ export function DownloadsPage() {
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
                 <input
                   value={search}
-                  onChange={(event) => setSearch(event.target.value)}
+                  onChange={(event) => { setOffset(0); setSearch(event.target.value); }}
                   placeholder="Search downloads…"
                   spellCheck={false}
                   className="h-9 w-full rounded-lg border border-line bg-base pl-9 pr-3 text-xs text-ink outline-none transition placeholder:text-dim focus:border-accent/70"
                 />
               </div>
               <DownloadFilters
-                mediaFilter={mediaFilter} setMediaFilter={setMediaFilter}
-                sort={sort} setSort={setSort}
+                mediaFilter={mediaFilter} setMediaFilter={(value) => { setOffset(0); setMediaFilter(value); }}
+                sort={sort} setSort={(value) => { setOffset(0); setSort(value); }}
               />
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-1">
-                {(
-                  [
-                    ["all", allItems.length],
-                    ["active", activeItems.length],
-                    ["completed", completedItems.length],
-                    ["failed", failedItems.length],
-                    ["paused", allItems.filter(row => row.status === "paused").length],
-                    ["cancelled", allItems.filter(row => row.status === "cancelled").length],
-                  ] as Array<[StatusFilter, number]>
-                ).map(([value, count]) => (
+                {(Object.keys(STATUS_LABELS) as StatusFilter[]).map((value) => (
                   <button
                     key={value}
                     type="button"
-                    onClick={() => setStatusFilter(value)}
+                    onClick={() => { setOffset(0); setStatusFilter(value); }}
                     aria-pressed={statusFilter === value}
                     className={cn(
                       "rounded-md px-2 py-1 text-[10px] font-medium transition",
@@ -358,7 +306,7 @@ export function DownloadsPage() {
                         : "text-muted hover:bg-elevated hover:text-ink",
                     )}
                   >
-                    {STATUS_LABELS[value]} {count}
+                    {STATUS_LABELS[value]} {counts[value] ?? 0}
                   </button>
                 ))}
               </div>
@@ -366,15 +314,16 @@ export function DownloadsPage() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={completedItems.length === 0}
-                  onClick={addAllToPlaylist}
+                  disabled={!counts.completed}
+                  onClick={() => addAllToPlaylist.mutate()}
+                  loading={addAllToPlaylist.isPending}
                 >
                   <ListPlus className="h-3.5 w-3.5" /> Add completed
                 </Button>
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={failedItems.length === 0}
+                  disabled={!counts.failed}
                   loading={retryFailed.isPending}
                   onClick={() => retryFailed.mutate()}
                 >
@@ -383,7 +332,7 @@ export function DownloadsPage() {
                 <Button
                   variant="danger"
                   size="sm"
-                  disabled={allItems.length === 0}
+                  disabled={!counts.all}
                   loading={clearAll.isPending}
                   onClick={() => setConfirmClearAll(true)}
                 >
@@ -395,8 +344,8 @@ export function DownloadsPage() {
 
           <div className="mb-2 mt-5 flex items-center justify-between gap-2">
             <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-accent/80">
-              {filteredItems.length} download
-              {filteredItems.length === 1 ? "" : "s"}
+              {total} download
+              {total === 1 ? "" : "s"}
             </p>
             {hasFilters ? (
               <button
@@ -409,7 +358,7 @@ export function DownloadsPage() {
             ) : null}
           </div>
 
-          {filteredItems.length === 0 ? (
+          {total === 0 ? (
             <EmptyState
               icon={Search}
               title="No downloads match"
@@ -421,13 +370,21 @@ export function DownloadsPage() {
               }
             />
           ) : (
-            <div className="space-y-2">
-              {visibleItems.map((record) => (
-                <DownloadRow key={record.id} record={record} />
-              ))}
-              {visibleCount < filteredItems.length ? (
-                <div ref={sentinelRef} className="h-px" aria-hidden="true" />
-              ) : null}
+            <div className="space-y-2" aria-busy={downloads.isFetching}>
+              {visibleItems.map((record) => {
+                const current = record.status === "queued" || record.status === "downloading"
+                  ? progress.get(record.id) : undefined;
+                return <DownloadRow key={record.id} record={current ?? record} />;
+              })}
+              {total > DOWNLOAD_CHUNK && (
+                <nav className="flex items-center justify-center gap-3 py-3 text-xs text-muted" aria-label="Download history">
+                  <Button size="sm" variant="secondary" disabled={!offset || downloads.isPlaceholderData}
+                    onClick={() => changePage(offset - DOWNLOAD_CHUNK)}>Previous</Button>
+                  <span>{offset + 1}–{Math.min(offset + DOWNLOAD_CHUNK, total)} of {total}</span>
+                  <Button size="sm" variant="secondary" disabled={offset + DOWNLOAD_CHUNK >= total || downloads.isPlaceholderData}
+                    onClick={() => changePage(offset + DOWNLOAD_CHUNK)}>Next</Button>
+                </nav>
+              )}
             </div>
           )}
         </>

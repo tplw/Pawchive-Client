@@ -421,7 +421,22 @@ export interface CreatorDownloadResult {
   folder: string;
 }
 
+export interface DownloadFilter {
+  offset: number;
+  search: string;
+  status: "all" | "active" | "completed" | "failed" | "cancelled" | "paused";
+  media: "all" | "image" | "video" | "audio" | "file";
+  sort: "newest" | "oldest" | "largest" | "name";
+}
+
+export interface DownloadPage {
+  items: DownloadRecord[];
+  total: number;
+  counts: Partial<Record<DownloadFilter["status"], number>>;
+}
+
 export interface DownloadRecord {
+  fileHealth?: "missing" | "incomplete" | "disconnected" | "inaccessible";
   id: string;
   url: string;
   filePath: string;
@@ -511,6 +526,16 @@ export interface MediaCacheUsage {
 }
 
 export type NativeFailure = "seek" | "frame" | "buffer" | "surface" | "startup";
+
+export interface TrackChoice {
+  kind: "audio" | "subtitle";
+  index: number;
+}
+
+export interface PlayerTrack extends TrackChoice {
+  label: string;
+  selected: boolean;
+}
 
 export interface NativeControls {
   togglePicture?: boolean;

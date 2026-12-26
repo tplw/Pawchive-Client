@@ -31,6 +31,14 @@ Downloads: `pause_download`, `prioritize_download`, `download_concurrency`,
 `clear_completed_downloads`, `clear_all_downloads`, `list_downloads`,
 `open_downloads_folder`, `request_notification_permission`.
 
+`download_history` takes a filter with `search`, `media`, `status`, `sort`
+and `offset`. It returns up to 80 `items` with `total` and status `counts`.
+Both list and history rows may include `fileHealth` with `missing`,
+`incomplete`, `disconnected` or `inaccessible`. `repair_download` takes
+an `id` and a nullable `path`. A selected path must match the record
+inside Downloads. Null requests a fresh download of a missing or
+incomplete file. The result is a download record.
+
 Account: `login`, `get_account_state`, `logout`, `sync_account_favorites`.
 
 Playback/progress: `save_progress`, `get_progress`, `open_in_vlc`, `play_native`.
@@ -50,6 +58,17 @@ one picture-in-picture transition. Snapshots report `pictureAvailable`,
 `pictureFailed` and nullable `picturePlaying` for system playback changes. The optional `diagnostics` control
 requests track inspection. Snapshots include `width`, `height`, `bitrate`
 (bits per second, zero when unknown) and nullable FourCC `codec`.
+
+A negative `buffered` means the engine cannot report a contiguous end.
+`stream_stats` takes a loopback `url` and returns null for an unknown
+registration or [received bytes, recent status code]. Zero means no recent
+issue, 200 denotes a sequential source, and 509 represents a quota response.
+
+`native_tracks` takes the current `requestId` and an optional `choice`
+with `kind` (audio or subtitle) and `index`. Subtitle index -1 disables
+captions. The returned list contains `kind`, `index`, `label` and `selected`.
+`native_preview` takes a `requestId` and returns a base64 JPEG of the
+decoded frame or null. The frontend discards frames at session changes.
 
 `open_in_vlc` takes `url`, nullable `localPath` and `audio`. On mobile it
 validates the source and returns unit after launching VLC or presenting the

@@ -1,9 +1,13 @@
+import { GestureSurface } from "./GestureSurface";
+import { Tracks } from "./Tracks";
+import { Timeline, useTimeline } from "../model/timeline";
+import { useStreamHealth } from "../model/useStreamHealth";
 import { playbackStats, recordPlaybackFailure } from "../model/diagnostics";
 import { canFloat, togglePicture } from "../model/picture";
 import { useNativePlayback, wantsNativePlayback } from "../model/useNativePlayback";
 import { useNextMetadata } from "../model/useNextMetadata";
 import { useMediaLease } from "../../../shared/lib/useMediaLease";
-import { Music2, X } from "lucide-react";
+import { Lock, Unlock, Music2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../shared/api";
 import { useIsLandscape } from "../../../shared/lib/orientation";
@@ -49,6 +53,9 @@ export function Player() {
   const [videoReady, setVideoReady] = useState(false);
   const [stageBounds, setStageBounds] = useState({ width: 0, height: 0 });
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [locked, setLocked] = useState(false);
+  const [tracksOpen, setTracksOpen] = useState(false);
+  const [scrubbing, setScrubbing] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const isLandscape = useIsLandscape();
   const [playlistItem, setPlaylistItem] = useState<PlaylistItemInput | null>(null);
@@ -108,10 +115,13 @@ export function Player() {
   );
   const isAudio = item?.mediaKind === "audio";
   const pendingSeek = useSeekEvent(videoRef, loadedItemRef);
+  const recover = useRef<(() => void) | null>(null);
   const nativePlayback = useNativePlayback({
+    recover,
     itemId, source, progressKey, engine: settings.playbackEngine, resumeRef, pendingSeek, videoRef, audio: isAudio,
   });
   const useNative = nativePlayback.native;
+  const timeline = useTimeline(videoRef, useNative || isAudio ? null : source, setScrubbing, useNative && !isAudio ? nativePlayback.sessionId : undefined);
   const retryNative = nativePlayback.retry;
   const { fullscreen, releaseFullscreen, toggleFullscreen } = useFullscreen();
   const { startTranscode, resetTranscode, transcodeText } = useTranscode({
@@ -226,6 +236,8 @@ export function Player() {
 
   useEffect(() => {
     setControlsVisible(true);
+    setLocked(false);
+    setTracksOpen(false);
   }, [expanded, item?.id]);
   useEffect(() => {
     if (!autoHideControls) setControlsVisible(true);
@@ -238,11 +250,30 @@ export function Player() {
   }, [loading, useNative, nativePlayback.waiting]);
 
   const buffering = useNative && source ? nativePlayback.waiting : loading;
+  const refreshSource = useCallback(() => {
+    if (itemId && !pendingSeek.current) {
+      const video = videoRef.current;
+      const time = !useNative && loadedItemRef.current === itemId && video && !video.seeking
+        ? video.currentTime : usePlayerStore.getState().currentTime;
+      if (Number.isFinite(time) && time > 0) pendingSeek.current = { id: itemId, time };
+    }
+    retry();
+  }, [itemId, pendingSeek, retry, useNative]);
+  useEffect(() => { recover.current = refreshSource; }, [refreshSource]);
+  const stream = useStreamHealth({
+    id: itemId, source, video: videoRef, native: useNative, waiting: buffering, playing,
+    diagnostics: settings.playbackStats && expanded, retry: refreshSource,
+    stop: message => {
+      setPlaying(false);
+      setLoading(false);
+      setError(message);
+    },
+  });
   useEffect(() => {
-    if (!autoHideControls || !controlsVisible || showQueue || buffering) return;
+    if (!autoHideControls || !controlsVisible || showQueue || tracksOpen || scrubbing || buffering) return;
     const timer = window.setTimeout(() => setControlsVisible(false), 4000);
     return () => window.clearTimeout(timer);
-  }, [autoHideControls, controlsVisible, showQueue, item?.id, buffering]);
+  }, [autoHideControls, controlsVisible, showQueue, item?.id, buffering, tracksOpen, scrubbing]);
 
   useEffect(() => {
     const closeQueue = () => setShowQueue(false);
@@ -325,6 +356,11 @@ export function Player() {
   }, [requestPlayback]);
 
   const togglePlayback = useCallback(() => {
+    if (nativePlayback.error) {
+      setPlaying(true);
+      refreshSource();
+      return;
+    }
     if (useNative) {
       retryNative();
       usePlayerStore.getState().toggle();
@@ -344,7 +380,7 @@ export function Player() {
       setPlaying(false);
       video.pause();
     }
-  }, [forcePlayback, retryNative, setPlaying, useNative]);
+  }, [forcePlayback, nativePlayback.error, refreshSource, retryNative, setPlaying, useNative]);
 
   const collapse = useCallback(() => {
     saveProgress();
@@ -529,13 +565,9 @@ export function Player() {
       onClick={onVideoClick}
       onVlc={playVlc}
       onRetry={() => {
-        if (nativePlayback.error) {
-          retryNative();
-          setPlaying(true);
-        } else {
-          resetTranscode();
-          retry();
-        }
+        resetTranscode();
+        setPlaying(true);
+        refreshSource();
       }}
     />
   );
@@ -598,6 +630,7 @@ export function Player() {
         if (video) void togglePicture(video).catch(() =>
           useAppStore.getState().toast("error", "Could not open picture-in-picture"));
       } : undefined}
+      onTracks={() => setTracksOpen(true)}
       onToggleFullscreen={() => void toggleFullscreen()}
       onOpenPost={openOriginalPost}
       onOpenCreator={openCreator}
@@ -605,6 +638,7 @@ export function Player() {
   );
 
   return (
+    <Timeline.Provider value={timeline}>
     <div
       data-player={expanded ? "expanded" : "compact"}
       className={
@@ -623,23 +657,37 @@ export function Player() {
         }
       >
         {mediaStage}
+        {expanded && stream.label && !error && !nativePlayback.error && !transcodeText && (
+          <span role="status" className="pointer-events-none absolute bottom-28 z-20 rounded-lg bg-black/80 px-3 py-2 text-xs text-white">
+            {stream.label}
+          </span>
+        )}
         {stats && (
           <output aria-label="Playback statistics" aria-live="off"
             className="pointer-events-none absolute left-3 z-20 whitespace-pre rounded-lg bg-black/80 px-3 py-2 font-mono text-[11px] leading-relaxed text-white"
             style={{ top: "calc(env(safe-area-inset-top, 0px) + 4rem)" }}>
-            {stats}
+            {stats}{stream.stats && "\n" + stream.stats}
           </output>
         )}
 
         {expanded ? (
           <>
-            <button
-              type="button"
-              aria-label="Toggle player controls"
-              onClick={onVideoClick}
-              className="absolute inset-0 z-10 cursor-default"
-            />
-            {controlsVisible ? (
+            {!locked && <GestureSurface key={item.id} gestures={isMobile && !isAudio && !showQueue} onClick={onVideoClick} />}
+            {isMobile && !isAudio && (controlsVisible || locked) && (
+              <IconButton
+                label={locked ? "Unlock controls" : "Lock controls"}
+                icon={locked ? Unlock : Lock}
+                size="md"
+                className="absolute left-3 z-30 h-10 w-10 rounded-full bg-black/55 text-white"
+                style={{top:"calc(env(safe-area-inset-top, 0px) + 0.75rem)"}}
+                onClick={() => {
+                  setLocked(!locked);
+                  setControlsVisible(true);
+                  setShowQueue(false);
+                }}
+              />
+            )}
+            {controlsVisible && !locked ? (
               <IconButton
                 label="Minimize player"
                 icon={X}
@@ -674,9 +722,9 @@ export function Player() {
                 {isAudio ? "Audio" : "Video"}
               </span>
             </div>
-            {transcodeText ? (
+            {transcodeText || stream.label ? (
               <p className="mt-0.5 text-[9px] font-medium text-accent">
-                {transcodeText}
+                {transcodeText || stream.label}
               </p>
             ) : null}
             <div className="mt-1">{controls}</div>
@@ -684,7 +732,10 @@ export function Player() {
         ) : null}
       </div>
 
-      {expanded && controlsVisible ? expandedControls : null}
+      <Tracks key={item.id} open={tracksOpen && expanded} close={() => setTracksOpen(false)}
+        videoRef={videoRef} native={useNative} sessionId={nativePlayback.sessionId}
+        source={source} expanded={expanded} controlsVisible={controlsVisible && !locked} />
+      {expanded && controlsVisible && !locked ? expandedControls : null}
 
       {expanded && showQueue ? <QueuePanel /> : null}
       {!expanded && showQueue ? (
@@ -699,5 +750,6 @@ export function Player() {
         />
       ) : null}
     </div>
+    </Timeline.Provider>
   );
 }

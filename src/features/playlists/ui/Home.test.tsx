@@ -48,6 +48,28 @@ describe("home page", () => {
     ]);
   });
 
+  it("limits mounted rows and local URL requests to the viewport", async () => {
+    const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(720);
+    const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(480);
+    try {
+      const [creator] = await api.listFavoriteCreators();
+      const [playlist] = await api.listPlaylists();
+      vi.mocked(api.listFavoriteCreators).mockResolvedValue(
+        Array.from({ length: 100 }, (_, id) => ({ ...creator, id: String(id) })),
+      );
+      vi.mocked(api.listPlaylists).mockResolvedValue(
+        Array.from({ length: 100 }, (_, id) => ({ ...playlist, id })),
+      );
+      wrapper(<div id="main-scroll"><HomePage /></div>);
+      await screen.findAllByText("Ada Lovelace");
+      expect(screen.getAllByText("Ada Lovelace").length).toBeLessThan(24);
+      expect(screen.getAllByText("Watch later").length).toBeLessThan(24);
+    } finally {
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
+
   it("shows playlists and favorite creators", async () => {
     wrapper(<HomePage />);
     expect(await screen.findByText("Watch later")).toBeInTheDocument();

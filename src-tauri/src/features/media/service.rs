@@ -159,7 +159,25 @@ impl MediaService {
             // Native players only contact the existing guarded loopback server.
             self.resolve(source, false, false).await?.url
         };
+        // A rapid queue change may start resolving before the prior cancellation
+        // reaches Rust. Let the old guard post its stop before starting the next.
+        static SURFACE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _surface = tokio::time::timeout(std::time::Duration::from_secs(2), SURFACE.lock())
+            .await
+            .map_err(|_| crate::shared::error::AppError::Playback("Native player busy".into()))?;
         crate::infra::native_playback::play(request_id, &url, position, volume, speed).await
+    }
+
+    pub(crate) async fn native_preview(&self, request_id: &str) -> Option<String> {
+        crate::infra::native_playback::preview(request_id).await
+    }
+
+    pub(crate) async fn native_tracks(
+        &self,
+        request_id: &str,
+        choice: Option<crate::infra::native_playback::TrackChoice>,
+    ) -> AppResult<Vec<crate::infra::native_playback::PlayerTrack>> {
+        crate::infra::native_playback::tracks(request_id, choice).await
     }
 
     pub(crate) async fn sync_native(
@@ -219,7 +237,12 @@ impl MediaService {
         } else {
             None
         };
-        let local_url = self.state.media_server.register_playback(source, cache);
+        let local_url = self.state.media_server.register_resolvable_playback(
+            source,
+            cache,
+            self.state.remote.clone(),
+            url,
+        );
         Ok(ResolvedMediaInfo {
             url: local_url,
             name: media.name,

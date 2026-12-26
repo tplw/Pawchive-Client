@@ -144,7 +144,7 @@ pub(crate) fn download_folder(root: &Path, recorded: &Path) -> PathBuf {
 /// recorded in the player queue or a post can be stale even though the file is
 /// still under the root.
 pub(crate) fn local_media_file(root: &Path, requested: &Path) -> AppResult<PathBuf> {
-    let located = locate_download(root, requested);
+    let located = locate_nonempty_download(root, requested);
     let file = match located {
         Some(located) => located
             .path
@@ -165,6 +165,60 @@ pub(crate) fn local_media_file(root: &Path, requested: &Path) -> AppResult<PathB
         return Err(AppError::NotFound);
     }
     Ok(file)
+}
+
+use crate::shared::models::FileHealth;
+
+fn health_error(error: std::io::Error) -> FileHealth {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        FileHealth::Missing
+    } else {
+        FileHealth::Inaccessible
+    }
+}
+
+/// Validate the selected file itself. Never substitute a different file when
+/// the user explicitly locates a replacement.
+pub(crate) fn inspect_download(
+    root: &Path,
+    path: &Path,
+    expected: Option<i64>,
+) -> Result<(), FileHealth> {
+    let canonical = path.canonicalize().map_err(health_error)?;
+    if !canonical.starts_with(root) {
+        return Err(FileHealth::Inaccessible);
+    }
+    let meta = canonical.metadata().map_err(health_error)?;
+    if !meta.is_file() {
+        return Err(FileHealth::Inaccessible);
+    }
+    if meta.len() == 0 || expected.is_some_and(|size| size > 0 && size as u64 != meta.len()) {
+        return Err(FileHealth::Incomplete);
+    }
+    std::fs::File::open(canonical).map_err(health_error)?;
+    Ok(())
+}
+
+pub(crate) fn checked_download(
+    root: &Path,
+    recorded: &Path,
+    expected: Option<i64>,
+) -> Result<PathBuf, FileHealth> {
+    let canonical = root.canonicalize().map_err(|e| match health_error(e) {
+        FileHealth::Missing => FileHealth::Disconnected,
+        _ => FileHealth::Inaccessible,
+    })?;
+    match inspect_download(&canonical, recorded, expected) {
+        Ok(()) => Ok(recorded.to_path_buf()),
+        Err(FileHealth::Missing) => {
+            // A fresh mobile container can still contain the old download.
+            // Do not replace a damaged or unreadable original by guessing.
+            let candidate = locate_download(root, recorded).ok_or(FileHealth::Missing)?;
+            inspect_download(&canonical, &candidate.path, expected)?;
+            Ok(candidate.path)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
@@ -297,5 +351,36 @@ mod tests {
             local_media_file(&root, std::path::Path::new("/old/Downloads/missing.mp4")),
             Err(AppError::Io(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn disconnected_downloads_recover_without_claiming_partial_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("drive");
+        let file = root.join("clip.mp4");
+        let inspect = || checked_download(&root, &file, Some(5));
+        assert_eq!(inspect(), Err(FileHealth::Disconnected));
+        fs::create_dir(&root).unwrap();
+        assert_eq!(inspect(), Err(FileHealth::Missing));
+        for bytes in [b"".as_slice(), b"bad", b"too long"] {
+            fs::write(&file, bytes).unwrap();
+            assert_eq!(inspect(), Err(FileHealth::Incomplete));
+        }
+        fs::write(&file, b"media").unwrap();
+        assert_eq!(inspect().unwrap(), file);
+        let outside = dir.path().join("other.mp4");
+        fs::write(&outside, b"media").unwrap();
+        assert_eq!(
+            inspect_download(&root, &outside, Some(5)),
+            Err(FileHealth::Inaccessible)
+        );
+        let moved = dir.path().join("old/Downloads/clip.mp4");
+        assert_eq!(checked_download(&root, &moved, Some(5)).unwrap(), file);
     }
 }

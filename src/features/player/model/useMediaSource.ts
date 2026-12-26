@@ -149,7 +149,7 @@ export function useMediaSource({
         return;
       }
       setSource(url);
-      if (retrying) setPlaying(true);
+
     };
 
     const loadRemote = () => {
@@ -211,7 +211,7 @@ export function useMediaSource({
 
     if (item.localPath) {
       void api
-        .localMediaUrl(item.localPath)
+        .localMediaUrl(item.localPath, retrying ? { fresh: true } : undefined)
         .then((url) => {
           if (!cancelled) loadSource(url);
         })
@@ -281,7 +281,7 @@ export function useMediaSource({
   const retry = useCallback(() => {
     forceNative.current = item?.id ?? null;
     const video = videoRef.current;
-    if (video && matchesSource(video, source) && Number.isFinite(video.currentTime) && video.currentTime > 0) {
+    if (video && !video.seeking && matchesSource(video, source) && Number.isFinite(video.currentTime) && video.currentTime > 0) {
       resumeRef.current = video.currentTime;
     }
     fallbacksRef.current = emptyFallbackLog();
@@ -352,7 +352,7 @@ export function useMediaSource({
 
     const rememberPosition = () => {
       const video = videoRef.current;
-      if (video && Number.isFinite(video.currentTime) && video.currentTime > 0) {
+      if (video && !video.seeking && Number.isFinite(video.currentTime) && video.currentTime > 0) {
         resumeRef.current = video.currentTime;
       }
     };

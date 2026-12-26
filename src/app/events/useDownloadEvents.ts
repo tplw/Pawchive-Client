@@ -10,7 +10,7 @@ import { useAppStore } from "../store";
 import { mergeDownloadProgress } from "../../features/downloads/model/downloadEvents";
 import type { DownloadRecord } from "../../shared/types";
 
-/** Patch the cached download list from background download events. */
+/** Batch progress into the active queue, leaving history pages untouched. */
 export function useDownloadEvents() {
   const toast = useAppStore((state) => state.toast);
 
@@ -19,20 +19,31 @@ export function useDownloadEvents() {
     let unlistenProgress: (() => void) | undefined;
     let unlistenComplete: (() => void) | undefined;
     let unlistenError: (() => void) | undefined;
-    void listen<DownloadRecord>("download://progress", (event) => {
-      // Progress events fire several times per second per active download.
-      // Patch the cached list instead of refetching it on every tick.
-      const updated = event.payload;
-      if (!updated?.id) return;
+    const pending = new Map<string, DownloadRecord>();
+    let timer: number | undefined;
+    const flush = () => {
+      timer = undefined;
+      if (disposed || !pending.size) return;
       queryClient.setQueryData<DownloadRecord[]>(
-        queryKeys.downloads(),
-        (records) => mergeDownloadProgress(records, updated),
+        queryKeys.activeDownloads(),
+        (records) => {
+          let next = records;
+          for (const update of pending.values()) next = mergeDownloadProgress(next, update);
+          return next;
+        },
       );
+      pending.clear();
+    };
+    void listen<DownloadRecord>("download://progress", ({ payload }) => {
+      if (disposed || !payload?.id) return;
+      pending.set(payload.id, payload);
+      timer ??= window.setTimeout(flush, 120);
     }).then((fn) => {
       if (disposed) fn();
       else unlistenProgress = fn;
     });
     void listen<DownloadRecord>("download://complete", () => {
+      flush();
       // Completion is visible in the Downloads page. Avoid one toast per file
       // when a post or playlist queues dozens of downloads.
       void invalidateDownloadCompletion(queryClient);
@@ -41,6 +52,7 @@ export function useDownloadEvents() {
       else unlistenComplete = fn;
     });
     void listen<DownloadRecord>("download://error", (event) => {
+      pending.delete(event.payload.id);
       toast(
         "error",
         "Download failed",
@@ -53,6 +65,8 @@ export function useDownloadEvents() {
     });
     return () => {
       disposed = true;
+      window.clearTimeout(timer);
+      pending.clear();
       unlistenProgress?.();
       unlistenComplete?.();
       unlistenError?.();

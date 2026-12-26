@@ -1,9 +1,11 @@
 use super::crypto::{ctr_cipher, AesCtr};
 use super::links::{parse_folder_file_link, MegaFile, MegaLink};
 use super::resolver::{fetch_file, MegaResolver};
+use crate::infra::{providers::session::Session, stream_metrics};
 use crate::shared::error::{AppError, AppResult};
 use aes::cipher::StreamCipher;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio_util::sync::CancellationToken;
@@ -16,6 +18,7 @@ pub struct MegaStream {
     pub file: MegaFile,
     pub link: MegaLink,
     pub client: reqwest::Client,
+    active: Arc<Session<MegaFile>>,
     folder_url: Option<String>,
     resolver: Option<MegaResolver>,
 }
@@ -25,6 +28,7 @@ impl MegaStream {
         Self {
             client,
             link,
+            active: Arc::new(Session::new(file.clone())),
             file,
             folder_url: None,
             resolver: None,
@@ -42,6 +46,7 @@ impl MegaStream {
                 handle: link.file_handle,
                 key: String::new(),
             },
+            active: Arc::new(Session::new(file.clone())),
             file,
             folder_url: Some(raw_url),
             resolver: Some(resolver),
@@ -62,17 +67,34 @@ impl MegaStream {
     }
 
     pub async fn open(&self, start: u64, end: u64) -> AppResult<MegaReader> {
-        match MegaReader::open(&self.client, &self.file, start, end).await {
+        let current = self.active.current();
+        match MegaReader::open(&self.client, &current.value, start, end).await {
             Ok(reader) => Ok(reader),
             Err(first_error) => {
                 // CDN links expire. Refresh once through the API before
                 // failing the playback range request.
-                let file = if let (Some(resolver), Some(url)) = (&self.resolver, &self.folder_url) {
-                    resolver.refresh_folder_file(url).await?
-                } else {
-                    fetch_file(&self.client, &self.link).await?
-                };
-                MegaReader::open(&self.client, &file, start, end)
+                let fresh = self
+                    .active
+                    .refresh(&current, async {
+                        let file = if let (Some(resolver), Some(url)) =
+                            (&self.resolver, &self.folder_url)
+                        {
+                            resolver.refresh_folder_file(url).await?
+                        } else {
+                            fetch_file(&self.client, &self.link).await?
+                        };
+                        if file.size != self.file.size
+                            || file.key != self.file.key
+                            || file.nonce != self.file.nonce
+                        {
+                            return Err(AppError::Unavailable(
+                                "the MEGA file changed during playback".into(),
+                            ));
+                        }
+                        Ok(file)
+                    })
+                    .await?;
+                MegaReader::open(&self.client, &fresh.value, start, end)
                     .await
                     .map_err(|_| first_error)
             }
@@ -85,7 +107,7 @@ impl MegaStream {
 pub struct MegaReader {
     response: reqwest::Response,
     cipher: AesCtr,
-    skip: usize,
+    skip: u64,
     remaining: u64,
 }
 
@@ -114,23 +136,31 @@ impl MegaReader {
         }
         let end = end.min(file.size - 1);
         let aligned_start = start - start % 16;
-        let response = client
-            .get(&file.download_url)
-            .header(
-                reqwest::header::RANGE,
-                format!("bytes={aligned_start}-{end}"),
-            )
-            .header(reqwest::header::ACCEPT, "*/*")
-            // Do not set a builder-level timeout here: reqwest applies it to
-            // the entire response body, which would abort large downloads
-            // after 60 seconds. next_chunk() enforces an idle timeout instead.
-            .send()
-            .await
-            .map_err(|error| {
-                AppError::Network(crate::shared::security::network_error_message(&error))
-            })?;
+        let response = tokio::time::timeout(
+            Duration::from_secs(30),
+            client
+                .get(&file.download_url)
+                .header(
+                    reqwest::header::RANGE,
+                    format!("bytes={aligned_start}-{end}"),
+                )
+                .header(reqwest::header::ACCEPT, "*/*")
+                // Do not set a builder-level timeout here: reqwest applies it to
+                // the entire response body, which would abort large downloads
+                // after 60 seconds. next_chunk() enforces an idle timeout instead.
+                .send(),
+        )
+        .await
+        .map_err(|_| {
+            stream_metrics::issue(408);
+            AppError::Timeout
+        })?
+        .map_err(|error| {
+            AppError::Network(crate::shared::security::network_error_message(&error))
+        })?;
         let status = response.status();
         if !status.is_success() {
+            stream_metrics::issue(status.as_u16());
             return Err(AppError::Unavailable(format!(
                 "MEGA download answered HTTP {}",
                 status.as_u16()
@@ -151,7 +181,7 @@ impl MegaReader {
         Ok(Self {
             response,
             cipher,
-            skip: (start - body_start) as usize,
+            skip: start - body_start,
             remaining: end - start + 1,
         })
     }
@@ -175,14 +205,15 @@ impl MegaReader {
             if chunk.is_empty() {
                 continue;
             }
+            stream_metrics::received(chunk.len());
             let mut chunk = chunk.to_vec();
             self.cipher.apply_keystream(&mut chunk);
             if self.skip > 0 {
-                if chunk.len() <= self.skip {
-                    self.skip -= chunk.len();
+                if chunk.len() as u64 <= self.skip {
+                    self.skip -= chunk.len() as u64;
                     continue;
                 }
-                chunk.drain(..self.skip);
+                chunk.drain(..self.skip as usize);
                 self.skip = 0;
             }
             if chunk.len() as u64 > self.remaining {

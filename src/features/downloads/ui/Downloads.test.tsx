@@ -20,6 +20,8 @@ vi.mock("../../../shared/api", () => ({
     prioritizeDownload: vi.fn(),
     downloadConcurrency: vi.fn().mockResolvedValue(1),
     listDownloads: vi.fn(),
+    downloadHistory: vi.fn(),
+    repairDownload: vi.fn(),
     getCreator: vi.fn(),
     localMediaUrl: vi.fn(),
     setActiveMedia: vi.fn().mockResolvedValue(undefined),
@@ -96,6 +98,16 @@ describe("downloads page", () => {
         createdAt: 1,
       }),
     ]);
+    vi.mocked(api.downloadHistory).mockImplementation(async ({ status, search, offset }) => {
+      const rows = await api.listDownloads();
+      const matches = rows.filter((row) =>
+        (status === "all" || status === row.status) && row.title.toLowerCase().includes(search));
+      return {
+        items: matches.slice(offset, offset + 80), total: matches.length,
+        counts: { all: rows.length, completed: rows.filter(r => r.status === "completed").length,
+          failed: rows.filter(r => r.status === "failed").length },
+      };
+    });
     vi.mocked(api.localMediaUrl).mockResolvedValue("http://127.0.0.1/media");
     vi.mocked(api.openDownloadsFolder).mockResolvedValue(undefined);
     vi.mocked(api.clearAllDownloads).mockResolvedValue(3);
@@ -133,6 +145,37 @@ describe("downloads page", () => {
       failed: 0,
       folder: "Ada",
     });
+  });
+
+  it("keeps a disconnected drive visible without offering playback or removal", async () => {
+    vi.mocked(api.listDownloads).mockResolvedValue([
+      record({ status: "completed", fileHealth: "disconnected" }),
+    ]);
+    wrapper(<DownloadsPage />);
+    expect(await screen.findByText(/Reconnect the drive/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Play")).toBeNull();
+    expect(screen.queryByLabelText("Delete file")).toBeNull();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
+  });
+
+  it("reads only one history page and requests the next offset on demand", async () => {
+    vi.mocked(api.listDownloads).mockResolvedValue(Array.from({ length: 81 }, (_, i) =>
+      record({ id: String(i), title: "Audio " + i, status: "completed", mediaKind: "audio" })));
+    wrapper(<DownloadsPage />);
+    await screen.findByText("Audio 0");
+    expect(screen.queryByText("Audio 80")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByText("Audio 80");
+    expect(screen.queryByText("Audio 0")).toBeNull();
+    expect(api.downloadHistory).toHaveBeenCalledWith(expect.objectContaining({ offset: 80 }));
+  });
+
+  it("offers a new copy for a truncated file without deleting the original", async () => {
+    vi.mocked(api.listDownloads).mockResolvedValue([record({ status: "completed", fileHealth: "incomplete" })]);
+    wrapper(<DownloadsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Download again" }));
+    await waitFor(() => expect(api.repairDownload).toHaveBeenCalledWith("a", null));
+    expect(screen.queryByLabelText("Play")).toBeNull();
   });
 
   it("opens a local library of completed posts without online enrichment", async () => {
@@ -246,15 +289,16 @@ describe("downloads page", () => {
       target: { value: "done" },
     });
     expect(screen.getByText("Done audio")).toBeInTheDocument();
-    expect(screen.queryByText("Active video")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Active video")).not.toBeInTheDocument());
     expect(screen.queryByText("Failed file")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText("Search downloads…"), {
       target: { value: "" },
     });
+    await screen.findByText("Active video");
     fireEvent.click(screen.getByRole("button", { name: "Completed 1" }));
     expect(screen.getByText("Done audio")).toBeInTheDocument();
-    expect(screen.queryByText("Active video")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Active video")).not.toBeInTheDocument());
     expect(screen.queryByText("Failed file")).not.toBeInTheDocument();
   });
 

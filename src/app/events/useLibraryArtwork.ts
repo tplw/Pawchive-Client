@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { queryClient } from "../../shared/lib/queryClient";
 import { queryKeys } from "../../shared/query/keys";
 import { invalidatePlaylistList } from "../../shared/query/invalidation";
-import type { DownloadRecord, LibraryArtwork, PlaylistItem } from "../../shared/types";
+import type { DownloadPage, DownloadRecord, LibraryArtwork, PlaylistItem } from "../../shared/types";
 
 export function applyArtwork<T extends DownloadRecord | PlaylistItem>(
   rows: T[] | undefined,
@@ -30,15 +30,21 @@ export function useLibraryArtwork() {
       const { playlistId } = payload[0];
       // A cached post can produce artwork before the original IPC response.
       // Let that response populate the cache before merging the event.
-      const queryKey = playlistId == null ? queryKeys.downloads() : queryKeys.playlistItems(playlistId);
-      const query = queryClient.getQueryCache().find({ queryKey, exact: true });
-      if (query?.state.fetchStatus === "fetching") {
-        await query.promise?.catch(() => undefined);
-        if (disposed) return;
+      const queryKey = playlistId == null ? queryKeys.downloadHistory() : queryKeys.playlistItems(playlistId);
+      const queries = queryClient.getQueryCache().findAll({ queryKey, type: "active" });
+      if (playlistId != null) {
+        // Playlist calls can also be made while its screen is unmounted.
+        const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+        if (query?.state.fetchStatus === "fetching") await query.promise?.catch(() => undefined);
+      } else {
+        await Promise.all(queries.map((query) => query.promise?.catch(() => undefined)));
       }
+      if (disposed) return;
       if (playlistId == null) {
-        queryClient.setQueryData<DownloadRecord[]>(queryKeys.downloads(), (rows) =>
-          applyArtwork(rows, payload));
+        for (const query of queries) {
+          queryClient.setQueryData<DownloadPage>(query.queryKey, (page) =>
+            page && { ...page, items: applyArtwork(page.items, payload) ?? page.items });
+        }
       } else {
         queryClient.setQueryData<PlaylistItem[]>(queryKeys.playlistItems(playlistId), (rows) =>
           applyArtwork(rows, payload));

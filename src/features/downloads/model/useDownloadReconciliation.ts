@@ -18,7 +18,7 @@ export function useDownloadReconciliation(offline: boolean) {
       try {
         const snapshot = await api.listDownloads(false, true);
         if (stopped) return;
-        const key = queryKeys.downloads();
+        const key = queryKeys.activeDownloads();
         const history = client.getQueryData<DownloadRecord[]>(key);
         if (!history) return;
         const next = reconcileActive(history, snapshot);

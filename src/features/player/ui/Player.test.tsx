@@ -25,10 +25,12 @@ vi.mock("../../../shared/api", () => ({
   api: {
     playNative: vi.fn(),
     syncNative: vi.fn(),
+    nativeTracks: vi.fn().mockResolvedValue([]),
     getMediaSize: vi.fn().mockResolvedValue(null),
     cacheMedia: vi.fn().mockResolvedValue(""),
     validateMedia: vi.fn(),
     openInVlc: vi.fn(),
+    streamStats: vi.fn().mockResolvedValue(null),
     reportMediaBuffer: vi.fn().mockResolvedValue(undefined),
     setActiveMedia: vi.fn().mockResolvedValue(undefined),
     getProgress: vi.fn(),
@@ -109,6 +111,45 @@ describe("player", () => {
     });
     vi.mocked(api.saveProgress).mockResolvedValue(undefined);
     vi.mocked(api.transcodeMedia).mockReset();
+  });
+
+  it("refreshes a native cloud session once at its last confirmed playback time", async () => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "native" } });
+    usePlayerStore.setState({ queue: [providerItem], currentId: providerItem.id, currentTime: 14 });
+    const media = { name: "clip.mp4", size: 100, kind: "video" as const, provider: "googleDrive" as const };
+    const resolve = vi.mocked(api.resolveMedia).mockReset();
+    for (const key of ["old", "fresh"]) {
+      resolve.mockResolvedValueOnce({ ...media, url: "http://127.0.0.1:1/media/" + key });
+      vi.mocked(api.playNative).mockResolvedValueOnce({ reason: "failed", failure: "buffer", position: 86, duration: 120 });
+    }
+    try {
+      render(<Player />);
+      await waitFor(() => expect(usePlayerStore.getState().playing).toBe(false));
+      expect(resolve).toHaveBeenCalledTimes(2);
+      expect(resolve.mock.calls[1][1]).toBe(true);
+      expect(vi.mocked(api.playNative).mock.calls[1].slice(0, 2)).toEqual(["http://127.0.0.1:1/media/fresh", 14]);
+    } finally {
+      useAppStore.setState({ settings });
+    }
+  });
+
+  it("keeps the player paused across a loopback address change", async () => {
+    const local = vi.mocked(api.localMediaUrl).mockReset();
+    const base = "http://127.0.0.1:1/media/";
+    local.mockResolvedValueOnce(base + "old").mockResolvedValueOnce(base + "new");
+    usePlayerStore.setState({ queue: [localItem], currentId: localItem.id, playing: false });
+    render(<Player />);
+    const video = document.querySelector("video")!;
+    await waitFor(() => expect(video.src).toBe(base + "old"));
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 17;
+    fireEvent(window, new Event("pawchive:rebound"));
+    await waitFor(() => expect(video.src).toBe(base + "new"));
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(17);
+    expect(usePlayerStore.getState().playing).toBe(false);
   });
 
   it("stops playback when a provider file has disappeared", async () => {
@@ -422,6 +463,7 @@ describe("player", () => {
       Object.defineProperty(video, "paused", { configurable: true, value: false });
       fireEvent.progress(video);
       expect(api.reportMediaBuffer).toHaveBeenCalledWith(video.src, 4);
+      expect(usePlayerStore.getState().buffered).toBe(9);
       fireEvent.ended(video);
       expect(api.cacheMedia).not.toHaveBeenCalled();
       expect(video.src).toContain("/media/cache");
@@ -726,6 +768,20 @@ describe("player", () => {
     expect(video).not.toBeNull();
     fireEvent.click(video);
     expect(usePlayerStore.getState().expanded).toBe(true);
+  });
+
+  it("locks mobile gestures and controls without stopping playback", async () => {
+    device.mobile = true;
+    usePlayerStore.setState({expanded:true});
+    render(<Player />);
+    await waitFor(() => expect(document.querySelector("video")?.src).toBe(item.url));
+    fireEvent.click(screen.getByLabelText("Lock controls"));
+    expect(screen.queryByLabelText("Toggle player controls")).toBeNull();
+    expect(screen.queryByLabelText("Pause")).toBeNull();
+    expect(usePlayerStore.getState().playing).toBe(true);
+    fireEvent.click(screen.getByLabelText("Unlock controls"));
+    expect(screen.getByLabelText("Pause")).toBeInTheDocument();
+    expect(screen.getByLabelText("Toggle player controls")).toBeInTheDocument();
   });
 
   it("hides and restores the player ui when the media is pressed", async () => {

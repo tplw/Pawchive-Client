@@ -10,8 +10,10 @@ mod resume;
 pub(crate) mod wake;
 mod worker;
 
+#[cfg(test)]
+pub(crate) use paths::locate_nonempty_download;
+pub(crate) use paths::{checked_download, local_media_file};
 use paths::{download_folder, remove_if_inside, reserve_unique_path};
-pub(crate) use paths::{local_media_file, locate_download, locate_nonempty_download};
 use worker::{cancel_active, run};
 
 use crate::app::state::AppState;
@@ -137,6 +139,7 @@ pub async fn enqueue(
     };
     let _change = QUEUE_CHANGES.lock().await;
     let root = state.download_dir();
+    ensure_destination(&state.default_download_dir, &root).await?;
     let dir = download_target_dir(&root, request.folder.as_deref());
     tokio::fs::create_dir_all(&dir)
         .await
@@ -185,19 +188,84 @@ pub async fn enqueue(
     Ok(record)
 }
 
+/// Never create a new local folder at a disconnected custom mount point.
+async fn ensure_destination(default: &Path, root: &Path) -> AppResult<()> {
+    if root != default
+        && !tokio::fs::metadata(root)
+            .await
+            .is_ok_and(|meta| meta.is_dir())
+    {
+        return Err(AppError::Io(
+            "Reconnect your download drive or choose a folder in Settings.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Requeue a failed or cancelled download. The record keeps its id so the
 /// Downloads list can update in place instead of showing a duplicate.
 pub async fn retry(state: &AppState, app: &AppHandle, id: &str) -> AppResult<DownloadRecord> {
+    retry_or_repair(state, app, id, false, None).await
+}
+
+/// Keep recovery serialized with delete, cancel, and queue changes. A new
+/// download always reserves a unique path, leaving any damaged file intact.
+pub(crate) async fn retry_or_repair(
+    state: &AppState,
+    app: &AppHandle,
+    id: &str,
+    repair: bool,
+    replacement: Option<String>,
+) -> AppResult<DownloadRecord> {
+    use crate::shared::models::FileHealth;
     let _change = QUEUE_CHANGES.lock().await;
     let db = Arc::clone(&state.db);
     let record_id = id.to_string();
     let mut record = blocking(move || db.get_download(&record_id))
         .await?
         .ok_or(AppError::NotFound)?;
-    if record.status == "queued" || record.status == "downloading" {
+    let root = state.download_dir();
+    let mut damaged_path = None;
+    if repair {
+        if record.status != "completed" {
+            return Err(AppError::Validation(
+                "Only completed downloads can be repaired".into(),
+            ));
+        }
+        let original = record.clone();
+        let download_root = root.clone();
+        let db = Arc::clone(&state.db);
+        let relinked = blocking(move || {
+            let expected = original.expected_bytes();
+            let recorded = Path::new(&original.file_path);
+            let health = checked_download(&download_root, recorded, expected);
+            if let Some(selected) = replacement {
+                let selected = PathBuf::from(selected);
+                let root = download_root.canonicalize()?;
+                if selected.file_name() != recorded.file_name() ||
+                    !selected.starts_with(&download_root) ||
+                    paths::inspect_download(&root, &selected, expected).is_err() {
+                    return Err(AppError::Validation("Choose a matching file with the original name and size inside your downloads folder".into()));
+                }
+                let path = selected.to_string_lossy().to_string();
+                if !db.relink_download(&original.id, &original.file_path, &path)? {
+                    return Err(AppError::Validation("File is already linked or the download changed".into()));
+                }
+                return Ok(Some(path));
+            }
+            if !matches!(health, Err(FileHealth::Missing | FileHealth::Incomplete)) {
+                return Err(AppError::Validation("Check the download again before replacing it".into()));
+            }
+            Ok(None)
+        }).await?;
+        if let Some(path) = relinked {
+            record.file_path = path;
+            return Ok(record);
+        }
+        damaged_path = Some(record.file_path.clone());
+    } else if record.status == "queued" || record.status == "downloading" {
         return Ok(record);
-    }
-    if !matches!(record.status.as_str(), "failed" | "cancelled" | "paused") {
+    } else if !matches!(record.status.as_str(), "failed" | "cancelled" | "paused") {
         return Err(AppError::Validation(
             "only paused, failed or cancelled downloads can be retried".into(),
         ));
@@ -206,7 +274,7 @@ pub async fn retry(state: &AppState, app: &AppHandle, id: &str) -> AppResult<Dow
     // Do not reuse its id or path until that worker has fully drained.
     worker::wait_for_workers(state, Some(id)).await?;
     let url = crate::infra::media::validate_media_url(&state.cfg, &record.url)?;
-    let root = state.download_dir();
+    ensure_destination(&state.default_download_dir, &root).await?;
     let dir = download_folder(&root, Path::new(&record.file_path));
     tokio::fs::create_dir_all(&dir)
         .await
@@ -227,7 +295,12 @@ pub async fn retry(state: &AppState, app: &AppHandle, id: &str) -> AppResult<Dow
     {
         let db = Arc::clone(&state.db);
         let reset = record.clone();
-        if let Err(error) = blocking(move || db.reset_download(&reset)).await {
+        if let Err(error) = blocking(move || match damaged_path {
+            Some(previous) => db.requeue_download(&reset, Some(&previous)),
+            None => db.reset_download(&reset),
+        })
+        .await
+        {
             let _ = tokio::fs::remove_file(&file_path).await;
             return Err(error);
         }
@@ -425,6 +498,18 @@ mod tests {
     use std::sync::{Arc, Mutex, RwLock};
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn disconnected_custom_destination_recovers_without_replacing_the_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let default = temp.path().join("default");
+        let custom = temp.path().join("external");
+        assert!(ensure_destination(&default, &default).await.is_ok());
+        assert!(ensure_destination(&default, &custom).await.is_err());
+        assert!(!custom.exists());
+        std::fs::create_dir(&custom).unwrap();
+        assert!(ensure_destination(&default, &custom).await.is_ok());
+    }
 
     #[test]
     fn resolved_sources_expire_before_the_worker_reads_them() {

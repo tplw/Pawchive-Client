@@ -56,21 +56,11 @@ pub fn run() {
             {
                 settings.download_dir = default_download_dir.to_string_lossy().to_string();
             }
-            // A saved folder can disappear (external drive, sandbox move). Fall
-            // back to the application folder instead of failing startup.
-            if let Err(error) = std::fs::create_dir_all(&settings.download_dir) {
-                tracing::warn!(
-                    %error,
-                    path = %settings.download_dir,
-                    "download folder is unavailable; using the default folder"
-                );
-                settings.download_dir = default_download_dir.to_string_lossy().to_string();
-                if let Err(error) = std::fs::create_dir_all(&settings.download_dir) {
-                    tracing::error!(
-                        %error,
-                        path = %settings.download_dir,
-                        "could not create the default download folder"
-                    );
+            // A custom folder may belong to an unplugged volume. Preserve the
+            // setting so reconnecting the drive restores the original library.
+            if std::path::Path::new(&settings.download_dir) == default_download_dir {
+                if let Err(error) = std::fs::create_dir_all(&default_download_dir) {
+                    tracing::error!(%error, "could not create the default download folder");
                 }
             }
             if let Err(error) = db.save_settings(&settings) {
@@ -257,6 +247,8 @@ pub fn run() {
             commands::clear_completed_downloads,
             commands::clear_all_downloads,
             commands::list_downloads,
+            commands::download_history,
+            commands::repair_download,
             commands::open_downloads_folder,
             commands::login,
             commands::get_account_state,
@@ -272,6 +264,8 @@ pub fn run() {
             commands::open_in_vlc,
             commands::play_native,
             commands::sync_native,
+            commands::native_preview,
+            commands::native_tracks,
             commands::resolve_media,
             commands::get_media_size,
             commands::get_card_artwork,
@@ -279,6 +273,7 @@ pub fn run() {
             commands::get_cached_media_url,
             commands::cache_media,
             commands::set_active_media,
+            commands::stream_stats,
             commands::report_media_buffer,
             commands::media_cache_usage,
             commands::clear_media_cache,

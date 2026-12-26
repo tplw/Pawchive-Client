@@ -25,7 +25,7 @@ export function playbackStats(
     "Decoder  " + (native ? nativePlayerName : "WebView") + codec,
     item.mediaKind === "audio" ? "Audio only" : "Resolution  " + (track.width && track.height ? track.width + " × " + track.height : "—"),
     "Est. bitrate  " + (bitrate ? (bitrate / 1e6).toFixed(2) + " Mbps" : "—"),
-    "Buffer  " + seconds.toFixed(1) + " s · " + health,
+    buffered < 0 ? "Buffer  —" : "Buffer  " + seconds.toFixed(1) + " s · " + health,
   ].join("\n");
 }
 

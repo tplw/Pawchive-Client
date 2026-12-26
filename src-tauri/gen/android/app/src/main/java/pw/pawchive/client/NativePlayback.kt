@@ -12,6 +12,9 @@ import android.view.Surface
 import android.view.TextureView
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
@@ -64,6 +67,25 @@ object NativePlayback {
     return try { task.get(4, TimeUnit.SECONDS) } catch (_: Exception) { failure }
   }
 
+  @JvmStatic fun preview(id: Long): String? {
+    val task = FutureTask { active?.takeIf { it.id == id }?.preview() }
+    main.post(task)
+    return try {
+      val bitmap = task.get(1, TimeUnit.SECONDS) ?: return null
+      val out = java.io.ByteArrayOutputStream()
+      try {
+        if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 65, out)) return null
+        android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+      } finally { bitmap.recycle() }
+    } catch (_: Exception) { null }
+  }
+
+  @JvmStatic fun tracks(id: Long, kind: Int, index: Int): String? {
+    val task = FutureTask<String?> { active?.takeIf { it.id == id }?.tracks(kind, index) }
+    main.post(task)
+    return try { task.get(4, TimeUnit.SECONDS) } catch (_: Exception) { null }
+  }
+
   private class Session(val id: Long, val activity: MainActivity) : TextureView.SurfaceTextureListener {
     private val player = MediaPlayer()
     private var view: TextureView? = null
@@ -78,13 +100,61 @@ object NativePlayback {
     private var rate = 0f
     private var bounds = DoubleArray(9)
 
+    private var captions: TextView? = null
+
+    fun preview(): android.graphics.Bitmap? {
+      if (!ready || !rendering || failed || seeking) return null
+      val width = player.videoWidth
+      val height = player.videoHeight
+      if (width <= 0 || height <= 0) return null
+      val scale = minOf(144.0 / width, 80.0 / height)
+      return view?.getBitmap(maxOf(1, (width * scale).toInt()), maxOf(1, (height * scale).toInt()))
+    }
+
+    fun tracks(kind: Int, index: Int): String {
+      check(ready && !failed)
+      val audio = MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO
+      val text = MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT
+      val info = player.trackInfo
+      if (kind >= 0) {
+        val type = if (kind == 0) audio else text
+        if (index >= 0) {
+          check(info[index].trackType == type)
+          player.selectTrack(index)
+        } else {
+          val current = player.getSelectedTrack(text)
+          if (current >= 0) player.deselectTrack(current)
+        }
+        if (kind == 1) captions?.text = ""
+      }
+      val result = JSONArray()
+      info.take(256).forEachIndexed { i, track ->
+        val t = track.trackType
+        if (t == audio || (t == text && view != null)) {
+          result.put(JSONObject().put("kind", if (t == audio) "audio" else "subtitle")
+            .put("index", i).put("label", track.language ?: "")
+            .put("selected", player.getSelectedTrack(t) == i))
+        }
+      }
+      return result.toString()
+    }
+
     fun start(url: String, video: Boolean) {
       if (video) {
         val parent = activity.findViewById<ViewGroup>(android.R.id.content)
         view = TextureView(activity).also {
           it.surfaceTextureListener = this
           parent.addView(it, 0, FrameLayout.LayoutParams(1, 1))
+        captions = TextView(activity).apply {
+          gravity = android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
+          setTextColor(android.graphics.Color.WHITE)
+          setShadowLayer(4f, 0f, 2f, android.graphics.Color.BLACK)
+          parent.addView(this, 1, FrameLayout.LayoutParams(1, 1))
         }
+        }
+      }
+      player.setOnTimedTextListener { _, cue ->
+        if (active === this) captions?.text = cue?.text.orEmpty()
       }
       player.setOnPreparedListener { ready = true }
       player.setOnCompletionListener { ended = true }
@@ -117,6 +187,7 @@ object NativePlayback {
         it.surfaceTextureListener = null
         (it.parent as? ViewGroup)?.removeView(it)
       }
+      captions?.let { (it.parent as? ViewGroup)?.removeView(it) }
       player.release()
       surface?.release()
     }
@@ -158,6 +229,15 @@ object NativePlayback {
         it.y = ((if (pip) 0.0 else a[4]*density) + (height-vh)/2).toFloat()
         if (it.width != vw.toInt() || it.height != vh.toInt())
           it.layoutParams = FrameLayout.LayoutParams(vw.toInt(), vh.toInt())
+        captions?.apply {
+          x = it.x
+          y = it.y
+          if (this.width != vw.toInt() || this.height != vh.toInt()) {
+            layoutParams = FrameLayout.LayoutParams(vw.toInt(), vh.toInt())
+            setPadding(0,0,0,(vh * 0.08).toInt())
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, (vh * 0.055).toFloat())
+          }
+        }
       }
     }
 

@@ -131,10 +131,14 @@ fn apply_local_downloads(
         // A completed row can outlive the file (deleted by the user, or an
         // old iOS container path). Only claim a local path that still exists.
         let recorded = std::path::Path::new(&record.file_path);
-        let Some(found) = crate::infra::downloads::locate_download(download_dir, recorded) else {
+        let Ok(found) = crate::infra::downloads::checked_download(
+            download_dir,
+            recorded,
+            record.expected_bytes(),
+        ) else {
             continue;
         };
-        let local_path = found.path.to_string_lossy().to_string();
+        let local_path = found.to_string_lossy().to_string();
         attachment.local_path = Some(local_path);
         if !record.file_name.trim().is_empty() {
             attachment.name = record.file_name.clone();
@@ -969,6 +973,13 @@ mod tests {
         std::fs::write(&local_file, b"media").unwrap();
         let mut record = download(url);
         record.file_path = local_file.to_string_lossy().to_string();
+        apply_local_downloads(
+            &mut attachments,
+            std::slice::from_ref(&record),
+            directory.path(),
+        );
+        assert!(attachments[0].local_path.is_none(), "truncated download");
+        std::fs::write(&local_file, b"0123456789").unwrap();
         apply_local_downloads(&mut attachments, &[record], directory.path());
 
         let local = &attachments[0];

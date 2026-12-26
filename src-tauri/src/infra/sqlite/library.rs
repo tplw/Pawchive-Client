@@ -99,20 +99,32 @@ impl Db {
     }
 
     pub fn list_playlist_items(&self, playlist_id: i64) -> AppResult<Vec<PlaylistItem>> {
+        Ok(self
+            .playlist_files(playlist_id)?
+            .into_iter()
+            .map(|(item, _)| item)
+            .collect())
+    }
+
+    pub(crate) fn playlist_files(
+        &self,
+        playlist_id: i64,
+    ) -> AppResult<Vec<(PlaylistItem, Option<i64>)>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT i.id, i.playlist_id, i.service, i.creator_id, i.post_id, i.media_path,
                         i.media_url, i.title, i.creator_name, i.thumbnail_url, i.media_kind,
-                        i.added_at,
-                        (SELECT d.file_path FROM downloads d
-                         WHERE d.url = i.media_url AND d.status = 'completed'
-                         ORDER BY d.created_at DESC LIMIT 1)
+                        i.added_at, d.file_path, COALESCE(NULLIF(d.total_bytes,0), d.downloaded_bytes)
                  FROM playlist_items i
+                 LEFT JOIN downloads d ON d.rowid = (
+                    SELECT x.rowid FROM downloads x
+                    WHERE x.url = i.media_url AND x.status = 'completed'
+                    ORDER BY x.created_at DESC LIMIT 1)
                  WHERE i.playlist_id = ?1
                  ORDER BY i.position ASC, i.added_at ASC, i.id ASC",
             )?;
             let rows = stmt
-                .query_map(params![playlist_id], map_playlist_item)?
+                .query_map(params![playlist_id], |row| Ok((map_playlist_item(row)?, row.get(13)?)))?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })

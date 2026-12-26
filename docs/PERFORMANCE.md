@@ -35,7 +35,7 @@ Record the following on each platform before a release.
 | Search | `[pawchive:perf] search results` marks | Debounce is 350 ms; measure the network + IPC portion after the debounce. |
 | Scrolling | DevTools Performance panel while scrolling Discover/Creators | Only visible rows and a buffer stay mounted. Compare frame times and heap growth with identical page counts. |
 | Thumbnail rendering | DevTools Network + Performance | Check lazy loading and inspect cache headers on repeat visits. Caching depends on the host and source. |
-| Memory | DevTools Memory → heap snapshot after browsing 20+ posts and playing media | Memory should plateau rather than grow with every page. Media is streamed, not buffered in the backend. |
+| Memory | DevTools Memory → heap snapshot after browsing 20+ posts and playing media | Memory should plateau rather than grow with every page. The proxy uses bounded read-ahead and rewind windows. |
 | Media playback | Play an MP4 and an MP3, seek repeatedly, toggle fullscreen and expand | No long stalls; Range requests return `206`; unsupported containers show a clear error. |
 
 ## Grid benchmarks
@@ -227,13 +227,16 @@ providers can have different startup costs.
   entry unless the missing bytes arrive during the same session.
 - Seek while a provider is slow. Disconnecting drops the old request and
   aborts outstanding prefetch tasks. HTTP and MEGA requests starting at a
-  nonzero offset use 2 MiB chunks. At 4 seconds of contiguous playback
+  nonzero offset use at most 2 MiB per range. At 4 seconds of contiguous playback
   ahead, the controller caps parallel fetches at two. At 20 seconds or
   while paused it uses one. These limits apply to new work.
 - For servers ignoring Range, the loopback server keeps one sequential
-  response and up to 2 MiB of recent data for 15 seconds between reads.
-  Check that nearby probes reuse it. A large backwards seek outside that
-  window can still require another full response from the beginning.
+  response for up to two minutes between reads. The shared rewind window
+  holds up to 32 MiB on desktop or 8 MiB on mobile. With viewed-media
+  caching enabled, sequential files can also replay the flushed prefix
+  up to the cache limit. Seeks outside both windows may still need a new
+  response. A saturated disk writer drops recording for the session.
+  Partial data is never published as a complete cache entry.
 
 ### Media Range support
 
@@ -306,3 +309,34 @@ The player relies on the system webview's media engine for the actual request.
   partial indexes for active transfers and completed downloads by post.
 - With a long player queue, position changes should cause zero queue encodings.
   Move to the next track and verify that saved history starts at that track.
+
+## Reproducing the cloud playback checks
+
+From `src-tauri`, run `cargo test --lib benchmark_cloud -- --ignored --nocapture`.
+The loopback origin generates ranges of logical 1, 5, 10 and 25 GiB files
+without allocating the whole file. It delays headers and body chunks,
+cuts one connection short and injects 403, 404, 429 and 503 responses.
+The test checks the first read, tail probes, overlapping seeks and recovery.
+Compare bytes requested upstream with bytes delivered to the player.
+The sparse benchmark measures transfer timing, not video decoding.
+
+For a macOS decoder comparison, run the following from the repository root.
+FFmpeg generates a silent test pattern with the index at the end. It is
+only needed to create the fixture. Each engine gets a new loopback token.
+
+```sh
+work=$(mktemp -d)
+export PAW_PROBE="$work/check" PAW_CLIP="$work/movie.mp4"
+ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 12 \
+  -c:v libx264 -preset ultrafast -g 30 -b:v 20M -pix_fmt yuv420p "$PAW_CLIP"
+xcrun clang -fobjc-arc scripts/test-cloud-player.m -framework AppKit \
+  -framework AVKit -framework WebKit -framework AVFoundation -framework CoreMedia \
+  -framework CoreImage -framework CoreGraphics -framework CoreVideo \
+  -framework QuartzCore -o "$PAW_PROBE"
+(cd src-tauri && cargo test --lib compare_cloud_players -- --ignored --nocapture)
+```
+
+Keep the test window visible. The probe samples progress every 100 ms,
+seeks to six seconds and checks for completion. It also verifies native
+JPEG previews. Compare multiple runs on the same machine before using
+these numbers to evaluate a playback default.

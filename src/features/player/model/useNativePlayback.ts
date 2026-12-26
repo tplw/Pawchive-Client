@@ -20,6 +20,7 @@ interface SessionOptions {
   pendingSeek: RefObject<{ id: string; time: number } | null>;
   videoRef: RefObject<HTMLVideoElement | null>;
   audio: boolean;
+  recover: RefObject<(() => void) | null>;
 }
 
 // The WebView and the native surface share the same viewport. Keep the
@@ -41,9 +42,12 @@ function bounds(stage: HTMLElement): NativeControls["rect"] {
 }
 
 export function useNativePlayback({
-  itemId, source, progressKey, engine, resumeRef, pendingSeek, videoRef, audio,
+  itemId, source, progressKey, engine, resumeRef, pendingSeek, videoRef, audio, recover,
 }: SessionOptions) {
+  const refreshed = useRef(false);
+  useEffect(() => { refreshed.current = false; }, [itemId]);
   const [failure, setFailure] = useState<{ itemId: string; source: string }>();
+  const [sessionId, setSessionId] = useState<string>();
   const retry = useCallback(() => setFailure(undefined), []);
   useEffect(() => retry(), [itemId, source, engine, retry]);
   const failed = Boolean(failure && failure.itemId === itemId && failure.source === source);
@@ -109,6 +113,7 @@ export function useNativePlayback({
       if (!active()) return;
       controller?.abort();
       requestId = undefined;
+      setSessionId(undefined);
       resumeRef.current = latest?.position ?? startPosition;
       const player = usePlayerStore.getState();
       player.setPosition(resumeRef.current, player.duration);
@@ -116,6 +121,12 @@ export function useNativePlayback({
         pendingSeek.current = { id: itemId, time: resumeRef.current };
       }
       recordPlaybackFailure(engine === "automatic" ? "fallback" : "native", details, undefined, cause);
+      if (engine === "native" && player.playing && !refreshed.current && recover.current &&
+          source.startsWith("http://127.0.0.1:") && (!cause || cause === "buffer" || cause === "startup")) {
+        refreshed.current = true;
+        recover.current();
+        return;
+      }
       setFailure({ itemId, source });
       if (engine === "native") usePlayerStore.getState().setPlaying(false);
     };
@@ -159,6 +170,7 @@ export function useNativePlayback({
             player.playing === usePlayerStore.getState().playing) player.setPlaying(snapshot.picturePlaying);
         // A pending seek or buffered range is not a watched position.
         if (!snapshot.waiting) {
+          if (!latest) setSessionId(id);
           latest = snapshot;
           player.setPosition(snapshot.position, snapshot.duration);
         } else if (snapshot.duration > 0 && snapshot.duration !== player.duration) {
@@ -177,7 +189,7 @@ export function useNativePlayback({
         const ahead = player.playing
           ? Math.max(0, Math.floor((snapshot.buffered - snapshot.position) / player.speed)) : 20;
         const band = ahead >= 20 ? 2 : ahead >= 4 ? 1 : 0;
-        if (lastBand !== band && source.startsWith("http://127.0.0.1:")) {
+        if ((snapshot.buffered >= 0 || !player.playing) && lastBand !== band && source.startsWith("http://127.0.0.1:")) {
           lastBand = band;
           void api.reportMediaBuffer(source, Math.min(254, ahead)).catch(() => { lastBand = -1; });
         }
@@ -214,6 +226,7 @@ export function useNativePlayback({
       });
       if (signal.aborted || !active()) return;
       requestId = undefined;
+      setSessionId(undefined);
       restoreStage();
       setPictureAvailable(false);
       setAspect(0);
@@ -250,6 +263,7 @@ export function useNativePlayback({
     void run().catch(() => fail());
     return () => {
       disposed = true;
+      setSessionId(undefined);
       unsubscribe();
       refresh.current = () => {};
       observer?.disconnect();
@@ -262,7 +276,7 @@ export function useNativePlayback({
       save();
       restoreStage();
     };
-  }, [audio, engine, failed, itemId, native, pendingSeek, progressKey, resumeRef, source, videoRef]);
+  }, [audio, recover, engine, failed, itemId, native, pendingSeek, progressKey, resumeRef, source, videoRef]);
 
-  return { native, togglePicture: pictureAvailable ? togglePicture : undefined, waiting, aspect, track, error: native && failed ? "The native player could not play this item." : null, retry };
+  return { native, sessionId, togglePicture: pictureAvailable ? togglePicture : undefined, waiting, aspect, track, error: native && failed ? "The native player could not play this item." : null, retry };
 }

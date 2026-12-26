@@ -1,4 +1,8 @@
 mod mime;
+mod remote_session;
+mod rewind;
+use crate::infra::stream_metrics;
+use remote_session::{pipe_remote, RemoteBody, RemoteSession};
 mod range;
 mod sequential;
 mod startup_block;
@@ -59,7 +63,7 @@ enum MediaSource {
     File(Arc<PathBuf>),
     Mega(Arc<crate::infra::providers::mega::MegaStream>),
     Proton(Arc<crate::infra::providers::proton::ProtonStream>),
-    Remote(Arc<RemoteSource>, Option<PlaybackCache>),
+    Remote(Arc<RemoteSession>, Option<PlaybackCache>),
 }
 
 /// A token registry entry with its registration time, used for eviction.
@@ -67,6 +71,7 @@ struct Registered {
     source: MediaSource,
     at: Instant,
     buffer: Arc<AtomicU8>,
+    counters: Arc<stream_metrics::Counters>,
     leased: bool,
     awaiting_view: bool,
 }
@@ -135,7 +140,9 @@ pub struct LocalMediaServer {
     cache_over_budget: Arc<AtomicBool>,
     /// Handle of the current accept task so a restart can stop the old one.
     accept_task: Arc<Mutex<Option<tauri::async_runtime::JoinHandle<()>>>>,
+    budget: Arc<tokio::sync::Semaphore>,
     sequential: sequential::Slot,
+    rewind: rewind::Rewind,
     remote_tail: startup_block::Slot<RemoteSource>,
     probe: Arc<Mutex<VecDeque<Probe>>>,
     proton_startup: startup_block::Slot<proton_drive_rs::RevisionReader>,
@@ -150,7 +157,11 @@ impl LocalMediaServer {
             tokens: Arc::new(Mutex::new(HashMap::new())),
             cache_over_budget: Arc::default(),
             accept_task: Arc::new(Mutex::new(None)),
+            budget: Arc::new(tokio::sync::Semaphore::new(
+                StreamingTuning::current().max_inflight,
+            )),
             sequential: Arc::default(),
+            rewind: rewind::Rewind::default(),
             remote_tail: Arc::default(),
             probe: Arc::default(),
             proton_startup: Arc::default(),
@@ -274,6 +285,7 @@ impl LocalMediaServer {
                     source,
                     at: Instant::now(),
                     buffer: Arc::default(),
+                    counters: Arc::default(),
                     leased: false,
                     awaiting_view: true,
                 },
@@ -342,7 +354,7 @@ impl LocalMediaServer {
             else {
                 return;
             };
-            source.clone()
+            source.original.clone()
         };
         let length = source.size.min(PROBE_LIMIT);
         if length == 0 || !is_media_stream(&source.content_type) {
@@ -358,6 +370,13 @@ impl LocalMediaServer {
                 self.remember_range(&source, 0, bytes);
             }
         }
+    }
+
+    pub(crate) fn stream_stats(&self, url: &str) -> Option<(u64, u16)> {
+        let base = self.base_url.read().ok()?;
+        let token = url.strip_prefix(&format!("{base}/media/"))?;
+        let key = self.tokens.lock().ok()?.get(token)?.counters.clone();
+        Some(crate::infra::stream_metrics::snapshot(&key))
     }
 
     pub(crate) fn report_buffer(&self, url: &str, seconds: u8) {
@@ -446,7 +465,20 @@ impl LocalMediaServer {
         source: RemoteSource,
         cache: Option<PlaybackCache>,
     ) -> String {
-        self.register(MediaSource::Remote(Arc::new(source), cache))
+        self.register(MediaSource::Remote(RemoteSession::new(source, None), cache))
+    }
+
+    pub(crate) fn register_resolvable_playback(
+        &self,
+        source: RemoteSource,
+        cache: Option<PlaybackCache>,
+        resolver: Arc<crate::infra::providers::remote::RemoteResolver>,
+        url: &str,
+    ) -> String {
+        self.register(MediaSource::Remote(
+            RemoteSession::new(source, Some((resolver, url.to_string()))),
+            cache,
+        ))
     }
 
     #[cfg(test)]
@@ -456,7 +488,11 @@ impl LocalMediaServer {
             tokens: Arc::new(Mutex::new(HashMap::new())),
             cache_over_budget: Arc::default(),
             accept_task: Arc::new(Mutex::new(None)),
+            budget: Arc::new(tokio::sync::Semaphore::new(
+                StreamingTuning::current().max_inflight,
+            )),
             sequential: Arc::default(),
+            rewind: rewind::Rewind::default(),
             remote_tail: Arc::default(),
             probe: Arc::default(),
             proton_startup: Arc::default(),
@@ -519,22 +555,74 @@ async fn handle_connection(mut socket: TcpStream, server: LocalMediaServer) -> s
         .unwrap_or_default()
         .to_string();
     let source = server.tokens.lock().ok().and_then(|tokens| {
-        tokens
-            .get(&token)
-            .map(|registered| (registered.source.clone(), registered.buffer.clone()))
+        tokens.get(&token).map(|registered| {
+            (
+                registered.source.clone(),
+                registered.buffer.clone(),
+                registered.counters.clone(),
+            )
+        })
     });
-    let Some((source, buffer)) = source else {
+    let Some((source, buffer, counters)) = source else {
         return respond_status(&mut socket, "404 Not Found", "media not found").await;
     };
 
     // Each connection carries one request. Detect the webview abandoning it
     // even while the origin is stalled and no write can report a broken pipe.
     let serve = async {
+        if method == "GET" {
+            let identity = match &source {
+                MediaSource::Mega(s) => Some((
+                    s.file.size,
+                    format!("\"mega-{}-{:x}\"", s.link.handle, s.file.size),
+                    content_type_for_name(&s.file.name),
+                )),
+                MediaSource::Proton(s) => Some((
+                    s.file.size,
+                    format!("\"proton-{}-{:x}\"", s.file.uid, s.file.size),
+                    s.file
+                        .content_type
+                        .as_deref()
+                        .unwrap_or_else(|| content_type_for_name(&s.file.name)),
+                )),
+                MediaSource::Remote(s, _) => Some((
+                    s.original.size,
+                    s.original.etag.clone(),
+                    s.original.content_type.as_str(),
+                )),
+                _ => None,
+            };
+            if let Some((size, etag, mime)) =
+                identity.filter(|(size, _, mime)| *size > 0 && is_media_stream(mime))
+            {
+                if let RangeDecision::Ready(p) = prepare_range(&request, size, &etag) {
+                    if let Some(slices) = server
+                        .rewind
+                        .for_registration(&buffer)
+                        .lookup(p.start, p.end)
+                    {
+                        write_media_headers(
+                            &mut socket,
+                            p.status,
+                            mime,
+                            p.body_length,
+                            &etag,
+                            p.range,
+                        )
+                        .await?;
+                        for (page, slice) in slices {
+                            socket.write_all(&page[slice]).await?;
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+        }
         let priority = server.priority();
         match source {
             MediaSource::File(path) => serve_file(socket, request, &method, path, priority).await,
             MediaSource::Mega(stream) => {
-                serve_mega(socket, request, &method, stream, priority, buffer).await
+                serve_mega(socket, request, &method, stream, server, buffer).await
             }
             MediaSource::Proton(stream) => {
                 serve_proton(socket, request, &method, stream, server, buffer).await
@@ -546,7 +634,7 @@ async fn handle_connection(mut socket: TcpStream, server: LocalMediaServer) -> s
     };
     tokio::select! {
         _ = peer.read_u8() => Ok(()),
-        result = serve => result,
+        result = stream_metrics::scope(counters,serve) => result,
     }
 }
 
@@ -559,10 +647,24 @@ fn is_media_stream(content_type: &str) -> bool {
 
 /// Stop any read-ahead fetches that are still running after the client went
 /// away or the stream failed.
-fn abort_pending<T, B>(pending: &mut VecDeque<RangeJob<T, B>>) {
-    for (_, _, handle) in pending.drain(..) {
-        handle.abort();
+fn abort_pending<T>(pending: &mut VecDeque<T>) {
+    // Dropping the owned task handles cancels any pending reads.
+    pending.clear();
+}
+
+type Parts = tokio::sync::mpsc::Sender<Vec<u8>>;
+type Pipe<E> = (
+    u64,
+    u64,
+    tokio::sync::mpsc::Receiver<Vec<u8>>,
+    AbortOnDropHandle<Result<Duration, E>>,
+);
+
+async fn forward(parts: &Parts, data: &[u8]) -> Result<(), ()> {
+    for slice in data.chunks(64 * 1024) {
+        parts.send(slice.to_vec()).await.map_err(|_| ())?;
     }
+    Ok(())
 }
 
 /// Clamp a chunk range to the last byte of the requested body.
@@ -580,7 +682,7 @@ type RangeJob<E, B = Vec<u8>> = (
 /// read-ahead memory window allow.
 #[allow(clippy::too_many_arguments)]
 fn top_up_chunks<C, F, Fut, E>(
-    pending: &mut VecDeque<RangeJob<E>>,
+    pending: &mut VecDeque<Pipe<E>>,
     window: &mut ReadaheadWindow,
     controller: &BandwidthController,
     tuning: StreamingTuning,
@@ -592,22 +694,32 @@ fn top_up_chunks<C, F, Fut, E>(
     fetch: F,
 ) where
     C: Clone + Send + 'static,
-    F: Fn(C, u64, u64) -> Fut,
-    Fut: std::future::Future<Output = Result<(Vec<u8>, std::time::Duration), E>> + Send + 'static,
+    F: Fn(C, u64, u64, Parts) -> Fut,
+    Fut: std::future::Future<Output = Result<Duration, E>> + Send + 'static,
     E: Send + 'static,
 {
     let target = controller.target_inflight(tuning.max_inflight);
     while *unscheduled > 0 {
-        let len = (*unscheduled).min(chunk);
+        let len = (*unscheduled).min(controller.range_bytes(chunk));
         let start = *schedule_cursor;
         let chunk_last = chunk_end(end, start, len);
         let len = chunk_last.saturating_sub(start).saturating_add(1);
-        if len == 0 || !window.can_schedule(len, target) {
+        if len == 0 || !window.claim(len, target) {
             break;
         }
-        let handle = tokio::spawn(fetch(context.clone(), start, chunk_last));
-        window.scheduled(len);
-        pending.push_back((start, len, AbortOnDropHandle::new(handle)));
+        // A fixed frame count throttles read-ahead when the transport
+        // delivers small TLS records. The window already reserves the full
+        // validated byte range. Limit additional tiny-frame overhead to
+        // one queue entry per KiB, allocated lazily by tokio.
+        let slots = len.div_ceil(1024).clamp(16, 16384) as usize;
+        let (parts, receiver) = tokio::sync::mpsc::channel(slots);
+        let handle = tokio::spawn(stream_metrics::inherit(fetch(
+            context.clone(),
+            start,
+            chunk_last,
+            parts,
+        )));
+        pending.push_back((start, len, receiver, AbortOnDropHandle::new(handle)));
         *schedule_cursor = chunk_last.saturating_add(1);
         *unscheduled = unscheduled.saturating_sub(len);
     }
@@ -617,7 +729,7 @@ fn top_up_chunks<C, F, Fut, E>(
 #[allow(clippy::too_many_arguments)]
 async fn drive_prefetch<C, F, Fut, E>(
     socket: &mut OwnedWriteHalf,
-    pending: &mut VecDeque<RangeJob<E>>,
+    pending: &mut VecDeque<Pipe<E>>,
     window: &mut ReadaheadWindow,
     controller: &mut BandwidthController,
     tuning: StreamingTuning,
@@ -627,15 +739,19 @@ async fn drive_prefetch<C, F, Fut, E>(
     unscheduled: &mut u64,
     context: &C,
     recording: Option<(&PlaybackCache, &LocalMediaServer)>,
+    history: Option<&rewind::History>,
     fetch: F,
 ) -> std::io::Result<()>
 where
     C: Clone + Send + 'static,
-    F: Fn(C, u64, u64) -> Fut,
-    Fut: std::future::Future<Output = Result<(Vec<u8>, std::time::Duration), E>> + Send + 'static,
+    F: Fn(C, u64, u64, Parts) -> Fut,
+    Fut: std::future::Future<Output = Result<Duration, E>> + Send + 'static,
     E: std::fmt::Display + Send + 'static,
 {
     loop {
+        if pending.is_empty() && *unscheduled > 0 {
+            window.ensure_slot().await;
+        }
         top_up_chunks(
             pending,
             window,
@@ -648,32 +764,41 @@ where
             context,
             &fetch,
         );
-        let Some((start, len, handle)) = pending.pop_front() else {
+        let Some((start, len, mut parts, handle)) = pending.pop_front() else {
             break;
         };
+        let mut written = 0;
+        let mut drain = Duration::ZERO;
+        while let Some(bytes) = parts.recv().await {
+            if written + bytes.len() as u64 > len {
+                return Err(std::io::Error::other("oversized provider range"));
+            }
+            let began = Instant::now();
+            socket.write_all(&bytes).await?;
+            drain += began.elapsed();
+            if let Some(history) = history {
+                history.record(start + written, &bytes);
+            }
+            if let Some((cache, server)) = recording {
+                cache.record(server, start + written, &bytes);
+            }
+            written += bytes.len() as u64;
+        }
         let outcome = handle.await;
         window.completed(len);
         match outcome {
-            Ok(Ok((bytes, elapsed))) => {
-                if bytes.len() as u64 != len {
+            Ok(Ok(elapsed)) => {
+                if written != len {
                     tracing::warn!(
                         expected = len,
-                        received = bytes.len(),
+                        received = written,
                         "media provider returned a short range"
                     );
                     abort_pending(pending);
                     break;
                 }
-                controller.observe_fetch(bytes.len() as u64, elapsed);
-                if let Some((cache, server)) = recording {
-                    cache.record(server, start, &bytes).await;
-                }
-                let began = Instant::now();
-                if let Err(error) = socket.write_all(&bytes).await {
-                    abort_pending(pending);
-                    return Err(error);
-                }
-                controller.observe_playback(bytes.len() as u64, began.elapsed());
+                controller.observe_fetch(len, elapsed);
+                controller.observe_playback(len, drain);
             }
             Ok(Err(error)) => {
                 tracing::warn!(%error, start, "media provider range failed while prefetching");
@@ -780,28 +905,32 @@ async fn serve_file(
     Ok(())
 }
 
-/// Fetch one bounded MEGA range into memory for the read-ahead queue. The
-/// reader decrypts AES-CTR blocks with the range's keystream offset, so any
-/// bounded range is self-contained and several can run concurrently.
+/// Pipe decrypted bytes in order, resuming one interrupted range from
+/// the first byte that has not been passed to the decoder.
 async fn read_mega_range(
     stream: Arc<crate::infra::providers::mega::MegaStream>,
-    start: u64,
+    mut start: u64,
     end: u64,
-) -> AppResult<(Vec<u8>, std::time::Duration)> {
+    parts: Parts,
+) -> AppResult<Duration> {
     let began = Instant::now();
-    let mut reader = stream.open(start, end).await?;
-    let expected = end.saturating_sub(start).saturating_add(1);
-    let mut bytes = Vec::with_capacity(expected.min(64 * MIB) as usize);
-    while let Some(chunk) = reader.next_chunk().await? {
-        bytes.extend_from_slice(&chunk);
-        if bytes.len() as u64 > expected {
-            return Err(AppError::Network("MEGA returned an oversized range".into()));
+    for attempt in 0..=1 {
+        let mut reader = stream.open(start, end).await?;
+        loop {
+            match reader.next_chunk().await {
+                Ok(Some(chunk)) => {
+                    forward(&parts, &chunk)
+                        .await
+                        .map_err(|_| AppError::Cancelled)?;
+                    start += chunk.len() as u64;
+                }
+                Ok(None) => return Ok(began.elapsed()),
+                Err(_) if attempt == 0 => break,
+                Err(error) => return Err(error),
+            }
         }
     }
-    if bytes.len() as u64 != expected {
-        return Err(AppError::Network("MEGA returned a short range".into()));
-    }
-    Ok((bytes, began.elapsed()))
+    Err(AppError::Unavailable("MEGA range unavailable".into()))
 }
 
 async fn serve_mega(
@@ -809,7 +938,7 @@ async fn serve_mega(
     request: String,
     method: &str,
     stream: Arc<crate::infra::providers::mega::MegaStream>,
-    priority: Arc<PlaybackPriority>,
+    server: LocalMediaServer,
     buffer: Arc<AtomicU8>,
 ) -> std::io::Result<()> {
     let length = stream.file.size;
@@ -836,7 +965,7 @@ async fn serve_mega(
     // expired link or MEGA error still produces a real HTTP error instead of a
     // truncated 200. Following ranges are prefetched in parallel while this
     // one is delivered.
-    let _lease = (has_body && is_media_stream(content_type)).then(|| priority.begin());
+    let _lease = (has_body && is_media_stream(content_type)).then(|| server.priority.begin());
     let mut reader = if has_body {
         let first_end = chunk_end(prepared.end, prepared.start, chunk);
         match stream.open(prepared.start, first_end).await {
@@ -866,14 +995,16 @@ async fn serve_mega(
     };
 
     let first_len = prepared.body_length.min(chunk);
+    let history = server.rewind.for_registration(&buffer);
     let mut controller = BandwidthController::with_buffer(buffer);
-    let mut window = ReadaheadWindow::new(tuning);
+    let mut window = ReadaheadWindow::new(tuning).sharing(&server.budget);
     let mut pending = VecDeque::new();
     let mut schedule_cursor = prepared.start.saturating_add(first_len);
     let mut unscheduled = prepared.body_length.saturating_sub(first_len);
 
     let first_began = Instant::now();
     let mut first_written = 0u64;
+    let mut resumed = false;
     loop {
         match reader.next_chunk().await {
             Ok(Some(data)) => {
@@ -881,6 +1012,7 @@ async fn serve_mega(
                     abort_pending(&mut pending);
                     return Err(error);
                 }
+                history.record(prepared.start + first_written, &data);
                 let before = first_written;
                 first_written += data.len() as u64;
                 if before < STARTUP_BYTES && first_written >= STARTUP_BYTES {
@@ -899,6 +1031,19 @@ async fn serve_mega(
                 }
             }
             Ok(None) => break,
+            Err(_) if !resumed && first_written < first_len => {
+                resumed = true;
+                match stream
+                    .open(
+                        prepared.start + first_written,
+                        prepared.start + first_len - 1,
+                    )
+                    .await
+                {
+                    Ok(next) => *reader = next,
+                    Err(_) => return Ok(()),
+                }
+            }
             Err(error) => {
                 tracing::warn!(%error, "MEGA media stream ended early");
                 abort_pending(&mut pending);
@@ -926,6 +1071,7 @@ async fn serve_mega(
         &mut unscheduled,
         &stream,
         None,
+        Some(&history),
         read_mega_range,
     )
     .await
@@ -1027,7 +1173,8 @@ async fn serve_proton(
 
     let tuning = StreamingTuning::current();
     let blocks_per_group = proton_blocks_per_group(tuning);
-    let mut window = ReadaheadWindow::new(tuning);
+    let mut window = ReadaheadWindow::new(tuning).sharing(&server.budget);
+    let history = server.rewind.for_registration(&buffer);
     let mut controller = BandwidthController::with_buffer(buffer);
     let mut pending: VecDeque<RangeJob<AppError, Arc<Vec<u8>>>> = VecDeque::new();
     let mut cursor = start;
@@ -1041,6 +1188,9 @@ async fn serve_proton(
         } else {
             controller.target_inflight(tuning.max_inflight)
         };
+        if pending.is_empty() {
+            window.ensure_slot().await;
+        }
         while next_block < block_count {
             let group_start = offsets[next_block];
             if group_start >= stream_end {
@@ -1049,25 +1199,23 @@ async fn serve_proton(
             let remaining_blocks = block_count - next_block;
             let count = proton_group_size(first_group, remaining_blocks, blocks_per_group);
             let group_len = offsets[next_block + count].saturating_sub(group_start);
-            if group_len == 0 || !window.can_schedule(group_len, target) {
+            if group_len == 0 || !window.claim(group_len, target) {
                 break;
             }
             let fetch_stream = stream.clone();
             let startup = server.proton_startup.clone();
             let revision = reader.clone();
-            let handle = tokio::spawn(async move {
+            let handle = tokio::spawn(stream_metrics::inherit(async move {
                 let began = Instant::now();
-                startup_block::read(
-                    &startup,
-                    &revision,
-                    group_start,
-                    group_len,
-                    fetch_stream.read_at(group_start, group_len),
-                )
+                startup_block::read(&startup, &revision, group_start, group_len, async {
+                    let bytes = fetch_stream.read_at(group_start, group_len).await?;
+                    stream_metrics::received(bytes.len());
+                    Ok(bytes)
+                })
                 .await
                 .map(|bytes| (bytes, began.elapsed()))
-            });
-            window.scheduled(group_len);
+            }));
+
             pending.push_back((group_start, group_len, AbortOnDropHandle::new(handle)));
             next_block += count;
             first_group = false;
@@ -1102,6 +1250,7 @@ async fn serve_proton(
                         return Err(error);
                     }
                     controller.observe_playback((to - from) as u64, began.elapsed());
+                    history.record(cursor, &chunk[from..to]);
                     cursor = group_start.saturating_add(to as u64);
                 } else {
                     cursor = cursor.max(group_last);
@@ -1300,6 +1449,7 @@ pub(crate) async fn read_remote_range(
     while (bytes.len() as u64) < expected {
         match tokio::time::timeout(Duration::from_secs(60), response.chunk()).await {
             Ok(Ok(Some(chunk))) => {
+                stream_metrics::received(chunk.len());
                 let offset = skip.min(chunk.len() as u64);
                 skip -= offset;
                 let available = &chunk[offset as usize..];
@@ -1320,11 +1470,12 @@ async fn serve_remote(
     mut socket: OwnedWriteHalf,
     request: String,
     method: &str,
-    source: Arc<RemoteSource>,
+    session: Arc<RemoteSession>,
     server: LocalMediaServer,
     buffer: Arc<AtomicU8>,
     cache: Option<PlaybackCache>,
 ) -> std::io::Result<()> {
+    let source = session.original.clone();
     let length = source.size;
     let etag = source.etag.as_str();
     let prepared = match prepare_range(&request, length, etag) {
@@ -1366,6 +1517,7 @@ async fn serve_remote(
     }
 
     let _lease = is_media_stream(&source.content_type).then(|| server.priority.begin());
+    let history = server.rewind.for_registration(&buffer);
     let media = is_media_stream(&source.content_type);
     let prefix = server
         .probe
@@ -1397,9 +1549,24 @@ async fn serve_remote(
             .await?;
             let slice = &bytes[*offset..*offset + reused as usize];
             if let Some(writer) = &cache {
-                writer.record(&server, start, slice).await;
+                writer.record(&server, start, slice);
             }
             return socket.write_all(slice).await;
+        }
+    }
+    if let Some(writer) = &cache {
+        if let Some(file) = writer.replay(start, end).await {
+            write_media_headers(
+                &mut socket,
+                prepared.status,
+                &source.content_type,
+                body_length,
+                etag,
+                prepared.range,
+            )
+            .await?;
+            tokio::io::copy(&mut file.take(body_length), &mut socket).await?;
+            return Ok(());
         }
     }
     if let Some(cursor) = Sequential::take(&server.sequential, &source, start, end) {
@@ -1440,7 +1607,7 @@ async fn serve_remote(
             .await?;
             let slice = &bytes[(start - base) as usize..=(end - base) as usize];
             if let Some(writer) = &cache {
-                writer.record(&server, start, slice).await;
+                writer.record(&server, start, slice);
             }
             return socket.write_all(slice).await;
         }
@@ -1457,9 +1624,9 @@ async fn serve_remote(
     // Skip cached bytes only on validated 206 responses. A 200 still
     // follows the original sequential path from the requested offset.
     let cursor = start + reused;
-    let response = match open_remote_range(&source, cursor, upstream_end(cursor)).await {
+    let response = match session.open(cursor, upstream_end(cursor)).await {
         Ok(response) => response,
-        Err(RemoteOpenError::Timeout) => {
+        Err(RemoteChunkError::Open(RemoteOpenError::Timeout)) => {
             return respond_status(
                 &mut socket,
                 "504 Gateway Timeout",
@@ -1467,7 +1634,10 @@ async fn serve_remote(
             )
             .await
         }
-        Err(RemoteOpenError::Unavailable) => {
+        Err(RemoteChunkError::Status(reqwest::StatusCode::RANGE_NOT_SATISFIABLE)) => {
+            return respond_range_not_satisfiable(&mut socket, length).await
+        }
+        Err(_) => {
             return respond_status(
                 &mut socket,
                 "502 Bad Gateway",
@@ -1477,25 +1647,6 @@ async fn serve_remote(
         }
     };
     let upstream_status = response.status();
-    if upstream_status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
-        let response = format!(
-            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{length}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        );
-        return socket.write_all(response.as_bytes()).await;
-    }
-    if !upstream_status.is_success() && upstream_status != reqwest::StatusCode::PARTIAL_CONTENT {
-        tracing::warn!(
-            status = upstream_status.as_u16(),
-            "remote media provider rejected the range"
-        );
-        return respond_status(
-            &mut socket,
-            "502 Bad Gateway",
-            "media provider did not return the file",
-        )
-        .await;
-    }
-
     let mut response = response;
     let upstream_content_type = response
         .headers()
@@ -1506,6 +1657,7 @@ async fn serve_remote(
         .to_ascii_lowercase();
     if upstream_content_type == "text/html" || upstream_content_type == "application/xhtml+xml" {
         let quota = html_body_is_quota(&mut response).await;
+        stream_metrics::issue(if quota { 509 } else { 410 });
         tracing::warn!(
             content_type = %upstream_content_type,
             quota,
@@ -1562,7 +1714,11 @@ async fn serve_remote(
     .await?;
 
     if !chunked {
-        return Sequential::new(&source, response)
+        stream_metrics::issue(200);
+        if let Some(writer) = &cache {
+            writer.sequential();
+        }
+        return Sequential::new(&source, response, history)
             .serve(&mut socket, &server, cache.as_ref(), start, end)
             .await;
     }
@@ -1570,7 +1726,7 @@ async fn serve_remote(
     if let Some((bytes, offset)) = prefix {
         let slice = &bytes[offset..offset + reused as usize];
         if let Some(writer) = &cache {
-            writer.record(&server, start, slice).await;
+            writer.record(&server, start, slice);
         }
         socket.write_all(slice).await?;
     }
@@ -1578,38 +1734,59 @@ async fn serve_remote(
     let body_length = body_length - reused;
     let first_len = body_length.min(chunk);
     let mut controller = BandwidthController::with_buffer(buffer);
-    let mut window = ReadaheadWindow::new(tuning);
-    let mut pending: VecDeque<RangeJob<RemoteChunkError>> = VecDeque::new();
+    let mut window = ReadaheadWindow::new(tuning).sharing(&server.budget);
+    let mut pending: VecDeque<Pipe<RemoteChunkError>> = VecDeque::new();
     let mut schedule_cursor = start.saturating_add(first_len);
     let mut unscheduled = body_length.saturating_sub(first_len);
 
     let first_began = Instant::now();
     let mut probe = media.then(Vec::new);
-    let first_written = stream_remote_body(
-        &mut socket,
+    let mut body = RemoteBody::new(
         response,
         start.saturating_sub(upstream_start),
-        first_len,
         start,
-        recording,
-        probe.as_mut(),
-        || {
-            top_up_chunks(
-                &mut pending,
-                &mut window,
-                &controller,
-                tuning,
-                chunk,
-                end,
-                &mut schedule_cursor,
-                &mut unscheduled,
-                &source,
-                read_remote_range,
-            )
-        },
-    )
-    .await
-    .inspect_err(|_| abort_pending(&mut pending))?;
+        start + first_len - 1,
+    );
+    let mut first_written = 0;
+    loop {
+        match body.next(&session).await {
+            Ok(Some(data)) => {
+                socket.write_all(&data).await?;
+                let offset = start + first_written;
+                if media {
+                    history.record(offset, &data);
+                }
+                if let Some(writer) = &cache {
+                    writer.record(&server, offset, &data);
+                }
+                if let Some(probe) = probe.as_mut() {
+                    let keep = data.len().min(PROBE_LIMIT as usize - probe.len());
+                    probe.extend_from_slice(&data[..keep]);
+                }
+                let before = first_written;
+                first_written += data.len() as u64;
+                if before < STARTUP_BYTES && first_written >= STARTUP_BYTES {
+                    top_up_chunks(
+                        &mut pending,
+                        &mut window,
+                        &controller,
+                        tuning,
+                        chunk,
+                        end,
+                        &mut schedule_cursor,
+                        &mut unscheduled,
+                        &session,
+                        pipe_remote,
+                    );
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                tracing::warn!(%error,"provider range interrupted");
+                break;
+            }
+        }
+    }
     if let Some(bytes) = probe.filter(|v| !v.is_empty() && first_written == first_len) {
         server.remember_range(&source, start, bytes);
     }
@@ -1631,77 +1808,12 @@ async fn serve_remote(
         end,
         &mut schedule_cursor,
         &mut unscheduled,
-        &source,
+        &session,
         recording,
-        read_remote_range,
+        media.then_some(&history),
+        pipe_remote,
     )
     .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn stream_remote_body(
-    socket: &mut OwnedWriteHalf,
-    mut response: reqwest::Response,
-    mut skip: u64,
-    mut remaining: u64,
-    start: u64,
-    recording: Option<(&PlaybackCache, &LocalMediaServer)>,
-    mut probe: Option<&mut Vec<u8>>,
-    on_startup: impl FnOnce(),
-) -> std::io::Result<u64> {
-    let mut on_startup = Some(on_startup);
-    let requested = remaining;
-    while remaining > 0 {
-        let chunk = match tokio::time::timeout(Duration::from_secs(60), response.chunk()).await {
-            Ok(Ok(Some(chunk))) => chunk,
-            Ok(Ok(None)) => break,
-            Ok(Err(error)) => {
-                // Raw reqwest errors embed the full request URL, which can
-                // carry an expiring provider signature. Log the sanitized
-                // form only.
-                tracing::warn!(
-                    error = %crate::shared::security::network_error_message(&error),
-                    "remote media stream was interrupted"
-                );
-                break;
-            }
-            Err(_) => {
-                tracing::warn!("remote media stream timed out");
-                break;
-            }
-        };
-        let mut offset = 0usize;
-        if skip > 0 {
-            if chunk.len() as u64 <= skip {
-                skip -= chunk.len() as u64;
-                continue;
-            }
-            offset = skip as usize;
-            skip = 0;
-        }
-        let available = &chunk[offset..];
-        let take = available.len().min(remaining as usize);
-        if let Some((cache, server)) = recording {
-            cache
-                .record(server, start + (requested - remaining), &available[..take])
-                .await;
-        }
-        socket.write_all(&available[..take]).await?;
-        if let Some(bytes) = probe.as_mut() {
-            let keep = take.min(PROBE_LIMIT as usize - bytes.len());
-            bytes.extend_from_slice(&available[..keep]);
-        }
-        remaining -= take as u64;
-        if requested - remaining >= STARTUP_BYTES {
-            if let Some(start_prefetch) = on_startup.take() {
-                start_prefetch();
-            }
-        }
-        if take < available.len() {
-            break;
-        }
-    }
-    Ok(requested - remaining)
 }
 
 fn safe_header_value<'a>(value: &'a str, fallback: &'a str) -> &'a str {
@@ -2571,7 +2683,7 @@ mod tests {
             barrier: tokio::sync::Barrier::new(2),
             data: data.clone(),
         });
-        let fetch = |ctx: Arc<FakeFetchState>, start: u64, end: u64| async move {
+        let fetch = |ctx: Arc<FakeFetchState>, start: u64, end: u64, parts: Parts| async move {
             let now = ctx.active.fetch_add(1, AtomicOrdering::SeqCst) + 1;
             ctx.max_active.fetch_max(now, AtomicOrdering::SeqCst);
             if ctx.started.fetch_add(1, AtomicOrdering::SeqCst) < 2 {
@@ -2580,7 +2692,8 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
             ctx.active.fetch_sub(1, AtomicOrdering::SeqCst);
             let bytes = ctx.data[start as usize..=end as usize].to_vec();
-            Ok::<(Vec<u8>, Duration), String>((bytes, Duration::from_millis(1)))
+            parts.send(bytes).await.unwrap();
+            Ok::<Duration, String>(Duration::from_millis(1))
         };
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2613,6 +2726,7 @@ mod tests {
                 &mut cursor,
                 &mut unscheduled,
                 &state,
+                None,
                 None,
                 fetch,
             ),
@@ -2901,3 +3015,9 @@ mod tests {
         assert_eq!(images, image_body.len());
     }
 }
+
+#[cfg(test)]
+mod cloud_bench;
+
+#[cfg(test)]
+mod cloud_tests;

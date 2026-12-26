@@ -1,3 +1,4 @@
+import { contiguousEnd } from "./useStreamHealth";
 import { useCallback, useEffect, type RefObject } from "react";
 import type { QueueItem } from "../../../shared/types";
 import { api } from "../../../shared/api";
@@ -89,6 +90,7 @@ export function usePlaybackProgress({
   const saveProgress = useCallback(() => {
     if (!progressKey || !item || loadedItemRef.current !== item.id) return;
     const video = videoRef.current;
+    if (video?.seeking) return;
     const state = usePlayerStore.getState();
     const position =
       video && Number.isFinite(video.currentTime)
@@ -137,19 +139,20 @@ export function usePlaybackProgress({
   const onTimeUpdate = useCallback(() => {
     const video = videoRef.current;
     if (!video || loadedItemRef.current !== item?.id) return;
+    if (video.seeking) return;
     setPosition(video.currentTime, video.duration);
-  }, [item?.id, loadedItemRef, setPosition, videoRef]);
+    setBuffered(contiguousEnd(video));
+  }, [item?.id, loadedItemRef, setPosition, setBuffered, videoRef]);
 
   const onProgress = useCallback(() => {
     const video = videoRef.current;
     if (
       video &&
-      loadedItemRef.current === item?.id &&
-      video.buffered.length > 0
+      item && loadedItemRef.current === item.id
     ) {
-      setBuffered(video.buffered.end(video.buffered.length - 1));
+      setBuffered(contiguousEnd(video));
     }
-  }, [item?.id, loadedItemRef, setBuffered, videoRef]);
+  }, [item, loadedItemRef, setBuffered, videoRef]);
 
   return { saveProgress, onTimeUpdate, onProgress };
 }

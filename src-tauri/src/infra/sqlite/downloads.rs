@@ -1,8 +1,10 @@
 use super::{map_download, Db};
 use crate::shared::error::AppResult;
-use crate::shared::models::{now_ts, DownloadRecord};
+use crate::shared::models::{now_ts, BlockedCreator, DownloadFilter, DownloadRecord};
 use rusqlite::{params, OptionalExtension};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+
+type HistoryRows = (Vec<DownloadRecord>, BTreeMap<String, u32>, u32);
 
 const DOWNLOAD_COLUMNS: &str = "d.id, d.url, d.file_path, d.file_name, d.media_kind, d.title,
     d.creator_name, d.service, d.creator_id, d.post_id, d.playlist_id,
@@ -74,25 +76,112 @@ impl Db {
     /// Put a finished/failed download back into the queue, keeping its id and
     /// metadata so the UI can retry it without creating a duplicate record.
     pub fn reset_download(&self, record: &DownloadRecord) -> AppResult<()> {
+        self.requeue_download(record, None)
+    }
+
+    pub(crate) fn requeue_download(
+        &self,
+        record: &DownloadRecord,
+        damaged_path: Option<&str>,
+    ) -> AppResult<()> {
         self.with_conn(|conn| {
             let changed = conn.execute(
                 "UPDATE downloads SET url = ?2, file_path = ?3, file_name = ?4,
                     thumbnail_url = ?5, total_bytes = NULL, downloaded_bytes = 0,
                     status = 'queued', error = NULL, updated_at = ?6
-                 WHERE id = ?1 AND status IN ('failed', 'cancelled', 'paused')",
+                 WHERE id = ?1 AND ((?7 IS NULL AND status IN ('failed', 'cancelled', 'paused'))
+                     OR (status='completed' AND file_path=?7))",
                 params![
                     record.id,
                     record.url,
                     record.file_path,
                     record.file_name,
                     record.thumbnail_url,
-                    now_ts()
+                    now_ts(),
+                    damaged_path
                 ],
             )?;
             if changed != 1 {
                 return Err(crate::shared::error::AppError::Cancelled);
             }
             Ok(())
+        })
+    }
+
+    /// Page before resolving thumbnail subqueries or touching the filesystem.
+    /// Only fixed fragments are interpolated. Search punctuation stays literal.
+    pub(crate) fn download_history(
+        &self,
+        filter: &DownloadFilter,
+        blocked: &[BlockedCreator],
+    ) -> AppResult<HistoryRows> {
+        let order = match filter.sort.as_str() {
+            "oldest" => "d.created_at ASC, d.rowid ASC",
+            "largest" => "COALESCE(d.total_bytes,d.downloaded_bytes) DESC, d.created_at DESC, d.rowid DESC",
+            "name" => "COALESCE(NULLIF(d.title,''), d.file_name) COLLATE NOCASE, d.created_at DESC, d.rowid DESC",
+            _ => "d.created_at DESC, d.rowid DESC",
+        };
+        let excluded: Vec<_> = blocked
+            .iter()
+            .map(|entry| format!("{}:{}", entry.service, entry.id).to_lowercase())
+            .collect();
+        let excluded = serde_json::to_string(&excluded)
+            .map_err(|e| crate::shared::error::AppError::Internal(e.to_string()))?;
+        let visible = "(?1='[]' OR lower(d.service || ':' || d.creator_id) NOT IN (SELECT value FROM json_each(?1)))";
+        let conditions = format!("WHERE {visible}
+          AND (?2='all' OR d.status=?2 OR (?2='active' AND d.status IN ('queued','downloading')))
+          AND (?3='all' OR d.media_kind=?3 OR (?3='file' AND d.media_kind IN ('other','document')))
+          AND (?4='' OR instr(lower(d.title || ' ' || d.file_name || ' ' || d.creator_name),lower(?4))>0)");
+        self.with_conn(|conn| {
+            let mut counts = BTreeMap::new();
+            let mut grouped = conn.prepare(&format!(
+                "SELECT d.status, COUNT(*) FROM downloads d WHERE {visible} GROUP BY d.status"
+            ))?;
+            for row in grouped.query_map([&excluded], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
+            })? {
+                let (status, n) = row?;
+                let status = if matches!(status.as_str(), "queued" | "downloading") {
+                    "active".to_owned()
+                } else {
+                    status
+                };
+                *counts.entry(status).or_insert(0u32) += n;
+            }
+            counts.insert("all".to_owned(), counts.values().sum());
+            let total = if filter.media == "all" && filter.search.is_empty() {
+                counts.get(&filter.status).copied().unwrap_or(0)
+            } else {
+                conn.query_row(
+                    &format!("SELECT COUNT(*) FROM downloads d {conditions}"),
+                    params![excluded, filter.status, filter.media, filter.search],
+                    |row| row.get(0),
+                )?
+            };
+            let sql = download_query(&format!("{conditions} ORDER BY {order} LIMIT 80 OFFSET ?5"));
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt
+                .query_map(
+                    params![
+                        excluded,
+                        filter.status,
+                        filter.media,
+                        filter.search,
+                        filter.offset
+                    ],
+                    map_download,
+                )?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((rows, counts, total))
+        })
+    }
+
+    pub(crate) fn relink_download(&self, id: &str, previous: &str, path: &str) -> AppResult<bool> {
+        self.with_conn(|conn| {
+            Ok(conn.execute(
+            "UPDATE downloads SET file_path=?3 WHERE id=?1 AND file_path=?2 AND status='completed'
+              AND NOT EXISTS (SELECT 1 FROM downloads WHERE id<>?1 AND file_path=?3)",
+            params![id,previous,path])? == 1)
         })
     }
 
@@ -155,6 +244,7 @@ impl Db {
         })
     }
 
+    #[cfg(test)]
     pub fn set_download_path(&self, id: &str, file_path: &str) -> AppResult<()> {
         self.with_conn(|conn| {
             conn.execute(
@@ -224,4 +314,55 @@ impl Db {
     }
 
     /* ------------------------------ playback ------------------------------- */
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::models::{BlockedCreator, DownloadFilter};
+
+    #[test]
+    fn history_filters_before_paging_and_relinks_only_unclaimed_files() {
+        let db = Db::open_in_memory().unwrap();
+        for n in 0..85 {
+            db.insert_download(&DownloadRecord {
+                id: n.to_string(),
+                title: format!("Clip {n}%"),
+                media_kind: "video".into(),
+                status: if n == 2 { "downloading" } else { "completed" }.into(),
+                service: "patreon".into(),
+                creator_id: if n == 3 { "blocked" } else { "artist" }.into(),
+                file_path: format!("/{n}"),
+                created_at: n,
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        let blocked = [BlockedCreator {
+            service: "Patreon".into(),
+            id: "BLOCKED".into(),
+            name: String::new(),
+        }];
+        let mut filter = DownloadFilter {
+            status: "completed".into(),
+            media: "video".into(),
+            search: "CLIP".into(),
+            sort: "oldest".into(),
+            offset: 80,
+        };
+        let (rows, counts, total) = db.download_history(&filter, &blocked).unwrap();
+        assert_eq!(counts["active"], 1);
+        assert_eq!(counts["all"], 84);
+        assert_eq!(total, 83);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].id, "82");
+        filter.search = " 4%".into();
+        filter.offset = 0;
+        let (rows, _, total) = db.download_history(&filter, &blocked).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(rows[0].id, "4");
+        assert!(!db.relink_download("4", "/4", "/5").unwrap());
+        assert!(db.relink_download("4", "/4", "/new").unwrap());
+        assert!(!db.relink_download("4", "/4", "/stale").unwrap());
+    }
 }

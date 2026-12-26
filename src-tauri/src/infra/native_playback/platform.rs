@@ -11,7 +11,23 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 type Request = (Controls, oneshot::Sender<Option<Snapshot>>);
-static ACTIVE: Mutex<Option<(String, mpsc::Sender<Request>)>> = Mutex::new(None);
+struct Active {
+    key: String,
+    id: u64,
+    sender: mpsc::Sender<Request>,
+}
+static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+
+pub(super) async fn preview(key: &str) -> Option<String> {
+    let id = ACTIVE.lock().ok()?.as_ref().filter(|s| s.key == key)?.id;
+    driver::preview(id).await
+}
+
+pub(super) async fn tracks(key: &str, kind: i32, index: i32) -> Option<Vec<PlayerTrack>> {
+    let id = ACTIVE.lock().ok()?.as_ref().filter(|s| s.key == key)?.id;
+    driver::tracks(id, kind, index).await
+}
+
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 struct Session(u64);
@@ -39,8 +55,8 @@ pub(crate) async fn sync(id: &str, controls: Controls) -> AppResult<Option<Snaps
         .lock()
         .map_err(|_| disconnected())?
         .as_ref()
-        .filter(|(key, _)| key == id)
-        .map(|(_, tx)| tx.clone());
+        .filter(|s| s.key == id)
+        .map(|s| s.sender.clone());
     let Some(sender) = sender else {
         return Ok(None);
     };
@@ -61,14 +77,19 @@ pub(crate) async fn play(
     _speed: f64,
 ) -> AppResult<PlaybackResult> {
     let (tx, mut rx) = mpsc::channel(2);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
     {
         let mut active = ACTIVE.lock().map_err(|_| disconnected())?;
         if active.is_some() {
             return Err(disconnected());
         }
-        *active = Some((id.into(), tx));
+        *active = Some(Active {
+            key: id.into(),
+            id: number,
+            sender: tx,
+        });
     }
-    let session = Session(NEXT.fetch_add(1, Ordering::Relaxed));
+    let session = Session(number);
     let mut initial = Some(source.to_owned());
     let mut progress = position;
     let mut paused = false;

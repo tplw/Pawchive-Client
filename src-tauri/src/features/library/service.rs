@@ -63,19 +63,23 @@ impl LibraryService {
         let download_dir = self.state.download_dir();
         let db = Arc::clone(&self.state.db);
         let mut items = blocking(move || {
-            let mut items = db.list_playlist_items(playlist_id)?;
-            for item in &mut items {
+            let files = db.playlist_files(playlist_id)?;
+            let mut items = Vec::with_capacity(files.len());
+            for (mut item, expected) in files {
                 if let Some(local) = item.local_path.take() {
                     // App containers can move between installs on iOS. Prefer
                     // the current download folder when the recorded absolute
                     // path is stale, falling back to the original path if it
                     // still exists.
-                    item.local_path = crate::infra::downloads::locate_nonempty_download(
+                    item.local_path = crate::infra::downloads::checked_download(
                         &download_dir,
                         Path::new(&local),
+                        expected,
                     )
-                    .map(|found| found.path.to_string_lossy().to_string());
+                    .ok()
+                    .map(|found| found.to_string_lossy().to_string());
                 }
+                items.push(item);
             }
             Ok(items)
         })

@@ -4,12 +4,16 @@ import type {
   Announcement,
   MediaCacheUsage,
   NativeFailure,
+  PlayerTrack,
+  TrackChoice,
   NativeControls,
   NativeSnapshot,
   AccountState,
   Attachment,
   AppSettings,
   Comment,
+  DownloadFilter,
+  DownloadPage,
   DownloadRecord,
   CreatorDownloadRequest,
   CreatorDownloadResult,
@@ -380,6 +384,10 @@ export const api = {
   retryDownload: (id: string) => call<DownloadRecord>("retry_download", { id }),
   clearCompletedDownloads: () => call<number>("clear_completed_downloads"),
   clearAllDownloads: () => call<number>("clear_all_downloads"),
+  downloadHistory: (filter: DownloadFilter) =>
+    call<DownloadPage>("download_history", { filter }),
+  repairDownload: (id: string, path: string | null) =>
+    call<DownloadRecord>("repair_download", { id, path }),
   listDownloads: (offline = false, activeOnly = false) =>
     call<DownloadRecord[]>("list_downloads", { offline, activeOnly }),
   openDownloadsFolder: () => call<void>("open_downloads_folder"),
@@ -411,6 +419,9 @@ export const api = {
       onStart(requestId);
       return result;
     }),
+  nativePreview: (requestId: string) => call<string | null>("native_preview", { requestId }),
+  nativeTracks: (requestId: string, choice?: TrackChoice) =>
+    call<PlayerTrack[]>("native_tracks", {requestId, choice}),
   syncNative: (requestId: string, controls: NativeControls) =>
     call<NativeSnapshot | null>("sync_native", { requestId, controls }),
   resolveMedia: (url: string, refresh = false, signal?: AbortSignal, cachePlayback = false, prime = false) =>
@@ -430,6 +441,7 @@ export const api = {
     call<string | null>("get_cached_media_url", { url }),
   cacheMedia: (url: string, requestId?: string) =>
     call<string>("cache_media", { url, requestId }),
+  streamStats: (url: string) => call<[number, number] | null>("stream_stats", { url }),
   reportMediaBuffer: (url: string, seconds: number) => call<void>("report_media_buffer", { url, seconds }),
   setActiveMedia: (urls: string[]) => call<void>("set_active_media", { urls }),
   mediaCacheUsage: () => call<MediaCacheUsage>("media_cache_usage"),

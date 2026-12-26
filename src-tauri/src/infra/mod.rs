@@ -10,6 +10,7 @@ pub(crate) mod provider_passwords;
 pub(crate) mod providers;
 pub(crate) mod settings_bundle;
 pub(crate) mod sqlite;
+pub(crate) mod stream_metrics;
 pub(crate) mod streaming;
 pub(crate) mod transcode;
 pub(crate) mod transfer;

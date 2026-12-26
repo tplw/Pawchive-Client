@@ -39,6 +39,23 @@ Pawchive samples the growth of playable media over wall time and adjusts
 the target for playback speed and delivery rate. The preference ranges
 from 6 to 30 seconds on macOS and 6 to 16 seconds on iOS.
 
+## Seeking, tracks and mobile controls
+
+Dragging the timeline changes the preview. Releasing commits one seek.
+Keyboard seeks remain immediate. Where the decoder exposes frames, the
+player keeps up to 48 thumbnails in memory sampled about five seconds
+apart. Unvisited times and MFPlay on Windows show the timestamp alone.
+Preview sampling never opens a second stream.
+
+In the expanded mobile player, double-tap a side to skip by the configured
+interval, swipe horizontally to seek, or swipe vertically on the right
+to adjust volume. Lock the controls to prevent accidental input.
+
+The track menu lists the audio and caption options exposed by the engine.
+Windows MFPlay only exposes audio choices. External UTF-8 SRT and WebVTT
+files up to 5 MiB are rendered as plain text in the expanded player for
+the selected item. They do not travel into a system PiP window.
+
 ## Playback diagnostics
 
 Turn on **Settings → Player → Playback statistics** to see the expanded
@@ -47,6 +64,10 @@ of buffered playback at the current speed. Native playback reports the codec
 and estimated track rates when available. Otherwise Pawchive estimates
 average bitrate from known file size and duration. A dash means there is
 insufficient information. The engine label does not imply hardware decoding.
+The display includes measured provider traffic on loopback streams and
+dropped frames when the WebView supplies the counter. Network throughput
+is sampled in bursts and can fall to zero when the player has enough data.
+Only the contiguous range at the current playhead counts as buffered.
 
 Open **Settings → Player → Playback troubleshooting report** after an error
 or automatic fallback. Only the latest failure is kept in memory. The report
@@ -170,6 +191,13 @@ movie to read its index. The loopback server shares the last 256 KiB of
 a remote stream for up to 15 seconds. It keeps one such window in memory
 and falls back to the requested range if the larger read fails.
 
+WebView playback that makes no progress for 20 seconds refreshes its
+source once. A repeated stall stops with an actionable message. A known
+missing file, quota or rate limit skips that automatic retry. Native
+mode can renew a failed loopback stream once. Automatic retains the
+WebView fallback. A server restart refreshes active loopback addresses
+without changing pause state.
+
 ## Consequences
 
 - Playback is streamed; the backend never downloads a whole media file into
@@ -178,8 +206,6 @@ and falls back to the requested range if the larger read fails.
   `206 Partial Content` and the expected `Content-Range` when testing.
 - The player exposes clear buffering and unsupported-codec errors, plus a
   retry action.
-- Subtitles are limited to user-selected `.srt`/`.vtt` files, converted to
-  WebVTT in Rust and attached as a local blob track.
 - Source failures follow the ordered recovery policy above; each fallback is
   tried once per item and the playback position is preserved.
 - Expand/collapse, speed, volume, mute, queue and previous/next attachment are
@@ -223,7 +249,7 @@ The HTTP proxy keeps up to eight recent blocks of up to 512 KiB each.
 For 30 seconds, a seek on the same registration can reuse a contained
 range or fetch only the missing suffix after a cached prefix. A low buffer
 report triples the background transfer delay for up to ten seconds while
-playing. A healthy report ends that extra delay. Ending the last stream
+playing. The player renews the signal during prolonged stalls. A healthy report ends that extra delay. Ending the last stream
 wakes queued transfers immediately.
 
 ## Native picture-in-picture regression check
@@ -235,7 +261,7 @@ and resumes through AVPlayer, returns inline and waits for completion.
 ```bash
 xcrun clang -fobjc-arc scripts/test-native-picture.m -framework AppKit \
   -framework AVKit -framework AVFoundation -framework WebKit \
-  -framework CoreMedia -framework QuartzCore -o /tmp/paw-picture-check
+  -framework CoreImage -framework CoreVideo -framework CoreGraphics -framework CoreMedia -framework QuartzCore -o /tmp/paw-picture-check
 /tmp/paw-picture-check /absolute/path/to/clip.mp4
 ```
 

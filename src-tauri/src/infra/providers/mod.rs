@@ -3,6 +3,7 @@ mod inflight;
 pub(crate) mod mega;
 pub(crate) mod proton;
 pub(crate) mod remote;
+pub(crate) mod session;
 use serde::{Deserialize, Serialize};
 
 fn check_download_size(size: u64) -> crate::shared::error::AppResult<()> {

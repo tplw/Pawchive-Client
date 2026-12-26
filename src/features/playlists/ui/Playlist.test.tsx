@@ -98,6 +98,25 @@ describe("playlist page", () => {
     vi.mocked(api.downloadPlaylist).mockResolvedValue(0);
   });
 
+  it("limits mounted rows and local URL requests to the viewport", async () => {
+    const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(720);
+    const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(480);
+    try {
+      vi.mocked(api.listPlaylistItems).mockResolvedValue(
+        Array.from({ length: 100 }, (_, id) => ({
+          ...item(id, "Page " + id, "/tmp/" + id + ".jpg"), mediaKind: "image",
+        })),
+      );
+      wrapper(<div id="main-scroll"><PlaylistPage playlistId={5} /></div>);
+      await screen.findByText("Page 0");
+      expect(screen.queryByText("Page 99")).toBeNull();
+      expect(vi.mocked(api.localMediaUrl).mock.calls.length).toBeLessThan(24);
+    } finally {
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
+
   it("shows a downloaded check only for verified local files", async () => {
     wrapper(<PlaylistPage playlistId={5} />);
 

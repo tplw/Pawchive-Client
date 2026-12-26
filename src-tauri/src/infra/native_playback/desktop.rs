@@ -73,3 +73,91 @@ pub(super) fn stop(id: u64) {
         });
     }
 }
+
+pub(super) async fn tracks(id: u64, kind: i32, index: i32) -> Option<Vec<super::PlayerTrack>> {
+    extern "C" {
+        fn paw_tracks(
+            id: u64,
+            kind: i32,
+            index: i32,
+            add: extern "C" fn(*mut c_void, i32, i32, *const c_char, i32),
+            context: *mut c_void,
+        ) -> i32;
+    }
+    extern "C" fn add(
+        context: *mut c_void,
+        kind: i32,
+        index: i32,
+        label: *const c_char,
+        enabled: i32,
+    ) {
+        // SAFETY: the driver calls add synchronously on the UI thread with
+        // a NUL-terminated label and the original output vector pointer.
+        let tracks = unsafe { &mut *context.cast::<Vec<super::PlayerTrack>>() };
+        let label = unsafe { std::ffi::CStr::from_ptr(label) }
+            .to_string_lossy()
+            .into_owned();
+        tracks.push(super::PlayerTrack {
+            kind: if kind == 0 {
+                super::TrackKind::Audio
+            } else {
+                super::TrackKind::Subtitle
+            },
+            index,
+            label,
+            selected: enabled != 0,
+        });
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    APP.get()?
+        .run_on_main_thread(move || {
+            let mut result = Vec::new();
+            // SAFETY: the driver only accesses context during this call.
+            let ok =
+                unsafe { paw_tracks(id, kind, index, add, std::ptr::from_mut(&mut result).cast()) };
+            let _ = tx.send((ok != 0).then_some(result));
+        })
+        .ok()?;
+    rx.await.ok().flatten()
+}
+
+// MFPlay draws directly into an HWND and exposes no decoded pixel buffer.
+#[cfg(windows)]
+pub(super) async fn preview(_: u64) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn preview(id: u64) -> Option<String> {
+    extern "C" {
+        fn paw_preview(
+            id: u64,
+            copy: extern "C" fn(*mut c_void, *const u8, usize),
+            ctx: *mut c_void,
+        );
+    }
+    extern "C" fn copy(ctx: *mut c_void, bytes: *const u8, len: usize) {
+        use base64::Engine;
+        if !bytes.is_null() && len > 0 && len <= 128 * 1024 {
+            // SAFETY: the driver calls synchronously with a valid JPEG and the caller's slot.
+            unsafe {
+                *ctx.cast::<Option<String>>() = Some(
+                    base64::engine::general_purpose::STANDARD
+                        .encode(std::slice::from_raw_parts(bytes, len)),
+                );
+            }
+        }
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
+    APP.get()?
+        .run_on_main_thread(move || {
+            let mut result = None;
+            // SAFETY: the driver only accesses result during this call.
+            unsafe {
+                paw_preview(id, copy, std::ptr::from_mut(&mut result).cast());
+            }
+            let _ = tx.send(result);
+        })
+        .ok()?;
+    rx.await.ok().flatten()
+}

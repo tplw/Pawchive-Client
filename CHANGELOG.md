@@ -8,6 +8,10 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Choose available audio and subtitle tracks, or load a local SRT or WebVTT file in the expanded player.
+- Preview timestamps and recently decoded frames while dragging the timeline. On mobile, double-tap to skip, swipe to seek or adjust volume, and lock the controls.
+- See cloud provider problems, transfer speed and dropped frames when available. Downloads now identifies missing, incomplete, disconnected and inaccessible files and offers repair options.
+
 - Use native picture-in-picture for supported videos and experimental embedded playback on Android, Windows and Linux.
 - Show optional playback statistics in the expanded player and a copyable report of the latest playback failure in Player settings.
 - Show media cache usage, file count and temporary storage separately in Storage settings.
@@ -15,6 +19,9 @@ project follows [Semantic Versioning](https://semver.org/).
 - Choose Automatic, Native (Experimental), or WebView in Player settings. Native playback uses AVPlayer on macOS and iOS.
 
 ### Changed
+
+- Recover interrupted streams and expired links, adapt read-ahead to available bandwidth, and reuse recent media when rewinding. Playback takes priority over background transfers while buffering.
+- Load visible Home and playlist rows on demand, page download history, and update active transfers separately.
 
 - Play native video directly in Pawchive’s compact and expanded players on macOS and iOS.
 - Show cached previews during fast scrolling, prioritize visible images and share visibility observers across large galleries.

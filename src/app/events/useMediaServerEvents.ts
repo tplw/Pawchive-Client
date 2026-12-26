@@ -9,6 +9,7 @@ export function useMediaServerEvents() {
     let unlisten: (() => void) | undefined;
     void listen<string>("media-server://rebound", () => {
       clearLocalMediaUrlCache();
+      window.dispatchEvent(new Event("pawchive:rebound"));
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;

@@ -50,6 +50,8 @@ pub struct ReadaheadWindow {
     max_buffer_bytes: u64,
     inflight: usize,
     reserved: u64,
+    shared: Arc<tokio::sync::Semaphore>,
+    slots: Vec<tokio::sync::OwnedSemaphorePermit>,
 }
 
 impl ReadaheadWindow {
@@ -59,7 +61,38 @@ impl ReadaheadWindow {
             max_buffer_bytes: tuning.max_buffer_bytes.max(tuning.chunk_bytes),
             inflight: 0,
             reserved: 0,
+            shared: Arc::new(tokio::sync::Semaphore::new(tuning.max_inflight.max(1))),
+            slots: Vec::new(),
         }
+    }
+
+    pub fn sharing(mut self, shared: &Arc<tokio::sync::Semaphore>) -> Self {
+        self.shared = shared.clone();
+        self
+    }
+
+    /// Only wait when no earlier jobs are queued. Otherwise overlapping
+    /// requests could each block on the other's unconsumed data.
+    pub async fn ensure_slot(&mut self) {
+        if self.slots.is_empty() {
+            if let Ok(slot) = self.shared.clone().acquire_owned().await {
+                self.slots.push(slot);
+            }
+        }
+    }
+
+    pub fn claim(&mut self, bytes: u64, target: usize) -> bool {
+        if !self.can_schedule(bytes, target) {
+            return false;
+        }
+        if self.inflight == self.slots.len() {
+            let Ok(slot) = self.shared.clone().try_acquire_owned() else {
+                return false;
+            };
+            self.slots.push(slot);
+        }
+        self.scheduled(bytes);
+        true
     }
 
     /// Whether another chunk of `bytes` may be scheduled while the adaptive
@@ -77,6 +110,7 @@ impl ReadaheadWindow {
     }
 
     pub fn completed(&mut self, bytes: u64) {
+        self.slots.pop();
         self.inflight = self.inflight.saturating_sub(1);
         self.reserved = self.reserved.saturating_sub(bytes);
     }
@@ -139,6 +173,21 @@ impl BandwidthController {
             Some(previous) => previous * (1.0 - RATE_ALPHA) + sample * RATE_ALPHA,
             None => sample,
         });
+    }
+
+    /// Smaller requests when the decoder is starved or a connection is
+    /// slow. Target roughly two seconds of traffic per range.
+    pub fn range_bytes(&self, cap: u64) -> u64 {
+        let low = self
+            .buffer
+            .as_ref()
+            .is_some_and(|b| matches!(b.load(Ordering::Relaxed), 1..=4));
+        let target = self
+            .fetch_rate
+            .map(|rate| (rate * 2.0) as u64)
+            .unwrap_or(cap);
+        let target = (target / MIB).max(1).saturating_mul(MIB);
+        cap.min(if low { target.min(2 * MIB) } else { target })
     }
 
     /// How many upstream fetches should be in flight. Before both rates are
@@ -255,6 +304,31 @@ impl PlaybackPriority {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn concurrent_seeks_share_read_ahead_slots() {
+        let shared = Arc::new(tokio::sync::Semaphore::new(2));
+        let mut a = ReadaheadWindow::new(StreamingTuning::current()).sharing(&shared);
+        let mut b = ReadaheadWindow::new(StreamingTuning::current()).sharing(&shared);
+        assert!(a.claim(MIB, 2));
+        assert!(b.claim(MIB, 2));
+        assert!(!a.claim(MIB, 2));
+        drop(b);
+        assert!(a.claim(MIB, 2));
+        drop(a);
+        assert_eq!(shared.available_permits(), 2);
+    }
+
+    #[test]
+    fn shrink_ranges_when_buffer_is_low_or_provider_is_slow() {
+        let buffer = Arc::new(AtomicU8::new(2));
+        let mut controller = BandwidthController::with_buffer(buffer.clone());
+        assert_eq!(controller.range_bytes(16 * MIB), 2 * MIB);
+        buffer.store(21, Ordering::Relaxed);
+        assert_eq!(controller.range_bytes(16 * MIB), 16 * MIB);
+        controller.observe_fetch(MIB, Duration::from_secs(4));
+        assert_eq!(controller.range_bytes(16 * MIB), MIB);
+    }
 
     #[test]
     fn mobile_tuning_uses_smaller_budgets() {

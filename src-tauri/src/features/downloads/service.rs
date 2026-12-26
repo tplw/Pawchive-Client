@@ -1,12 +1,13 @@
 use crate::app::state::AppState;
 use crate::features::library::artwork::{self, Missing};
-use crate::infra::downloads::locate_download;
+use crate::infra::downloads::checked_download;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{
-    CreatorDownloadRequest, CreatorDownloadResult, DownloadRecord, DownloadRequest,
+    CreatorDownloadRequest, CreatorDownloadResult, DownloadFilter, DownloadPage, DownloadRecord,
+    DownloadRequest, DownloadRow, FileHealth,
 };
 use crate::shared::task::blocking;
-use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 use tauri::AppHandle;
 
@@ -118,61 +119,69 @@ impl DownloadService {
         crate::infra::downloads::clear_all(&self.state).await
     }
 
+    pub(crate) async fn repair(
+        &self,
+        app: &AppHandle,
+        id: &str,
+        path: Option<String>,
+    ) -> AppResult<DownloadRecord> {
+        crate::infra::downloads::retry_or_repair(&self.state, app, id, true, path).await
+    }
+
+    pub(crate) async fn history(
+        &self,
+        filter: DownloadFilter,
+        app: AppHandle,
+    ) -> AppResult<DownloadPage> {
+        let root = self.state.download_dir();
+        let blocked = self.state.settings().blocked_creators;
+        let db = Arc::clone(&self.state.db);
+        let page = blocking(move || {
+            let (rows, counts, total) = db.download_history(&filter, &blocked)?;
+            Ok(DownloadPage {
+                items: inspect_rows(&db, &root, rows)?,
+                counts,
+                total,
+            })
+        })
+        .await?;
+        self.schedule_artwork(app, &page.items);
+        Ok(page)
+    }
+
     pub(crate) async fn list(
         &self,
         offline: bool,
         active_only: bool,
         app: AppHandle,
-    ) -> AppResult<Vec<DownloadRecord>> {
-        if active_only && !offline {
-            let db = Arc::clone(&self.state.db);
-            return blocking(move || db.active_downloads()).await;
-        }
-        let download_dir = self.state.download_dir();
+    ) -> AppResult<Vec<DownloadRow>> {
+        let root = self.state.download_dir();
         let db = Arc::clone(&self.state.db);
-        let mut records = blocking(move || {
-            let mut records = db.list_downloads()?;
-            // Only completed files may be relocated. A failed/partial record
-            // can point at a missing file that was intentionally deleted; it
-            // must never be repointed at another creator's same-named file.
-            let mut referenced: HashSet<String> = records
-                .iter()
-                .map(|record| record.file_path.clone())
-                .collect();
-            for record in &mut records {
-                if record.status != "completed" {
-                    continue;
-                }
-                let original = std::path::Path::new(&record.file_path);
-                if let Some(found) = locate_download(&download_dir, original) {
-                    if !found.relocated {
-                        continue;
-                    }
-                    let path = found.path.to_string_lossy().to_string();
-                    // The candidate already belongs to another record. Keep
-                    // the original path so a later delete/retry cannot unlink
-                    // a different download.
-                    if !referenced.insert(path.clone()) {
-                        continue;
-                    }
-                    let _ = db.set_download_path(&record.id, &path);
-                    record.file_path = path;
-                }
+        let records = blocking(move || {
+            let mut records = if active_only && !offline {
+                db.active_downloads()?
+            } else {
+                db.list_downloads()?
+            };
+            if offline {
+                records.retain(|row| row.status == "completed");
             }
-            Ok(records)
+            inspect_rows(&db, &root, records)
         })
         .await?;
-
-        if offline {
-            records.retain(|row| row.status == "completed");
-            return Ok(records);
+        if !offline && !active_only {
+            self.schedule_artwork(app, &records);
         }
+        Ok(records)
+    }
+
+    fn schedule_artwork(&self, app: AppHandle, rows: &[DownloadRow]) {
         artwork::schedule(
             &self.state,
             Some(app),
             None,
-            records
-                .iter()
+            rows.iter()
+                .map(|row| &row.record)
                 .filter(|row| {
                     row.thumbnail_url.is_none()
                         && matches!(row.media_kind.as_str(), "audio" | "video")
@@ -184,13 +193,49 @@ impl DownloadService {
                     post: &row.post_id,
                 }),
         );
-        Ok(records)
     }
 
     pub(crate) fn open_folder(&self) -> AppResult<()> {
         let dir = self.state.download_dir();
-        std::fs::create_dir_all(&dir)?;
+        if dir == self.state.default_download_dir {
+            std::fs::create_dir_all(&dir)?;
+        } else if !dir.is_dir() {
+            return Err(crate::shared::error::AppError::Io(
+                "Reconnect your download drive or choose a folder in Settings.".into(),
+            ));
+        }
         tauri_plugin_opener::open_path(dir, None::<&str>)
             .map_err(|e| AppError::Io(format!("could not open downloads folder: {e}")))
     }
+}
+
+fn inspect_rows(
+    db: &crate::infra::sqlite::Db,
+    root: &Path,
+    rows: Vec<DownloadRecord>,
+) -> AppResult<Vec<DownloadRow>> {
+    rows.into_iter()
+        .map(|mut record| {
+            let mut file_health = None;
+            if record.status == "completed" {
+                let previous = Path::new(&record.file_path);
+                match checked_download(root, previous, record.expected_bytes()) {
+                    Ok(path) if path != previous => {
+                        let path = path.to_string_lossy().to_string();
+                        if db.relink_download(&record.id, &record.file_path, &path)? {
+                            record.file_path = path;
+                        } else {
+                            file_health = Some(FileHealth::Missing);
+                        }
+                    }
+                    Ok(_) => (),
+                    Err(health) => file_health = Some(health),
+                }
+            }
+            Ok(DownloadRow {
+                record,
+                file_health,
+            })
+        })
+        .collect()
 }

@@ -13,9 +13,10 @@ use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{
     AccountState, Announcement, AppSettings, Attachment, Comment, CreatorDownloadRequest,
     CreatorDownloadResult, CreatorFilterSnapshot, CreatorIndexStatus, CreatorPage, CreatorProfile,
-    CreatorSummary, DownloadRecord, DownloadRequest, FavoriteCreatorSnapshot, LibraryBackup,
-    LibraryRestored, PlaybackProgress, Playlist, PlaylistItem, PostDetail, PostPage, PostSummary,
-    Revision, ScheduleBackup, SearchPage, SettingsBundle,
+    CreatorSummary, DownloadFilter, DownloadPage, DownloadRecord, DownloadRequest, DownloadRow,
+    FavoriteCreatorSnapshot, LibraryBackup, LibraryRestored, PlaybackProgress, Playlist,
+    PlaylistItem, PostDetail, PostPage, PostSummary, Revision, ScheduleBackup, SearchPage,
+    SettingsBundle,
 };
 use crate::shared::task::blocking;
 use std::collections::BTreeMap;
@@ -652,12 +653,33 @@ pub async fn clear_all_downloads(state: State<'_, AppState>) -> AppResult<u64> {
 }
 
 #[tauri::command]
+pub async fn download_history(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    filter: DownloadFilter,
+) -> AppResult<DownloadPage> {
+    DownloadService::new(st(&state)).history(filter, app).await
+}
+
+#[tauri::command]
+pub async fn repair_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    path: Option<String>,
+) -> AppResult<DownloadRecord> {
+    DownloadService::new(st(&state))
+        .repair(&app, &id, path)
+        .await
+}
+
+#[tauri::command]
 pub async fn list_downloads(
     app: AppHandle,
     active_only: Option<bool>,
     state: State<'_, AppState>,
     offline: Option<bool>,
-) -> AppResult<Vec<DownloadRecord>> {
+) -> AppResult<Vec<DownloadRow>> {
     DownloadService::new(st(&state))
         .list(offline.unwrap_or(false), active_only.unwrap_or(false), app)
         .await
@@ -745,6 +767,27 @@ pub async fn play_native(
             Some(request_id.clone()),
             service.play_native(&request_id, &source, position, volume, speed),
         )
+        .await
+}
+
+#[tauri::command]
+pub async fn native_preview(
+    state: State<'_, AppState>,
+    request_id: String,
+) -> AppResult<Option<String>> {
+    Ok(MediaService::new(st(&state))
+        .native_preview(&request_id)
+        .await)
+}
+
+#[tauri::command]
+pub async fn native_tracks(
+    state: State<'_, AppState>,
+    request_id: String,
+    choice: Option<crate::infra::native_playback::TrackChoice>,
+) -> AppResult<Vec<crate::infra::native_playback::PlayerTrack>> {
+    MediaService::new(st(&state))
+        .native_tracks(&request_id, choice)
         .await
 }
 
@@ -859,6 +902,11 @@ pub async fn cache_media(
         st.finish_cancel(id);
     }
     result
+}
+
+#[tauri::command]
+pub fn stream_stats(state: State<'_, AppState>, url: String) -> Option<(u64, u16)> {
+    state.media_server.stream_stats(&url)
 }
 
 #[tauri::command]

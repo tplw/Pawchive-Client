@@ -42,6 +42,8 @@ export function OfflineLibrary({ onClose }: { onClose: () => void }) {
     queryKey: queryKeys.offlineLibrary(), queryFn: () => api.listDownloads(true),
     networkMode: "always",
     refetchOnWindowFocus: "always",
+    refetchInterval: query =>
+      query.state.data?.some(row => row.fileHealth === "disconnected") ? 15_000 : false,
   });
   const { entries, matches } = useMemo(() => {
     const query = filter.trim().toLowerCase();
@@ -69,7 +71,7 @@ export function OfflineLibrary({ onClose }: { onClose: () => void }) {
   }, [downloads.data, blocked, filter, grouping, mediaFilter, sort]);
 
   function openImage(record: DownloadRecord, files = matches) {
-    const images = files.filter(file => file.mediaKind === "image");
+    const images = files.filter(file => !file.fileHealth && file.mediaKind === "image");
     setViewer({
       images: images.map(file => attachmentFromDownload(file, null, true)),
       index: images.findIndex(file => file.id === record.id),

@@ -164,7 +164,75 @@ int paw_update(uint64_t id, void *host, const char *url, const double *a, double
         }
     }
     out[0] = ended ? 3 : (seeking || (web && !out[4]) ? 1 : 2);
-    out[1] = out[3] = MAX(0,pos)/(double)GST_SECOND;
+    out[1] = MAX(0,pos)/(double)GST_SECOND;
+    out[3] = -1; // Unknown if the pipeline cannot supply time ranges.
+    GstQuery *query = gst_query_new_buffering(GST_FORMAT_TIME);
+    if (gst_element_query(player,query)) {
+        for (guint i=0; i<gst_query_get_n_buffering_ranges(query); ++i) {
+            gint64 from, to;
+            if (gst_query_parse_nth_buffering_range(query,i,&from,&to) && from <= pos && pos < to) {
+                out[3] = to/(double)GST_SECOND;
+                break;
+            }
+        }
+    }
+    gst_query_unref(query);
     out[2] = MAX(0,duration)/(double)GST_SECOND;
     return 1;
+}
+
+int paw_tracks(uint64_t id, int kind, int index,
+               void (*add)(void *, int, int, const char *, int), void *context) {
+    if (id != active || !player || !prepared) return 0;
+    for (int k = 0; k < 2; ++k) {
+        const char *current = k ? "current-text" : "current-audio";
+        gint count = 0, selected = -1;
+        guint flags = 0;
+        g_object_get(player, k ? "n-text" : "n-audio", &count, "flags", &flags, NULL);
+        if (kind == k) {
+            if (index >= count) return 0;
+            if (k) {
+                // GstPlayFlags.TEXT controls rendering. A current-text of
+                // -1 alone means auto-select, which would leave text visible.
+                flags = index < 0 ? flags & ~(1u << 2) : flags | (1u << 2);
+                g_object_set(player, "flags", flags, NULL);
+            }
+            if (index >= 0) g_object_set(player, current, index, NULL);
+        }
+        g_object_get(player, current, &selected, NULL);
+        if (k && !(flags & (1u << 2))) selected = -1;
+        for (int i = 0; i < MIN(256, count); ++i) {
+            GstTagList *tags = NULL;
+            gchar *label = NULL;
+            g_signal_emit_by_name(player, k ? "get-text-tags" : "get-audio-tags", i, &tags);
+            if (tags) {
+                if (!gst_tag_list_get_string(tags, GST_TAG_TITLE, &label))
+                    gst_tag_list_get_string(tags, GST_TAG_LANGUAGE_CODE, &label);
+                gst_tag_list_unref(tags);
+            }
+            add(context, k, i, label ? label : "", i == selected);
+            g_free(label);
+        }
+    }
+    return 1;
+}
+
+void paw_preview(uint64_t id, void (*copy)(void *, const unsigned char *, size_t), void *ctx) {
+    if (active != id || !sink || seeking || !web) return;
+    GdkPixbuf *frame = NULL;
+    g_object_get(sink,"last-pixbuf",&frame,NULL);
+    if (!frame) return;
+    int w = gdk_pixbuf_get_width(frame), h = gdk_pixbuf_get_height(frame);
+    double ratio = MIN(144.0/w, 80.0/h);
+    GdkPixbuf *thumb = gdk_pixbuf_scale_simple(frame,MAX(1,(int)(w*ratio)),
+        MAX(1,(int)(h*ratio)),GDK_INTERP_BILINEAR);
+    g_object_unref(frame);
+    if (!thumb) return;
+    gchar *data = NULL;
+    gsize len = 0;
+    if (gdk_pixbuf_save_to_buffer(thumb,&data,&len,"jpeg",NULL,"quality","65",NULL)) {
+        copy(ctx,(const unsigned char *)data,len);
+        g_free(data);
+    }
+    g_object_unref(thumb);
 }

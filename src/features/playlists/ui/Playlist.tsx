@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { CardGrid } from "../../../shared/CardGrid";
 import { api } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib/constants";
 import { isCreatorBlocked } from "../../../shared/lib/blockedCreators";
@@ -57,9 +58,6 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
-  const [localImageUrls, setLocalImageUrls] = useState<Record<number, string>>(
-    {},
-  );
   const queryClient = useQueryClient();
   const toast = useAppStore((state) => state.toast);
   const reportError = useAppStore((state) => state.reportError);
@@ -106,36 +104,15 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
     [playableItems],
   );
 
-  useEffect(() => {
-    let cancelled = false;
-    for (const item of imageItems) {
-      if (!item.localPath) continue;
-      void api
-        .localMediaUrl(item.localPath)
-        .then((url) => {
-          if (cancelled) return;
-          setLocalImageUrls((current) =>
-            current[item.id] === url
-              ? current
-              : { ...current, [item.id]: url },
-          );
-        })
-        .catch(() => undefined);
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [imageItems]);
-
+  // The viewer resolves only the current local file. Thumbnails obtain URLs
+  // as their rows enter the grid, sharing the same localMediaUrl cache.
+  const viewerOpen = viewerIndex !== null;
   const images = useMemo<Attachment[]>(
-    () =>
-      imageItems.map((item) =>
-        attachmentFromPlaylistItem(
-          item,
-          localImageUrls[item.id] ?? item.mediaUrl,
-        ),
-      ),
-    [imageItems, localImageUrls],
+    () => !viewerOpen ? [] : imageItems.map((item) => ({
+      ...attachmentFromPlaylistItem(item, item.mediaUrl),
+      localPath: item.localPath,
+    })),
+    [imageItems, viewerOpen],
   );
 
   useEffect(() => {
@@ -480,8 +457,13 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
             }
           />
         ) : (
-          <div className="space-y-2">
-            {allItems.map((item, index) => {
+          <CardGrid
+            items={allItems}
+            singleColumn
+            gap={8}
+            itemHeight={70}
+            getKey={(item) => String(item.id)}
+            renderItem={(item, index) => {
               const playable = isPlayableMediaKind(item.mediaKind);
               return (
                 <article
@@ -582,8 +564,8 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
                   </div>
                 </article>
               );
-            })}
-          </div>
+            }}
+          />
         )}
       </section>
 

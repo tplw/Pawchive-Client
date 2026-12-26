@@ -29,8 +29,16 @@ import {
 } from "../../media/model/attachments";
 import { ImageViewer } from "../../media/ui/ImageViewer";
 import { MediaThumbnail } from "../../media/ui/MediaThumbnail";
-import { ConfirmDialog, IconButton } from "../../../shared/ui";
+import { isMobile } from "../../../shared/lib/platform";
+import { Button, ConfirmDialog, IconButton } from "../../../shared/ui";
 import type { Attachment, DownloadRecord } from "../../../shared/types";
+
+const HEALTH_MESSAGE = {
+  disconnected: "Downloads folder unavailable. Reconnect the drive or restore the folder, then check again.",
+  missing: "File missing. Restore it or locate the original inside your downloads folder.",
+  inaccessible: "File unavailable. Check the downloads folder and access permissions.",
+  incomplete: "File is empty or its size differs from the completed download.",
+};
 
 const STATUS_LABEL: Record<DownloadRecord["status"], string> = {
   queued: "Queued",
@@ -68,7 +76,8 @@ export const DownloadRow = memo(function DownloadRow({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const active = record.status === "queued" || record.status === "downloading";
   const playable = isPlayableMediaKind(record.mediaKind);
-  const canOpen = record.status === "completed" && (playable || record.mediaKind === "image");
+  const issue = record.fileHealth;
+  const canOpen = !issue && record.status === "completed" && (playable || record.mediaKind === "image");
   const percent =
     record.totalBytes && record.totalBytes > 0
       ? Math.min(100, (record.downloadedBytes / record.totalBytes) * 100)
@@ -76,7 +85,7 @@ export const DownloadRow = memo(function DownloadRow({
 
   useEffect(() => {
     let cancelled = false;
-    if (record.status === "completed" && record.mediaKind === "image") {
+    if (!issue && record.status === "completed" && record.mediaKind === "image") {
       void api
         .localMediaUrl(record.filePath)
         .then((url) => {
@@ -89,7 +98,7 @@ export const DownloadRow = memo(function DownloadRow({
     return () => {
       cancelled = true;
     };
-  }, [record.filePath, record.mediaKind, record.status]);
+  }, [issue, record.filePath, record.mediaKind, record.status]);
 
   const image = useMemo<Attachment>(
     () =>
@@ -131,6 +140,21 @@ export const DownloadRow = memo(function DownloadRow({
       void invalidateDownloads(queryClient);
     },
     onError: (error) => reportError(error, "Could not retry download"),
+  });
+
+  const repair = useMutation({
+    networkMode: "always",
+    mutationFn: async (action: "locate" | "download") => {
+      if (action === "download") return api.repairDownload(record.id, null);
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const path = await open({ title: "Locate " + record.fileName + " inside Downloads", multiple: false });
+      if (path) return api.repairDownload(record.id, path);
+    },
+    onSuccess: (result) => {
+      if (result) toast("success", result.status === "completed" ? "Download reconnected" : "Download queued");
+    },
+    onSettled: () => { void invalidateDownloadCompletion(queryClient); },
+    onError: (error) => reportError(error, "Could not repair download"),
   });
 
   const play = async () => {
@@ -179,13 +203,13 @@ export const DownloadRow = memo(function DownloadRow({
               kind={record.mediaKind}
               thumbnailUrl={offline ? null : record.thumbnailUrl}
               mediaUrl={offline ? null : record.url}
-              localPath={record.filePath}
+              localPath={record.status === "completed" && !issue ? record.filePath : null}
               className="h-14 w-14 rounded-lg"
             />
             <span
               className={cn(
                 "absolute -bottom-1 -right-1 grid h-5 w-5 place-items-center rounded-full border border-card",
-                record.status === "completed"
+                issue ? "bg-danger text-white" : record.status === "completed"
                   ? "bg-success text-base"
                   : record.status === "failed"
                     ? "bg-danger text-white"
@@ -194,7 +218,7 @@ export const DownloadRow = memo(function DownloadRow({
                       : "bg-accent text-base",
               )}
             >
-              {record.status === "completed" ? (
+              {issue ? <AlertCircle className="h-3 w-3" /> : record.status === "completed" ? (
                 <CheckCircle2 className="h-3 w-3" />
               ) : record.status === "failed" ? (
                 <AlertCircle className="h-3 w-3" />
@@ -287,7 +311,7 @@ export const DownloadRow = memo(function DownloadRow({
           )}
           {active && <IconButton label="Pause download" icon={Pause} size="sm"
             disabled={control.isPending || cancel.isPending} onClick={() => control.mutate("pause")} />}
-          {active ? (
+          {issue ? null : active ? (
             <IconButton
               label="Cancel download"
               icon={X}
@@ -316,7 +340,26 @@ export const DownloadRow = memo(function DownloadRow({
         </div>
       </div>
 
-      {viewerOpen && record.mediaKind === "image" ? (
+      {issue && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          <p className="w-full text-danger">{HEALTH_MESSAGE[issue]}</p>
+          <Button size="sm" variant="secondary" onClick={() => void invalidateDownloadCompletion(queryClient)}>
+            Check again
+          </Button>
+          {!isMobile && issue !== "disconnected" && (
+            <Button size="sm" variant="secondary" disabled={repair.isPending} onClick={() => repair.mutate("locate")}>
+              Locate file
+            </Button>
+          )}
+          {!offline && (issue === "missing" || issue === "incomplete") && (
+            <Button size="sm" variant="secondary" disabled={repair.isPending} onClick={() => repair.mutate("download")}>
+              Download again
+            </Button>
+          )}
+        </div>
+      )}
+
+      {viewerOpen && !issue && record.mediaKind === "image" ? (
         <ImageViewer
           images={[image]}
           index={0}
