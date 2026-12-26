@@ -97,14 +97,21 @@ triggers a delayed recheck using the current cache limit. Clear still
 protects new links and active reads.
 
 `report_media_buffer` accepts a loopback `url` and `seconds` of contiguous
-playback ahead. The player reports changes between low, normal and full
-buffer levels. Paused playback requests the full-buffer limit.
+playback ahead. Optional `playbackSeconds` is the total duration divided by
+playback speed. The server uses it with known file sizes to estimate average
+bytes per second. The player reports changes in this estimate or between low,
+normal and full buffer levels, including while paused. Stall reports may omit
+the estimate and preserve the last known value.
 
 `get_media_size`, `get_image_dimensions` and `resolve_media` accept an optional
 `requestId` for cancellation. `get_image_dimensions` accepts an optional
 `localPath` restricted to Downloads. `resolve_media` accepts optional
 `cachePlayback` to record eligible streams when Cache viewed media is enabled.
-Only a complete set of byte ranges becomes a cache hit. MEGA and Proton
+Only a complete set of byte ranges becomes a whole-file cache hit. Larger
+files can retain complete 2 MiB blocks under the same limit. Block names
+begin with `.range-` and never match a complete media filename. Each new
+registration requires a validated range response with the same strong ETag,
+file size and cache identity before using saved blocks. MEGA and Proton
 streams stay out of this cache.
 
 `resolve_media` accepts optional `prime` to warm up to 512 KiB of the next
@@ -113,6 +120,10 @@ registered remote stream for native autoplay.
 `resolve_media` accepts an optional `refresh` boolean. When true it bypasses
 the short-lived provider metadata cache for that request. The player uses it
 once when a provider stream fails and a cached URL or token may be stale.
+
+`get_post` accepts an optional `refresh` boolean. When true, the request
+bypasses the post API cache and enriched attachment cache to obtain fresh
+signed links. The default remains false.
 
 `resolve_post_attachments` accepts optional `service`, `creatorId` and `postId`.
 When all three are present, a successful enrichment seeds the ten-minute post

@@ -170,6 +170,12 @@ playback do not make a second metadata request for every file in the folder.
 
 ## Source recovery
 
+For signed Pawchive links, the player requests a fresh post when opening
+a link due to expire within 30 seconds or recovering from a playback error.
+It checks the creator, post, file path and media kind before switching.
+The refreshed URL stays in the active player. Reloading can briefly buffer
+while the decoder seeks to the previous position.
+
 The player follows the ordered policy in
 `src/features/player/model/sourceRecovery.ts` when the media element fails.
 

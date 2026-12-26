@@ -136,17 +136,47 @@ describe("image viewer source", () => {
     cacheMedia.mockRestore();
   });
 
-  it("lets the image element stream the original across equal rerenders", () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    const { result, rerender } = renderHook(
-      ({ current }) => useImageViewerSource({ image: current, cacheMedia: false }),
-      { initialProps: { current: image } },
-    );
+  it("tracks the original once across rerenders and releases its blob", () => {
+    const send = vi.fn();
+    const abort = vi.fn();
+    const release = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:full");
+    let request!: XMLHttpRequest;
+    vi.stubGlobal("XMLHttpRequest", class {
+      constructor() { request = this as unknown as XMLHttpRequest; }
+      open = vi.fn();
+      send = send;
+      abort = abort;
+      status = 200;
+      response = new Blob(["abc"]);
+    });
+    try {
+      const { result, rerender, unmount } = renderHook(
+        ({ current }) => useImageViewerSource({ image: current, cacheMedia: false }),
+        { initialProps: { current: image } },
+      );
+      rerender({ current: { ...image } });
+      expect(send).toHaveBeenCalledOnce();
+      act(() => request.onprogress?.(new ProgressEvent("progress", {loaded: 3, total: 4, lengthComputable: true})));
+      expect(result.current.progress).toBe(75);
+      act(() => request.onload?.(new ProgressEvent("load")));
+      expect(result.current.displaySrc).toBe("blob:full");
+      expect(result.current.progress).toBe(100);
+      unmount();
+      expect(release).toHaveBeenCalledWith("blob:full");
+    } finally {
+      create.mockRestore();
+      release.mockRestore();
+    }
+  });
+
+  it("falls back to the image element when transfer progress is blocked", () => {
+    vi.stubGlobal("XMLHttpRequest", class {
+      open() { throw new Error("blocked"); }
+      abort = vi.fn();
+    });
+    const { result } = renderHook(() => useImageViewerSource({ image, cacheMedia: false }));
     expect(result.current.displaySrc).toBe(image.url);
-    rerender({ current: { ...image } });
-    expect(result.current.displaySrc).toBe(image.url);
-    expect(fetchMock).not.toHaveBeenCalled();
     act(() => result.current.handleImageError());
     expect(result.current.displaySrc).toBe(image.thumbnailUrl);
     act(() => result.current.handleImageError());

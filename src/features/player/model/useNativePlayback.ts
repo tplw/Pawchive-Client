@@ -1,3 +1,5 @@
+import { isSignedMedia } from "./signedMedia";
+import { bufferReporter } from "./bufferReporter";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useAppStore } from "../../../app/store";
 import { api } from "../../../shared/api";
@@ -91,7 +93,7 @@ export function useNativePlayback({
     let latest: { position: number; duration: number } | undefined;
     let lastSaved: { position: number; duration: number } | undefined;
     let lastSave = Date.now();
-    let lastBand = -1;
+    const reportBuffer = bufferReporter(source);
     let awaitingReady = false;
     let nextBufferCheck = 0;
     let lastBufferChange = 0;
@@ -121,8 +123,10 @@ export function useNativePlayback({
         pendingSeek.current = { id: itemId, time: resumeRef.current };
       }
       recordPlaybackFailure(engine === "automatic" ? "fallback" : "native", details, undefined, cause);
-      if (engine === "native" && player.playing && !refreshed.current && recover.current &&
-          source.startsWith("http://127.0.0.1:") && (!cause || cause === "buffer" || cause === "startup")) {
+      const signed = isSignedMedia(source);
+      const loopback = engine === "native" && player.playing && source.startsWith("http://127.0.0.1:");
+      if ((signed || loopback) && !refreshed.current && recover.current &&
+          (!cause || cause === "buffer" || cause === "startup" || (signed && cause === "seek"))) {
         refreshed.current = true;
         recover.current();
         return;
@@ -193,10 +197,8 @@ export function useNativePlayback({
           ? Infinity : now + (now - lastBufferChange >= 5000 ? 5000 : 1000);
         if (player.playing && Date.now() - lastSave >= 5000) save();
         const ahead = Math.max(0, Math.floor((snapshot.buffered - snapshot.position) / player.speed));
-        const band = ahead >= 20 ? 2 : ahead >= 4 ? 1 : 0;
-        if (snapshot.buffered >= 0 && lastBand !== band && source.startsWith("http://127.0.0.1:")) {
-          lastBand = band;
-          void api.reportMediaBuffer(source, Math.min(254, ahead)).catch(() => { lastBand = -1; });
+        if (snapshot.buffered >= 0 && source.startsWith("http://127.0.0.1:")) {
+          reportBuffer(ahead, snapshot.duration, player.speed);
         }
       } catch {
         if (requestId === id) fail();

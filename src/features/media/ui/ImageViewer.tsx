@@ -86,6 +86,7 @@ export function ImageViewer({
     setImageLoaded(Boolean(element?.complete && element.naturalWidth > 0));
   }, [displaySrc, index]);
 
+  const transferLabel = progress === null ? null : progress === 0 ? "Fetching image…" : `${progress}%`;
   const waitingForImage = !failed && !imageLoaded;
   useLayoutEffect(() => {
     setShowLoading(false);
@@ -307,13 +308,7 @@ export function ImageViewer({
             <div className="flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-black/45 px-4 py-3 text-white/70 backdrop-blur-sm">
               <LoaderCircle className="h-5 w-5 animate-spin" />
               <span className="text-[10px]">
-                {progress !== null
-                  ? `${progress}%`
-                  : !displaySrc
-                    ? "Fetching image…"
-                    : comicMode
-                      ? "Loading page…"
-                      : "Loading image…"}
+                {transferLabel ?? (!displaySrc ? "Fetching image…" : comicMode ? "Loading page…" : "Loading image…")}
               </span>
             </div>
           </div>
@@ -327,9 +322,9 @@ export function ImageViewer({
               <p className="truncate text-xs font-medium text-white/90">
                 {image.name}
               </p>
-              {showLoading && waitingForImage && progress !== null ? (
+              {!failed && transferLabel ? (
                 <span className="shrink-0 text-[10px] tabular-nums text-white/55">
-                  {progress}%
+                  {transferLabel}
                 </span>
               ) : null}
             </div>

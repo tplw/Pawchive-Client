@@ -18,10 +18,11 @@ vi.mock("../../../shared/api", () => ({
   },
 }));
 
+const transfer = vi.hoisted(() => ({ progress: null as number | null }));
 vi.mock("../model/useImageViewerSource", () => ({
   useImageViewerSource: () => ({
     displaySrc: "https://example.com/page.jpg",
-    progress: null,
+    progress: transfer.progress,
     failed: false,
     handleImageError: vi.fn(),
   }),
@@ -43,6 +44,7 @@ function image(name: string): Attachment {
 
 describe("image viewer comic mode", () => {
   afterEach(() => {
+    transfer.progress = null;
     vi.unstubAllGlobals();
     vi.clearAllMocks();
     act(() => useAppStore.setState({ settings: DEFAULT_SETTINGS }));
@@ -103,6 +105,14 @@ describe("image viewer comic mode", () => {
       expect(screen.queryByText(/Loading (page|image)/)).toBeNull();
       fireEvent.load(screen.getByAltText(page.name));
     } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps fetch information beside the name after the thumbnail loads", () => {
+    transfer.progress = 42;
+    render(<ImageViewer images={[image("one.jpg")]} index={0} onIndexChange={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.load(screen.getByAltText("one.jpg"));
+    expect(screen.getByText("42%")).toBeInTheDocument();
+    expect(screen.queryByText("Loading image…")).toBeNull();
   });
 
   it("shows a loading overlay for slow images until they decode", async () => {

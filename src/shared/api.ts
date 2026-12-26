@@ -260,6 +260,7 @@ export const api = {
     creatorId: string;
     postId: string;
     signal?: AbortSignal;
+    refresh?: boolean;
   }) =>
     cancellable(params.signal, (requestId) =>
       call<PostDetail>("get_post", {
@@ -267,6 +268,7 @@ export const api = {
         creatorId: params.creatorId,
         postId: params.postId,
         requestId,
+        ...(params.refresh && { refresh: true }),
       }),
     ),
   resolvePostAttachments: (
@@ -437,7 +439,8 @@ export const api = {
   cacheMedia: (url: string, requestId?: string) =>
     call<string>("cache_media", { url, requestId }),
   streamStats: (url: string) => call<[number, number] | null>("stream_stats", { url }),
-  reportMediaBuffer: (url: string, seconds: number) => call<void>("report_media_buffer", { url, seconds }),
+  reportMediaBuffer: (url: string, seconds: number, playbackSeconds?: number) =>
+    call<void>("report_media_buffer", { url, seconds, playbackSeconds }),
   setActiveMedia: (urls: string[]) => call<void>("set_active_media", { urls }),
   mediaCacheUsage: () => call<MediaCacheUsage>("media_cache_usage"),
   clearMediaCache: async () => {

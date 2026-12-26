@@ -215,3 +215,46 @@ async fn reuse_sequential_cursor_across_rewind_then_continue() {
         assert_eq!(bytes.as_ref(), &data[start as usize..=end as usize]);
     }
 }
+
+#[tokio::test]
+async fn open_ended_seek_skips_rewind_pages_until_first_gap() {
+    let mock = MockServer::start().await;
+    let size = 2 * MIB;
+    let data: Vec<_> = (0..size).map(|n| (n % 251) as u8).collect();
+    // A later seek left a small island after a hole. Only the contiguous
+    // bytes already sent to the decoder can be skipped on the next read.
+    for (start, end) in [(0, MIB - 1), (MIB + 512, MIB + 1023), (MIB, size - 1)] {
+        Mock::given(header("Range", format!("bytes={start}-{end}")))
+            .respond_with(
+                ResponseTemplate::new(206)
+                    .insert_header("Content-Range", format!("bytes {start}-{end}/{size}"))
+                    .set_body_bytes(data[start as usize..=end as usize].to_vec()),
+            )
+            .expect(1)
+            .mount(&mock)
+            .await;
+    }
+    let server = LocalMediaServer::start().unwrap();
+    let url = register(&server, &mock, size);
+    let client = reqwest::Client::new();
+    for (start, end) in [
+        (0, Some(MIB - 1)),
+        (MIB + 512, Some(MIB + 1023)),
+        (MIB / 2 + 1, None),
+    ] {
+        let last = end.map(|v| v.to_string()).unwrap_or_default();
+        let response = client
+            .get(&url)
+            .header("Range", format!("bytes={start}-{last}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 206);
+        let end = end.unwrap_or(size - 1);
+        assert_eq!(
+            response.headers()["Content-Range"],
+            format!("bytes {start}-{end}/{size}")
+        );
+        assert!(response.bytes().await.unwrap().as_ref() == &data[start as usize..=end as usize]);
+    }
+}

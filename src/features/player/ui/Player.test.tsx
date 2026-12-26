@@ -23,6 +23,7 @@ vi.mock("../../../shared/lib/platform", async (original) => ({
 
 vi.mock("../../../shared/api", () => ({
   api: {
+    getPost: vi.fn(),
     playNative: vi.fn(),
     syncNative: vi.fn(),
     getMediaSize: vi.fn().mockResolvedValue(null),
@@ -214,6 +215,8 @@ describe("player", () => {
       start("paused");
       return new Promise(() => {});
     });
+    const url = "http://127.0.0.1:1/media/native";
+    vi.mocked(api.validateMedia).mockResolvedValueOnce(url);
     let buffered = 15;
     vi.mocked(api.syncNative).mockImplementation(async () => ({
       waiting: false, position: 12, duration: 120, buffered, aspect: 1.5,
@@ -225,6 +228,8 @@ describe("player", () => {
       await waitFor(() => expect(api.syncNative).toHaveBeenLastCalledWith("paused", expect.objectContaining({ rate: 0 })));
       buffered = 35;
       await waitFor(() => expect(usePlayerStore.getState().buffered).toBe(35), { timeout: 2500 });
+      expect(api.reportMediaBuffer).toHaveBeenCalledWith(url, 3, 120);
+      expect(api.reportMediaBuffer).toHaveBeenCalledWith(url, 23, 120);
       expect(usePlayerStore.getState()).toMatchObject({ playing: false, currentTime: 12 });
       expect(api.syncNative).toHaveBeenLastCalledWith("paused", expect.objectContaining({ rate: 0, seek: null }));
     } finally {
@@ -476,6 +481,24 @@ describe("player", () => {
     expect(video.preload).toBe("auto");
     expect(video.src).toBe(item.url);
     expect(usePlayerStore.getState().playing).toBe(false);
+  });
+
+  it("reports playback duration when metadata arrives or speed changes within a buffer band", async () => {
+    const url = "http://127.0.0.1:1/media/adaptive";
+    vi.mocked(api.validateMedia).mockResolvedValueOnce(url);
+    render(<Player />);
+    const video = document.querySelector("video")!;
+    await waitFor(() => expect(video.src).toBe(url));
+    fireEvent.progress(video);
+    Object.defineProperty(video, "duration", { configurable: true, value: 600 });
+    fireEvent.durationChange(video);
+    expect(api.reportMediaBuffer).toHaveBeenLastCalledWith(url, 0, 600);
+    video.playbackRate = 2;
+    fireEvent.rateChange(video);
+    expect(api.reportMediaBuffer).toHaveBeenLastCalledWith(url, 0, 300);
+    const calls = vi.mocked(api.reportMediaBuffer).mock.calls.length;
+    fireEvent.progress(video);
+    expect(api.reportMediaBuffer).toHaveBeenCalledTimes(calls);
   });
 
   it("does not redownload a completed video to fill the cache", async () => {
@@ -846,6 +869,93 @@ describe("player", () => {
 
     fireEvent.click(toggle);
     expect(screen.getByTitle("Open original post")).toBeTruthy();
+  });
+
+  const signed = {
+    ...item, url: "https://t1.pawchive.pw/v/hash/master.m3u8?e=1&s=old",
+    downloadUrl: "https://t1.pawchive.pw/d/hash/clip.mp4?e=1&s=old",
+  };
+  const renewed = {
+    url: signed.url.replace("old", "new"),
+    downloadUrl: signed.downloadUrl.replace("old", "new"),
+    path: item.filePath, kind: item.mediaKind, provider: "pawchive",
+    name: item.fileName, ext: "mp4", thumbnailUrl: null, previewOnly: false,
+  } as const;
+  function setupSigned() {
+    usePlayerStore.setState({ queue: [signed], currentId: signed.id });
+    vi.mocked(api.validateMedia).mockImplementation(async url => url);
+    vi.mocked(api.getPost).mockResolvedValueOnce({
+      post: {
+        id: item.postId, user: item.creatorId, service: item.service, title: item.title,
+        content: "", embed: null, shared_file: false, added: null, published: null,
+        edited: null, file: null, attachments: [],
+      },
+      creator: null, next: null, prev: null,
+      attachments: [{ ...renewed, path: "/other.mp4", url: item.url }, renewed],
+    });
+  }
+
+  it("replaces an expired queue link before opening it", async () => {
+    setupSigned();
+    const expired = { ...signed, url: signed.url.replace("e=1", "e=1600000000") };
+    usePlayerStore.setState({ queue: [expired] });
+    render(<Player />);
+    await waitFor(() => expect(document.querySelector("video")?.src).toBe(renewed.url));
+    expect(api.validateMedia).not.toHaveBeenCalledWith(expired.url);
+  });
+
+  it("never substitutes another attachment for a missing signed file", async () => {
+    setupSigned();
+    const missing = { ...signed, filePath: "/gone.mp4", url: signed.url.replace("e=1", "e=1600000000") };
+    usePlayerStore.setState({ queue: [missing] });
+    render(<Player />);
+    await waitFor(() => expect(usePlayerStore.getState().playing).toBe(false));
+    expect(api.validateMedia).not.toHaveBeenCalled();
+  });
+
+  it("renews a paused signed stream once and keeps its fresh download fallback", async () => {
+    setupSigned();
+    usePlayerStore.setState({ playing: false });
+    render(<Player />);
+    const video = document.querySelector("video")!;
+    await waitFor(() => expect(video.src).toBe(signed.url));
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 4;
+    Object.defineProperty(video, "error", { configurable: true, value: { code: 2 } });
+    fireEvent.error(video);
+    await waitFor(() => expect(video.src).toBe(renewed.url));
+    expect(api.getPost).toHaveBeenCalledWith(expect.objectContaining({ refresh: true, postId: "2" }));
+    video.currentTime = 0;
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(4);
+    expect(usePlayerStore.getState().playing).toBe(false);
+    fireEvent.error(video);
+    await waitFor(() => expect(video.src).toBe(renewed.downloadUrl));
+    video.currentTime = 0;
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(4);
+    expect(api.getPost).toHaveBeenCalledTimes(1);
+    expect(usePlayerStore.getState().playing).toBe(false);
+  });
+
+  it.each(["automatic", "native"] as const)("renews signed playlists in %s mode at the confirmed position", async playbackEngine => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    useAppStore.setState({ settings: { ...settings, playbackEngine } });
+    setupSigned();
+    usePlayerStore.setState({ currentTime: 52 });
+    vi.mocked(api.playNative)
+      .mockResolvedValueOnce({ reason: "failed", failure: "buffer", position: 91, duration: 120 })
+      .mockImplementationOnce(() => new Promise(() => {}));
+    try {
+      render(<Player />);
+      await waitFor(() => expect(api.playNative).toHaveBeenCalledTimes(2));
+      expect(vi.mocked(api.playNative).mock.calls[1].slice(0, 2)).toEqual([renewed.url, 52]);
+      expect(api.getPost).toHaveBeenCalledTimes(1);
+      expect(usePlayerStore.getState().queue[0].url).toBe(signed.url);
+    } finally {
+      useAppStore.setState({ settings });
+    }
   });
 
   it("falls back to the direct download when HLS playback is unsupported", async () => {

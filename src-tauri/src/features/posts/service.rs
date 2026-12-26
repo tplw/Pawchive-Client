@@ -239,12 +239,13 @@ impl PostService {
         creator_id: &str,
         post_id: &str,
         request_id: Option<&str>,
+        refresh: bool,
     ) -> AppResult<PostDetail> {
         let token = request_id.map(|id| self.state.register_cancel(id));
         let result = self
             .state
             .api
-            .post(service, creator_id, post_id, token.as_ref())
+            .post_with_refresh(service, creator_id, post_id, token.as_ref(), refresh)
             .await;
         if let Some(id) = request_id {
             self.state.finish_cancel(id);
@@ -260,16 +261,19 @@ impl PostService {
         let next = post.next.clone();
         let prev = post.prev.clone();
         post.content = sanitize_html(&post.content);
-        let mut attachments = self
-            .state
-            .post_media_cache
-            .get(&post.service, &post.user, &post.id)
-            .unwrap_or_else(|| {
-                post.all_files_including_direct()
-                    .into_iter()
-                    .filter_map(|file| Attachment::new(&self.state.cfg, &file))
-                    .collect()
-            });
+        let cached = if refresh {
+            None
+        } else {
+            self.state
+                .post_media_cache
+                .get(&post.service, &post.user, &post.id)
+        };
+        let mut attachments = cached.unwrap_or_else(|| {
+            post.all_files_including_direct()
+                .into_iter()
+                .filter_map(|file| Attachment::new(&self.state.cfg, &file))
+                .collect()
+        });
         let db = Arc::clone(&self.state.db);
         let post_service = post.service.clone();
         let post_creator = post.user.clone();
@@ -1153,6 +1157,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn refreshing_post_bypasses_both_caches_for_signed_media() {
+        let server = MockServer::start().await;
+        let state = state_with_api(&server.uri());
+        let service = PostService::new(state.clone());
+        for (refresh, signature) in [(false, "old"), (true, "new")] {
+            let url = format!("https://t1.pawchive.pw/v/hash/master.m3u8?s={signature}");
+            Mock::given(method("GET"))
+                .and(path("/api/v1/patreon/user/42/post/1"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "service": "patreon", "user": "42", "id": "1",
+                    "attachments": [{"name":"movie.mp4", "temp_url":url}]
+                })))
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+            let detail = service
+                .detail("patreon", "42", "1", None, refresh)
+                .await
+                .unwrap();
+            assert_eq!(detail.attachments[0].url, url);
+            state
+                .post_media_cache
+                .insert("patreon", "42", "1", detail.attachments);
+        }
+    }
+
+    #[tokio::test]
     async fn detail_uses_cached_resolved_attachments() {
         let post = r#"{
             "id": "1",
@@ -1183,7 +1214,7 @@ mod tests {
             .insert("patreon", "42", "1", vec![cached]);
 
         let detail = PostService::new(state)
-            .detail("patreon", "42", "1", None)
+            .detail("patreon", "42", "1", None, false)
             .await
             .unwrap();
 

@@ -1,3 +1,4 @@
+import { bufferReporter } from "../model/bufferReporter";
 import { GestureSurface } from "./GestureSurface";
 import { useStreamHealth } from "../model/useStreamHealth";
 import { playbackStats, recordPlaybackFailure } from "../model/diagnostics";
@@ -148,7 +149,7 @@ export function Player() {
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !source?.startsWith("http://127.0.0.1:")) return;
-    let lastBand = -1;
+    const reportBuffer = bufferReporter(source);
     const report = () => {
       if (video.src !== source || (video.currentSrc && video.currentSrc !== source)) return;
       let ahead = 0;
@@ -159,14 +160,9 @@ export function Player() {
           break;
         }
       }
-      const band = ahead >= 20 ? 2 : ahead >= 4 ? 1 : 0;
-      if (lastBand === band) return;
-      lastBand = band;
-      void api.reportMediaBuffer(source, Math.min(254, ahead)).catch(() => {
-        lastBand = -1;
-      });
+      reportBuffer(ahead, video.duration, video.playbackRate || 1);
     };
-    const events = ["timeupdate", "progress", "waiting", "seeking", "play", "pause"];
+    const events = ["timeupdate", "progress", "waiting", "seeking", "play", "pause", "durationchange", "ratechange"];
     events.forEach((name) => video.addEventListener(name, report));
     return () => events.forEach((name) => video.removeEventListener(name, report));
   }, [source, videoRef]);

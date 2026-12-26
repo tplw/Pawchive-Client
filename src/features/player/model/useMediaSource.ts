@@ -1,8 +1,9 @@
+import { isSignedMedia, renewSignedMedia, signedMediaExpiring } from "./signedMedia";
 import { takePrepared } from "./useNextMetadata";
 import { rememberDimensions, rememberSize } from "../../media/model/metadata";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { isIos, isMobile } from "../../../shared/lib/platform";
-import type { QueueItem } from "../../../shared/types";
+import type { Attachment, QueueItem } from "../../../shared/types";
 import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
 import { playbackErrorMessage } from "../../../shared/lib/playbackErrors";
@@ -88,6 +89,7 @@ export function useMediaSource({
 }) {
   const toast = useAppStore((state) => state.toast);
   const settings = useAppStore((state) => state.settings);
+  const renewed = useRef<Attachment | null>(null);
   const cacheStream = useRef<string | null>(null);
   const recoveringSource = useRef<string | null>(null);
   const fallbacksRef = useRef<FallbackLog>(emptyFallbackLog());
@@ -105,6 +107,7 @@ export function useMediaSource({
   }, [item?.id]);
 
   useEffect(() => {
+    renewed.current = null;
     recoveringSource.current = null;
     cacheStream.current = null;
     setCodecFailure(null);
@@ -152,6 +155,8 @@ export function useMediaSource({
 
     };
 
+    const refreshSigned = !item.localPath && !item.offlineOnly && item.postId && item.creatorId &&
+      (retrying ? isSignedMedia(item.url) : signedMediaExpiring(item.url));
     const loadRemote = () => {
       if (item.offlineOnly) {
         setPlaying(false);
@@ -193,10 +198,16 @@ export function useMediaSource({
           });
         return;
       }
-      void api
-        .validateMedia(item.url)
+      const direct = async () => {
+        if (!refreshSigned) return api.validateMedia(item.url);
+        const fresh = await renewSignedMedia(item, requestController.signal);
+        if (cancelled) return;
+        renewed.current = fresh;
+        return api.validateMedia(fresh.url);
+      };
+      void direct()
         .then((url) => {
-          if (!cancelled) loadSource(url);
+          if (!cancelled && url) loadSource(url);
         })
         .catch((validationError) => {
           if (cancelled) return;
@@ -240,7 +251,7 @@ export function useMediaSource({
             loadSource(cached);
             return;
           }
-          if (needsMediaResolution(item.url)) {
+          if (refreshSigned || needsMediaResolution(item.url)) {
             loadRemote();
           } else {
             // Let the loopback server save the bytes consumed by playback.
@@ -334,9 +345,22 @@ export function useMediaSource({
   const onError = useCallback(() => {
     if (!matchesSource(videoRef.current, source) || recoveringSource.current === source) return;
     const code = videoRef.current?.error?.code;
+    if (item && !item.localPath && !item.offlineOnly && item.postId && item.creatorId &&
+        !renewed.current && isSignedMedia(item.url) && source === item.url &&
+        (code === 2 || code === 3 || code === 4)) {
+      recoveringSource.current = source;
+      const video = videoRef.current;
+      if (!pendingSeek.current && video && !video.seeking && Number.isFinite(video.currentTime) && video.currentTime > 0) {
+        pendingSeek.current = { id: item.id, time: video.currentTime };
+      }
+      retry();
+      return;
+    }
     const action = decideSourceRecovery({
       code,
-      item,
+      item: item && renewed.current
+        ? { ...item, url: renewed.current.url, downloadUrl: renewed.current.downloadUrl }
+        : item,
       source,
       cacheStream: source === cacheStream.current,
       attempts: triedFallbacks(fallbacksRef.current, item?.id),
@@ -412,12 +436,14 @@ export function useMediaSource({
 
     if (action.type === "hls") {
       rememberPosition();
+      if (!pendingSeek.current && resumeRef.current > 0) {
+        pendingSeek.current = { id: item.id, time: resumeRef.current };
+      }
       fallbacksRef.current.hls = item.id;
       loadedItemRef.current = null;
       setSource(action.url);
       setError(null);
       setLoading(true);
-      setPlaying(true);
       return;
     }
 
@@ -488,6 +514,8 @@ export function useMediaSource({
       });
   }, [
     fallbacksRef,
+    pendingSeek,
+    retry,
     item,
     loadedItemRef,
     resumeRef,

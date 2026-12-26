@@ -219,17 +219,25 @@ providers can have different startup costs.
   concurrently on desktop and two on mobile. Leaving the area cancels work.
   During playback, visible video rows still look up file sizes while
   background video decoders wait for playback to pause.
-  Downloaded media uses local metadata. The image viewer delegates uncached
-  image loading to the webview and shows byte progress during cache fills.
+  Downloaded media uses local metadata. The image viewer reports percentages for
+  transfers with known sizes, including cache fills and pending comic pages.
+  Hosts that block cross-origin reads can still load via the image element.
+  Prefetched pages and immediate cache hits skip transfer feedback.
 - With Cache viewed media enabled, play an eligible file smaller than the
   cache limit. Verify playback produces a complete cache entry and ending
   playback sends no extra GET. Seeking over a gap should leave no cache
   entry unless the missing bytes arrive during the same session.
+- For a file larger than the cache limit, check that a strong ETag on
+  valid 206 responses allows complete 2 MiB blocks to survive reopening.
+  A different validator must force fresh bytes. Clearing the media cache
+  also clears these blocks.
 - Seek while a provider is slow. Disconnecting drops the old request and
   aborts outstanding prefetch tasks. HTTP and MEGA requests starting at a
   nonzero offset use at most 2 MiB per range. At 4 seconds of contiguous playback
-  ahead, the controller caps parallel fetches at two. At 20 seconds or
-  while paused it uses one. These limits apply to new work.
+  ahead, the controller caps parallel fetches at two. At 20 seconds it uses one.
+  Paused playback still reports actual buffer levels. The controller
+  estimates demand from file size, duration and playback speed, and uses
+  measured throughput to adjust subsequent ranges.
 - For servers ignoring Range, the loopback server keeps one sequential
   response for up to two minutes between reads. The shared rewind window
   holds up to 32 MiB on desktop or 8 MiB on mobile. With viewed-media

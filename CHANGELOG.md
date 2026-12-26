@@ -19,6 +19,10 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Restore fetching progress beside the image name while the full image downloads, including in comic mode.
+- Tune cloud read-ahead to playback speed and bitrate, reuse available bytes on seeks and renew expiring Pawchive links.
+- With Cache viewed media enabled, reuse validated blocks of large range-supported cloud files across sessions.
+
 - Recover interrupted streams and expired links, adapt read-ahead to available bandwidth, and reuse recent media when rewinding. Playback takes priority over background transfers while buffering.
 - Keep buffering the current item while paused and show the buffered range on the timeline.
 - Load visible playlist rows on demand, page download history, and update active transfers separately.

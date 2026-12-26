@@ -1,5 +1,6 @@
 //! A single writer per playback token combines overlapping webview requests.
-//! Never fetch missing bytes. Dropping the last sender discards a partial file.
+//! Never fetch missing bytes. Only complete files or validated blocks persist.
+mod blocks;
 use super::{local_http::LocalMediaServer, media_cache};
 use crate::app::state::AppState;
 use crate::infra::providers::{remote::RemoteMedia, resolution_kind, ResolutionKind};
@@ -13,6 +14,7 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 struct Write {
+    block: bool,
     offset: u64,
     data: Vec<u8>,
     server: LocalMediaServer,
@@ -20,6 +22,7 @@ struct Write {
 
 #[derive(Clone)]
 pub(crate) struct PlaybackCache {
+    path: Arc<PathBuf>,
     tx: mpsc::Sender<Write>,
     prefix: Arc<Prefix>,
 }
@@ -30,6 +33,7 @@ struct Prefix {
     temp: PathBuf,
     limit: u64,
     size: u64,
+    blocks: std::sync::OnceLock<String>,
     committed: AtomicU64,
     sequential: AtomicBool,
     stalled: AtomicBool,
@@ -41,6 +45,7 @@ impl Prefix {
             temp,
             size,
             limit,
+            blocks: Default::default(),
             committed: AtomicU64::new(0),
             sequential: AtomicBool::new(false),
             stalled: AtomicBool::new(false),
@@ -71,6 +76,7 @@ impl PlaybackCache {
         let temp = path.with_file_name(format!(".part-{}", uuid::Uuid::new_v4()));
         let prefix = Arc::new(Prefix::new(temp.clone(), size, limit));
         let progress = prefix.clone();
+        let identity = Arc::new(path.clone());
         tokio::spawn(async move {
             if let Ok(Some(server)) = write_ranges(rx, &progress).await {
                 let guard = media_cache::CACHE_FILES.lock().await;
@@ -86,7 +92,11 @@ impl PlaybackCache {
             }
             let _ = tokio::fs::remove_file(temp).await;
         });
-        Self { tx, prefix }
+        Self {
+            tx,
+            prefix,
+            path: identity,
+        }
     }
 
     pub fn sequential(&self) {
@@ -102,23 +112,34 @@ impl PlaybackCache {
         Some(file)
     }
 
-    pub fn record(&self, server: &LocalMediaServer, mut offset: u64, bytes: &[u8]) {
+    pub fn record(&self, server: &LocalMediaServer, offset: u64, bytes: &[u8]) {
+        self.enqueue(server, offset, bytes, false);
+    }
+
+    pub fn record_range(&self, server: &LocalMediaServer, offset: u64, bytes: &[u8]) {
+        self.enqueue(server, offset, bytes, self.prefix.blocks.get().is_some());
+    }
+
+    fn enqueue(&self, server: &LocalMediaServer, mut offset: u64, bytes: &[u8], block: bool) {
         let prefix = &self.prefix;
         if prefix.stalled.load(Ordering::Relaxed)
-            || offset >= prefix.limit
-            || (prefix.size > prefix.limit && !prefix.sequential.load(Ordering::Acquire))
+            || (!block && prefix.size > prefix.limit && !prefix.sequential.load(Ordering::Acquire))
         {
             return;
         }
-        let n = (prefix.limit - offset).min(bytes.len() as u64) as usize;
+        let limit = if block { prefix.size } else { prefix.limit };
+        let n = limit.saturating_sub(offset).min(bytes.len() as u64) as usize;
         for data in bytes[..n].chunks(16 * 1024) {
             // Never put disk backpressure on the player. Keep any flushed
             // sequential prefix readable after abandoning a slow recording.
             let Ok(slot) = self.tx.try_reserve() else {
-                prefix.stalled.store(true, Ordering::Relaxed);
+                if !block {
+                    prefix.stalled.store(true, Ordering::Relaxed);
+                }
                 break;
             };
             slot.send(Write {
+                block,
                 offset,
                 data: data.to_vec(),
                 server: server.clone(),
@@ -137,7 +158,14 @@ async fn write_ranges(
     let mut file = None;
     let mut ranges: Vec<(u64, u64)> = Vec::new();
     let mut cursor = 0;
+    let mut assembler = blocks::Assembler::default();
     while let Some(write) = rx.recv().await {
+        if write.block {
+            if let Some(key) = prefix.blocks.get() {
+                assembler.append(prefix, key, write).await?;
+            }
+            continue;
+        }
         let mut start = write.offset;
         let mut end = start.saturating_add(write.data.len() as u64);
         if end > size {
@@ -197,6 +225,7 @@ mod tests {
     async fn a_full_writer_drops_recording_without_waiting_for_capacity() {
         let (tx, mut rx) = mpsc::channel(1);
         let cache = PlaybackCache {
+            path: Default::default(),
             tx,
             prefix: Arc::new(Prefix::new(PathBuf::new(), 64, 64)),
         };
@@ -215,6 +244,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel(4);
         let prefix = Arc::new(Prefix::new(path, 10, 10));
         let cache = PlaybackCache {
+            path: Default::default(),
             tx: sender,
             prefix: prefix.clone(),
         };

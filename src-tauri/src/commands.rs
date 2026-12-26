@@ -331,9 +331,16 @@ pub async fn get_post(
     creator_id: String,
     post_id: String,
     request_id: Option<String>,
+    refresh: Option<bool>,
 ) -> AppResult<PostDetail> {
     PostService::new(st(&state))
-        .detail(&service, &creator_id, &post_id, request_id.as_deref())
+        .detail(
+            &service,
+            &creator_id,
+            &post_id,
+            request_id.as_deref(),
+            refresh.unwrap_or(false),
+        )
         .await
 }
 
@@ -889,8 +896,15 @@ pub fn stream_stats(state: State<'_, AppState>, url: String) -> Option<(u64, u16
 }
 
 #[tauri::command]
-pub fn report_media_buffer(state: State<'_, AppState>, url: String, seconds: u8) -> AppResult<()> {
-    state.media_server.report_buffer(&url, seconds);
+pub fn report_media_buffer(
+    state: State<'_, AppState>,
+    url: String,
+    seconds: u8,
+    playback_seconds: Option<f64>,
+) -> AppResult<()> {
+    state
+        .media_server
+        .report_buffer(&url, seconds, playback_seconds);
     Ok(())
 }
 

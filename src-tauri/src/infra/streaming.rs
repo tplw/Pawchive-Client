@@ -2,7 +2,7 @@
 //! transfers: bounded read-ahead, adaptive fetch concurrency and playback
 //! priority over background work.
 
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -128,14 +128,34 @@ impl ReadaheadWindow {
 
 const RATE_ALPHA: f64 = 0.5;
 
-/// Adaptive fetch concurrency. It compares the measured throughput of one
-/// upstream connection with how fast the player drains the loopback socket
-/// (which reflects the video's bitrate and the player's buffer). When one
-/// connection already keeps up with a wide margin, fewer parallel ranges are
-/// enough; when playback would outrun a connection, more are scheduled ahead.
+/// Shared between the player and all range requests for one registration.
+#[derive(Debug, Default)]
+pub struct PlaybackBuffer {
+    // Zero means no report. Otherwise one plus contiguous seconds ahead.
+    level: AtomicU8,
+    bytes_per_second: AtomicU64,
+}
+
+impl PlaybackBuffer {
+    pub(crate) fn report(&self, ahead: u8, size: u64, playback_seconds: Option<f64>) {
+        if let Some(duration) = playback_seconds.filter(|d| d.is_finite() && *d > 0.0) {
+            let rate = (size as f64 / duration) as u64;
+            self.bytes_per_second.store(rate, Ordering::Relaxed);
+        }
+        self.level.store(ahead.saturating_add(1), Ordering::Relaxed);
+    }
+
+    fn demand(&self) -> Option<u64> {
+        let rate = self.bytes_per_second.load(Ordering::Relaxed);
+        (rate > 0).then_some(rate)
+    }
+}
+
+/// Compare measured upstream throughput with average media demand at the
+/// current speed. Fall back to socket drain until metadata is available.
 #[derive(Debug, Default)]
 pub struct BandwidthController {
-    buffer: Option<Arc<AtomicU8>>,
+    buffer: Arc<PlaybackBuffer>,
     fetch_rate: Option<f64>,
     playback_rate: Option<f64>,
 }
@@ -146,10 +166,11 @@ impl BandwidthController {
         Self::default()
     }
 
-    pub fn with_buffer(buffer: Arc<AtomicU8>) -> Self {
+    pub fn with_buffer(buffer: Arc<PlaybackBuffer>) -> Self {
         Self {
-            buffer: Some(buffer),
-            ..Self::default()
+            buffer,
+            fetch_rate: None,
+            playback_rate: None,
         }
     }
 
@@ -175,17 +196,19 @@ impl BandwidthController {
         });
     }
 
-    /// Smaller requests when the decoder is starved or a connection is
-    /// slow. Target roughly two seconds of traffic per range.
+    /// Limit speculative ranges to roughly six seconds of media or two
+    /// seconds of network traffic, whichever is smaller. Keep MiB-aligned
+    /// requests to avoid excessive round trips for low bitrate streams.
     pub fn range_bytes(&self, cap: u64) -> u64 {
-        let low = self
-            .buffer
-            .as_ref()
-            .is_some_and(|b| matches!(b.load(Ordering::Relaxed), 1..=4));
-        let target = self
+        let low = matches!(self.buffer.level.load(Ordering::Relaxed), 1..=4);
+        let network = self
             .fetch_rate
             .map(|rate| (rate * 2.0) as u64)
             .unwrap_or(cap);
+        let target = self
+            .buffer
+            .demand()
+            .map_or(network, |rate| network.min(rate.saturating_mul(6)));
         let target = (target / MIB).max(1).saturating_mul(MIB);
         cap.min(if low { target.min(2 * MIB) } else { target })
     }
@@ -194,16 +217,16 @@ impl BandwidthController {
     /// known, prefetch two chunks so parallelism starts immediately.
     pub fn target_inflight(&self, max_inflight: usize) -> usize {
         let max_inflight = max_inflight.max(1);
-        // Zero means the player has not reported yet. Otherwise the
-        // value is one plus seconds ahead in the current contiguous range.
-        let level = self
-            .buffer
-            .as_ref()
-            .map_or(0, |v| v.load(Ordering::Relaxed));
+        let level = self.buffer.level.load(Ordering::Relaxed);
         if level >= 21 {
             return 1;
         }
-        let target = match (self.fetch_rate, self.playback_rate) {
+        let demand = self
+            .buffer
+            .demand()
+            .map(|n| n as f64)
+            .or(self.playback_rate);
+        let target = match (self.fetch_rate, demand) {
             (Some(fetch), Some(play)) if fetch > 0.0 => {
                 // Two times headroom over the current playback rate so the
                 // read-ahead buffer grows instead of only keeping up.
@@ -321,10 +344,11 @@ mod tests {
 
     #[test]
     fn shrink_ranges_when_buffer_is_low_or_provider_is_slow() {
-        let buffer = Arc::new(AtomicU8::new(2));
+        let buffer = Arc::new(PlaybackBuffer::default());
+        buffer.report(1, 0, None);
         let mut controller = BandwidthController::with_buffer(buffer.clone());
         assert_eq!(controller.range_bytes(16 * MIB), 2 * MIB);
-        buffer.store(21, Ordering::Relaxed);
+        buffer.report(20, 0, None);
         assert_eq!(controller.range_bytes(16 * MIB), 16 * MIB);
         controller.observe_fetch(MIB, Duration::from_secs(4));
         assert_eq!(controller.range_bytes(16 * MIB), MIB);
@@ -367,15 +391,40 @@ mod tests {
     }
 
     #[test]
+    fn effective_duration_bounds_read_ahead_even_when_socket_writes_burst() {
+        let buffer = Arc::new(PlaybackBuffer::default());
+        let mut controller = BandwidthController::with_buffer(buffer.clone());
+        controller.observe_fetch(8 * MIB, Duration::from_secs(1));
+        controller.observe_playback(8 * MIB, Duration::from_millis(1));
+        buffer.report(10, 600 * MIB, Some(1200.0));
+        assert_eq!(controller.range_bytes(16 * MIB), 3 * MIB);
+        assert_eq!(controller.target_inflight(4), 1);
+        // Double speed halves the effective duration. A later stall report
+        // without metadata must preserve this estimate.
+        buffer.report(10, 600 * MIB, Some(600.0));
+        assert_eq!(controller.range_bytes(16 * MIB), 6 * MIB);
+        buffer.report(0, 600 * MIB, None);
+        assert_eq!(controller.range_bytes(16 * MIB), 2 * MIB);
+        assert_eq!(controller.target_inflight(4), 2);
+        buffer.report(0, 600 * MIB, Some(40.0));
+        assert_eq!(controller.target_inflight(4), 4);
+        assert_eq!(controller.target_inflight(2), 2);
+        buffer.report(21, 600 * MIB, Some(f64::INFINITY));
+        assert_eq!(controller.target_inflight(4), 1);
+        assert_eq!(controller.range_bytes(4 * MIB), 4 * MIB);
+    }
+
+    #[test]
     fn player_buffer_limits_socket_bursts() {
-        let level = Arc::new(AtomicU8::new(1));
+        let level = Arc::new(PlaybackBuffer::default());
+        level.report(0, 0, None);
         let mut controller = BandwidthController::with_buffer(level.clone());
         controller.observe_fetch(MIB, Duration::from_secs(1));
         controller.observe_playback(MIB, Duration::from_millis(2));
         assert_eq!(controller.target_inflight(4), 4);
-        level.store(10, Ordering::Relaxed);
+        level.report(9, 0, None);
         assert_eq!(controller.target_inflight(4), 2);
-        level.store(21, Ordering::Relaxed);
+        level.report(20, 0, None);
         assert_eq!(controller.target_inflight(4), 1);
     }
 

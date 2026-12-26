@@ -172,12 +172,34 @@ impl RemoteBody {
 }
 
 pub(super) async fn pipe_remote(
-    session: Arc<RemoteSession>,
-    start: u64,
+    (session, cache): (Arc<RemoteSession>, Option<PlaybackCache>),
+    mut start: u64,
     end: u64,
     parts: Parts,
 ) -> Result<Duration, RemoteChunkError> {
     let began = Instant::now();
+    if let Some(cache) = cache {
+        let (cursor, files) = cache.blocks(start, end).await;
+        for mut file in files {
+            let mut buf = vec![0; 64 * 1024];
+            while file.limit() > 0 {
+                let n = file
+                    .read(&mut buf)
+                    .await
+                    .map_err(|_| RemoteChunkError::Body)?;
+                if n == 0 {
+                    return Err(RemoteChunkError::Body);
+                }
+                forward(&parts, &buf[..n])
+                    .await
+                    .map_err(|_| RemoteChunkError::Body)?;
+            }
+        }
+        start = cursor;
+        if start > end {
+            return Ok(began.elapsed());
+        }
+    }
     let mut body = RemoteBody::open(&session, start, end).await?;
     while let Some(chunk) = body.next(&session).await? {
         forward(&parts, &chunk)

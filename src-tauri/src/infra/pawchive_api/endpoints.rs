@@ -188,16 +188,27 @@ impl ApiClient {
         post_id: &str,
         cancel: Option<&CancellationToken>,
     ) -> AppResult<Post> {
+        self.post_with_refresh(service, creator_id, post_id, cancel, false)
+            .await
+    }
+
+    pub(crate) async fn post_with_refresh(
+        &self,
+        service: &str,
+        creator_id: &str,
+        post_id: &str,
+        cancel: Option<&CancellationToken>,
+        refresh: bool,
+    ) -> AppResult<Post> {
         let service = validate_service(service)?;
         let creator_id = validate_id(creator_id, "creator id")?;
         let post_id = validate_id(post_id, "post id")?;
-        self.get_json(
-            &format!("{service}/user/{creator_id}/post/{post_id}"),
-            &[],
-            Duration::from_secs(120),
-            cancel,
-        )
-        .await
+        let path = format!("{service}/user/{creator_id}/post/{post_id}");
+        if refresh {
+            return self.get_json_uncached(&path, &[], cancel).await;
+        }
+        self.get_json(&path, &[], Duration::from_secs(120), cancel)
+            .await
     }
 
     pub async fn comments(

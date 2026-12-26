@@ -16,13 +16,13 @@ use range::{is_not_modified, parse_content_range, parse_range, ByteRange};
 pub use mime::content_type_for_name;
 
 use crate::infra::streaming::{
-    BandwidthController, PlaybackPriority, ReadaheadWindow, StreamingTuning, MIB,
+    BandwidthController, PlaybackBuffer, PlaybackPriority, ReadaheadWindow, StreamingTuning, MIB,
 };
 use crate::shared::error::{AppError, AppResult};
 use std::collections::{HashMap, VecDeque};
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tokio::fs::File;
@@ -72,7 +72,7 @@ enum MediaSource {
 struct Registered {
     source: MediaSource,
     at: Instant,
-    buffer: Arc<AtomicU8>,
+    buffer: Arc<PlaybackBuffer>,
     counters: Arc<stream_metrics::Counters>,
     leased: bool,
     awaiting_view: bool,
@@ -381,7 +381,7 @@ impl LocalMediaServer {
         Some(crate::infra::stream_metrics::snapshot(&key))
     }
 
-    pub(crate) fn report_buffer(&self, url: &str, seconds: u8) {
+    pub(crate) fn report_buffer(&self, url: &str, seconds: u8, playback_seconds: Option<f64>) {
         let Ok(base) = self.base_url.read() else {
             return;
         };
@@ -391,9 +391,13 @@ impl LocalMediaServer {
         if let Ok(tokens) = self.tokens.lock() {
             if let Some(entry) = tokens.get(token) {
                 self.priority.report_buffer(seconds);
-                entry
-                    .buffer
-                    .store(seconds.saturating_add(1), Ordering::Relaxed);
+                let size = match &entry.source {
+                    MediaSource::Mega(s) => s.file.size,
+                    MediaSource::Proton(s) => s.file.size,
+                    MediaSource::Remote(s, _) => s.original.size,
+                    _ => 0,
+                };
+                entry.buffer.report(seconds, size, playback_seconds);
             }
         }
     }
@@ -590,11 +594,7 @@ async fn handle_connection(mut socket: TcpStream, server: LocalMediaServer) -> s
                         .as_deref()
                         .unwrap_or_else(|| content_type_for_name(&s.file.name)),
                 )),
-                MediaSource::Remote(s, _) => Some((
-                    s.original.size,
-                    s.original.etag.clone(),
-                    s.original.content_type.as_str(),
-                )),
+                // Remote responses also reuse partial hits in serve_remote.
                 _ => None,
             };
             if let Some((size, etag, mime)) =
@@ -646,6 +646,9 @@ async fn handle_connection(mut socket: TcpStream, server: LocalMediaServer) -> s
         }
     };
     tokio::select! {
+        // During rapid seeks prefer a queued disconnect over starting
+        // another origin request or scheduling more speculative ranges.
+        biased;
         _ = peer.read_u8() => Ok(()),
         result = stream_metrics::scope(counters,serve) => result,
     }
@@ -793,7 +796,7 @@ where
                 history.record(start + written, &bytes);
             }
             if let Some((cache, server)) = recording {
-                cache.record(server, start + written, &bytes);
+                cache.record_range(server, start + written, &bytes);
             }
             written += bytes.len() as u64;
         }
@@ -952,7 +955,7 @@ async fn serve_mega(
     method: &str,
     stream: Arc<crate::infra::providers::mega::MegaStream>,
     server: LocalMediaServer,
-    buffer: Arc<AtomicU8>,
+    buffer: Arc<PlaybackBuffer>,
 ) -> std::io::Result<()> {
     let length = stream.file.size;
     let etag = format!("\"mega-{}-{length:x}\"", stream.link.handle);
@@ -1096,7 +1099,7 @@ async fn serve_proton(
     method: &str,
     stream: Arc<crate::infra::providers::proton::ProtonStream>,
     server: LocalMediaServer,
-    buffer: Arc<AtomicU8>,
+    buffer: Arc<PlaybackBuffer>,
 ) -> std::io::Result<()> {
     let length = stream.file.size;
     let etag = format!("\"proton-{}-{length:x}\"", stream.file.uid);
@@ -1485,7 +1488,7 @@ async fn serve_remote(
     method: &str,
     session: Arc<RemoteSession>,
     server: LocalMediaServer,
-    buffer: Arc<AtomicU8>,
+    buffer: Arc<PlaybackBuffer>,
     cache: Option<PlaybackCache>,
 ) -> std::io::Result<()> {
     let source = session.original.clone();
@@ -1546,26 +1549,52 @@ async fn serve_remote(
         })
         .map(|p| (p.bytes.clone(), (start - p.start) as usize))
         .max_by_key(|(bytes, offset)| bytes.len() - offset);
-    let reused = prefix.as_ref().map_or(0, |(bytes, offset)| {
-        ((bytes.len() - offset) as u64).min(body_length)
+    // An open-ended seek often starts inside the rolling history but
+    // extends well past it. Chain any primed bytes with contiguous pages,
+    // and request only the suffix. Never cross a gap or another registration.
+    let probe = prefix.as_ref().map(|(bytes, offset)| {
+        let n = ((bytes.len() - offset) as u64).min(body_length) as usize;
+        &bytes[*offset..*offset + n]
     });
-    if reused == body_length {
-        if let Some((bytes, offset)) = &prefix {
-            write_media_headers(
-                &mut socket,
-                prepared.status,
-                &source.content_type,
-                body_length,
-                etag,
-                prepared.range,
-            )
-            .await?;
-            let slice = &bytes[*offset..*offset + reused as usize];
+    let after_probe = start + probe.map_or(0, |slice| slice.len() as u64);
+    let (cursor, pages) = if media {
+        history.prefix(after_probe, end)
+    } else {
+        (after_probe, Vec::new())
+    };
+    let (cursor, disk) = match &cache {
+        Some(cache) => cache.blocks(cursor, end).await,
+        None => (cursor, Vec::new()),
+    };
+    let write_prefix = async |socket: &mut OwnedWriteHalf| -> std::io::Result<()> {
+        if let Some(slice) = probe {
             if let Some(writer) = &cache {
                 writer.record(&server, start, slice);
             }
-            return socket.write_all(slice).await;
+            socket.write_all(slice).await?;
         }
+        for (page, range) in pages {
+            socket.write_all(&page[range]).await?;
+        }
+        for mut file in disk {
+            tokio::io::copy(&mut file, &mut *socket).await?;
+            if file.limit() != 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+        }
+        Ok(())
+    };
+    if cursor > end {
+        write_media_headers(
+            &mut socket,
+            prepared.status,
+            &source.content_type,
+            body_length,
+            etag,
+            prepared.range,
+        )
+        .await?;
+        return write_prefix(&mut socket).await;
     }
     if let Some(writer) = &cache {
         if let Some(file) = writer.replay(start, end).await {
@@ -1600,7 +1629,7 @@ async fn serve_remote(
     // Share one bounded window per server, keyed by this exact source. A
     // provider that cannot serve the window still gets the exact request.
     const TAIL: u64 = 256 * 1024;
-    if length > TAIL && start >= length - TAIL && is_media_stream(&source.content_type) {
+    if cursor == start && length > TAIL && start >= length - TAIL && media {
         let base = length - TAIL;
         let fetch = async {
             read_remote_range(source.clone(), base, length - 1)
@@ -1636,7 +1665,6 @@ async fn serve_remote(
     let upstream_end = |cursor: u64| end.min(cursor.saturating_add(chunk - 1));
     // Skip cached bytes only on validated 206 responses. A 200 still
     // follows the original sequential path from the requested offset.
-    let cursor = start + reused;
     let response = match session.open(cursor, upstream_end(cursor)).await {
         Ok(response) => response,
         Err(RemoteChunkError::Open(RemoteOpenError::Timeout)) => {
@@ -1736,15 +1764,13 @@ async fn serve_remote(
             .await;
     }
 
-    if let Some((bytes, offset)) = prefix {
-        let slice = &bytes[offset..offset + reused as usize];
-        if let Some(writer) = &cache {
-            writer.record(&server, start, slice);
-        }
-        socket.write_all(slice).await?;
+    if let Some(writer) = &cache {
+        writer.validate_ranges(&response);
     }
+    let fetch_context = (session.clone(), cache.clone());
+    write_prefix(&mut socket).await?;
     let start = cursor;
-    let body_length = body_length - reused;
+    let body_length = end - start + 1;
     let first_len = body_length.min(chunk);
     let mut controller = BandwidthController::with_buffer(buffer);
     let mut window = ReadaheadWindow::new(tuning).sharing(&server.budget);
@@ -1770,7 +1796,7 @@ async fn serve_remote(
                     history.record(offset, &data);
                 }
                 if let Some(writer) = &cache {
-                    writer.record(&server, offset, &data);
+                    writer.record_range(&server, offset, &data);
                 }
                 if let Some(probe) = probe.as_mut() {
                     let keep = data.len().min(PROBE_LIMIT as usize - probe.len());
@@ -1788,7 +1814,7 @@ async fn serve_remote(
                         end,
                         &mut schedule_cursor,
                         &mut unscheduled,
-                        &session,
+                        &fetch_context,
                         pipe_remote,
                     );
                 }
@@ -1821,7 +1847,7 @@ async fn serve_remote(
         end,
         &mut schedule_cursor,
         &mut unscheduled,
-        &session,
+        &fetch_context,
         recording,
         media.then_some(&history),
         pipe_remote,
@@ -2600,6 +2626,18 @@ mod tests {
         .expect("prefetch should start after the startup bytes reach the player");
         let request = read_request(&mut second).await.unwrap().unwrap();
         assert!(request.contains(&format!("bytes={chunk}-")));
+        // Seeking away must release the shared budget even when both the
+        // original body and a speculative read are blocked at the origin.
+        drop(response);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while server.priority.is_active()
+                || server.budget.available_permits() < StreamingTuning::current().max_inflight
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("abandoning playback must free stalled prefetch slots");
     }
 
     #[tokio::test]
@@ -3034,3 +3072,6 @@ mod cloud_bench;
 
 #[cfg(test)]
 mod cloud_tests;
+
+#[cfg(test)]
+mod disk_tests;
