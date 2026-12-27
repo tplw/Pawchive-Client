@@ -201,6 +201,17 @@ playback do not make a second metadata request for every file in the folder.
 
 ## Source recovery
 
+For a remote item, network failures while offline wait until the device
+comes online. A network change can refresh a stalled stream. Healthy
+playback keeps its buffer. Paused items wait for Play and switching items
+discards the old recovery. A local file or an offline-only item never
+uses this path. A changed provider file, missing file or quota error
+still stops the relevant request.
+
+The loopback range reader resumes a broken response at the first missing
+byte. Its first retry is immediate. Two further attempts use a short
+backoff and require forward progress and a matching validator.
+
 For signed Pawchive links, the player requests a fresh post when opening
 a link due to expire within 30 seconds or recovering from a playback error.
 It checks the creator, post, file path and media kind before switching.

@@ -1,6 +1,6 @@
 import { bufferReporter } from "../model/bufferReporter";
 import { GestureSurface } from "./GestureSurface";
-import { useStreamHealth } from "../model/useStreamHealth";
+import { PlaybackConnection, useStreamHealth } from "../model/useStreamHealth";
 import { playbackStats, recordPlaybackFailure } from "../model/diagnostics";
 import { canFloat, togglePicture } from "../model/picture";
 import { useNativePlayback, wantsNativePlayback } from "../model/useNativePlayback";
@@ -112,9 +112,11 @@ export function Player() {
   );
   const isAudio = item?.mediaKind === "audio";
   const pendingSeek = useSeekEvent(videoRef, loadedItemRef);
+  const connection = useMemo(() => item && !item.offlineOnly && !item.localPath
+    ? new PlaybackConnection() : undefined, [item]);
   const recover = useRef<(() => void) | null>(null);
   const nativePlayback = useNativePlayback({
-    recover,
+    recover, connection,
     itemId, source, progressKeys, engine: settings.playbackEngine, resumeRef, pendingSeek, videoRef, audio: isAudio,
   });
   const useNative = nativePlayback.native;
@@ -130,6 +132,7 @@ export function Player() {
   });
   const { onLoadedMetadata, onLoadedData, onError, retry, codecFailure, dismissVlc } = useMediaSource({
     item,
+    connection,
     videoRef,
     pendingSeek,
     preferNative: wantsNativePlayback(settings.playbackEngine, supportsNativePlayback),
@@ -252,6 +255,7 @@ export function Player() {
   }, [itemId, pendingSeek, retry, useNative]);
   useEffect(() => { recover.current = refreshSource; }, [refreshSource]);
   const stream = useStreamHealth({
+    connection,
     id: itemId, source, video: videoRef, native: useNative, waiting: buffering,
     diagnostics: settings.playbackStats && expanded, retry: refreshSource,
     stop: message => {
@@ -291,7 +295,7 @@ export function Player() {
   const playAttempt = useRef(0);
   const requestPlayback = useCallback(() => {
     const video = videoRef.current;
-    if (useNative || !video || !source || !itemId || !usePlayerStore.getState().playing) return;
+    if (useNative || connection?.pending || !video || !source || !itemId || !usePlayerStore.getState().playing) return;
     const attempt = ++playAttempt.current;
     void video.play().catch((reason: unknown) => {
       const state = usePlayerStore.getState();
@@ -307,7 +311,7 @@ export function Player() {
         useAppStore.getState().toast("info", "Playback paused", "Press Play to retry.");
       }
     });
-  }, [itemId, source, setPlaying, useNative]);
+  }, [itemId, source, setPlaying, useNative, connection]);
 
   useEffect(() => {
     if (playing && !useNative) requestPlayback();
@@ -347,6 +351,10 @@ export function Player() {
   }, [requestPlayback]);
 
   const togglePlayback = useCallback(() => {
+    if (connection?.pending) {
+      usePlayerStore.getState().toggle();
+      return;
+    }
     if (nativePlayback.error) {
       setPlaying(true);
       refreshSource();
@@ -371,7 +379,7 @@ export function Player() {
       setPlaying(false);
       video.pause();
     }
-  }, [forcePlayback, nativePlayback.error, refreshSource, retryNative, setPlaying, useNative]);
+  }, [connection, forcePlayback, nativePlayback.error, refreshSource, retryNative, setPlaying, useNative]);
 
   const collapse = useCallback(() => {
     saveProgress();
@@ -532,7 +540,7 @@ export function Player() {
         if (loadedItemRef.current === item.id) setPlaying(true);
       }}
       onPause={() => {
-        if (useNative) return;
+        if (useNative || connection?.pending) return;
         if (loadedItemRef.current !== item.id) return;
         setPlaying(false);
         saveProgress();

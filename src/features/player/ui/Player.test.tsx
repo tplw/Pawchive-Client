@@ -152,6 +152,133 @@ describe("player", () => {
     expect(usePlayerStore.getState().playing).toBe(false);
   });
 
+  it.each(["continue", "pause", "switch"] as const)("holds a failed cloud connection until online (%s)", async action => {
+    const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    const resolve = vi.mocked(api.resolveMedia).mockReset()
+      .mockRejectedValueOnce({ code: "network", message: "Disconnected", retryable: true })
+      .mockResolvedValue({ name: "clip.mp4", kind: "video", size: 100, provider: "nextcloud", url: "http://127.0.0.1:1/media/reconnected" });
+    usePlayerStore.setState({ currentId: providerItem.id, queue: [providerItem], currentTime: 41 });
+    const view = render(<Player />);
+    try {
+      await act(async () => {});
+      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(usePlayerStore.getState().playing).toBe(true);
+      if (action === "pause") fireEvent.click(screen.getByLabelText("Pause"));
+      if (action === "switch") act(() => usePlayerStore.getState().playItems([item]));
+      online.mockReturnValue(true);
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("online"));
+      });
+      if (action === "switch") {
+        expect(resolve).toHaveBeenCalledTimes(1);
+        expect(document.querySelector("video")?.src).toBe(item.url);
+        return;
+      }
+      if (action === "pause") {
+        expect(resolve).toHaveBeenCalledTimes(1);
+        expect(usePlayerStore.getState().playing).toBe(false);
+        fireEvent.click(screen.getByLabelText("Play"));
+      }
+      const video = document.querySelector("video")!;
+      await waitFor(() => expect(video.src).toContain("/reconnected"));
+      expect(resolve).toHaveBeenCalledTimes(2);
+      expect(resolve.mock.calls[1][1]).toBe(true);
+      fireEvent.loadedMetadata(video);
+      expect(video.currentTime).toBe(41);
+    } finally {
+      online.mockRestore();
+      view.unmount();
+    }
+  });
+
+  it("preserves the displayed WebView position if a cloud stream breaks while offline", async () => {
+    const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+    const base = "http://127.0.0.1:1/media/";
+    const resolve = vi.mocked(api.resolveMedia).mockReset();
+    for (const name of ["old", "new"]) {
+      resolve.mockResolvedValueOnce({ name, kind: "video", size: 100, provider: "nextcloud", url: base + name });
+    }
+    usePlayerStore.setState({ currentId: providerItem.id, queue: [providerItem] });
+    const view = render(<Player />);
+    try {
+      const video = document.querySelector("video")!;
+      await waitFor(() => expect(video.src).toBe(base + "old"));
+      fireEvent.loadedMetadata(video);
+      video.currentTime = 46;
+      fireEvent.timeUpdate(video);
+      online.mockReturnValue(false);
+      fireEvent(window, new Event("offline"));
+      Object.defineProperty(video, "error", { configurable: true, value: { code: 2 } });
+      await act(async () => { fireEvent.error(video); });
+      expect(resolve).toHaveBeenCalledTimes(1);
+      video.currentTime = 0;
+      online.mockReturnValue(true);
+      fireEvent(window, new Event("online"));
+      await waitFor(() => expect(video.src).toBe(base + "new"));
+      fireEvent.loadedMetadata(video);
+      expect(video.currentTime).toBe(46);
+    } finally {
+      online.mockRestore();
+      view.unmount();
+    }
+  });
+
+  it("does not auto-retry a known missing attachment after going online", async () => {
+    const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    const resolve = vi.mocked(api.resolveMedia).mockReset()
+      .mockRejectedValue({ code: "unavailable", message: "Gone", retryable: false });
+    usePlayerStore.setState({ currentId: providerItem.id, queue: [providerItem] });
+    const view = render(<Player />);
+    try {
+      await waitFor(() => expect(usePlayerStore.getState().playing).toBe(false));
+      online.mockReturnValue(true);
+      fireEvent(window, new Event("online"));
+      expect(resolve).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      online.mockRestore();
+    }
+  });
+
+  it("reconnects an offline native stream at its last displayed frame", async () => {
+    const settings = useAppStore.getState().settings;
+    const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+    device.native = true;
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "automatic" } });
+    usePlayerStore.setState({ currentId: providerItem.id, queue: [providerItem], currentTime: 38 });
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 96, 56));
+    const resolve = vi.mocked(api.resolveMedia).mockReset();
+    for (const name of ["old", "fresh"]) {
+      resolve.mockResolvedValueOnce({ name, kind: "video", size: 100, provider: "nextcloud", url: "http://127.0.0.1:1/media/" + name });
+    }
+    let fail!: () => void;
+    vi.mocked(api.playNative).mockImplementationOnce((_u, _p, _v, _r, _signal, start) => {
+      start("live");
+      return new Promise(done => { fail = () => done({ reason: "failed", failure: "buffer", position: 80, duration: 120 }); });
+    }).mockImplementationOnce(() => new Promise(() => {}));
+    vi.mocked(api.syncNative).mockResolvedValue({ position: 46, duration: 120, buffered: 86, waiting: false, aspect: 1.5 });
+    const view = render(<Player />);
+    try {
+      await waitFor(() => expect(usePlayerStore.getState().currentTime).toBe(46));
+      online.mockReturnValue(false);
+      await act(async () => fail());
+      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(document.querySelector("video")).not.toHaveAttribute("src");
+      online.mockReturnValue(true);
+      fireEvent(window, new Event("online"));
+      await waitFor(() => expect(api.playNative).toHaveBeenCalledTimes(2));
+      expect(vi.mocked(api.playNative).mock.calls[1].slice(0, 2)).toEqual(["http://127.0.0.1:1/media/fresh", 46]);
+    } finally {
+      view.unmount();
+      online.mockRestore();
+      layout.mockRestore();
+      vi.mocked(api.playNative).mockReset();
+      useAppStore.setState({ settings });
+    }
+  });
+
   it("stops playback when a provider file has disappeared", async () => {
     usePlayerStore.setState({queue:[providerItem], currentId:providerItem.id});
     vi.mocked(api.resolveMedia).mockRejectedValueOnce({code:"not_found",message:"File unavailable",retryable:false});

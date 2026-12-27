@@ -31,6 +31,21 @@ export function contiguousEnd(video: HTMLMediaElement) {
   return 0;
 }
 
+/** Shared by the resolver and both decoders for one remote queue item. */
+export class PlaybackConnection {
+  pending = false;
+
+  defer(error?: unknown) {
+    if (navigator.onLine !== false) return false;
+    if (error !== undefined) {
+      const code = (error as { code?: string } | null)?.code;
+      if (code !== "network" && code !== "timeout") return false;
+    }
+    this.pending = true;
+    return true;
+  }
+}
+
 type Options = {
   id?: string;
   source: string | null;
@@ -38,12 +53,13 @@ type Options = {
   native: boolean;
   waiting: boolean;
   diagnostics: boolean;
+  connection?: PlaybackConnection;
   retry: () => void;
   stop: (message: string) => void;
 };
 
 export function useStreamHealth(options: Options) {
-  const { id, source, native, video, diagnostics } = options;
+  const { id, source, native, video, diagnostics, connection } = options;
   const actions = useRef(options);
   useEffect(() => {
     actions.current = options;
@@ -56,8 +72,8 @@ export function useStreamHealth(options: Options) {
 
   useEffect(() => {
     setStatsText("");
-    if (!id || !source) return;
-    const loopback = source.startsWith("http://127.0.0.1:");
+    if (!id || (!source && !connection)) return;
+    const loopback = source?.startsWith("http://127.0.0.1:");
     let active = true;
     let polling = false;
     let lastPoll = -Infinity;
@@ -75,8 +91,23 @@ export function useStreamHealth(options: Options) {
       advanced = Date.now();
       recovery.current.since = 0;
     };
+    const blocked = () => [404, 429, 509].includes(issue);
+    const reconnect = () => {
+      const state = usePlayerStore.getState();
+      if (!connection || !active || !state.playing || state.currentId !== id ||
+          navigator.onLine === false || blocked()) return;
+      if (!connection.pending) {
+        // Joining a different network should not discard a healthy buffer.
+        const time = native ? state.currentTime : video.current?.currentTime;
+        if (!source || time !== position || Date.now() - advanced < 2000 || recovery.current.attempted) return;
+      }
+      connection.pending = false;
+      recovery.current = { attempted: true, since: 0 };
+      reset();
+      refresh();
+    };
     const poll = () => {
-      if (!active || usePlayerStore.getState().currentId !== id) return;
+      if (!source || !active || usePlayerStore.getState().currentId !== id) return;
       const state = usePlayerStore.getState();
       const now = Date.now();
       const element = video.current;
@@ -94,6 +125,8 @@ export function useStreamHealth(options: Options) {
       }
       const idle = now - advanced;
       const stalled = state.playing && idle >= 2000;
+      // A network outage must not spend either the retry or the watchdog.
+      if (connection && navigator.onLine === false && !blocked()) return;
       if (
         loopback &&
         state.playing &&
@@ -144,7 +177,7 @@ export function useStreamHealth(options: Options) {
       // switch engines before applying the WebView retry limit.
       if (!native && stalled && idle >= 20000) {
         advanced = now;
-        if (recovery.current.attempted || [404, 429, 509].includes(issue)) {
+        if (recovery.current.attempted || blocked()) {
           actions.current.stop(
             providerHealth(issue) || "Playback stopped responding. Retry or download the file.",
           );
@@ -154,16 +187,25 @@ export function useStreamHealth(options: Options) {
         }
       }
     };
-    const timer = window.setInterval(poll, 1000);
+    const timer = source ? window.setInterval(poll, 1000) : undefined;
+    const network = connection && (navigator as Navigator & { connection?: EventTarget }).connection;
+    if (connection) window.addEventListener("online", reconnect);
+    network?.addEventListener?.("change", reconnect);
+    const unsubscribe = connection && usePlayerStore.subscribe((current, previous) => {
+      if (connection.pending && current.playing && !previous.playing) reconnect();
+    });
     if (loopback) window.addEventListener("pawchive:rebound", refresh);
     window.addEventListener("pawchive:seek", reset);
     return () => {
       active = false;
       window.clearInterval(timer);
+      unsubscribe?.();
+      window.removeEventListener("online", reconnect);
+      network?.removeEventListener?.("change", reconnect);
       window.removeEventListener("pawchive:rebound", refresh);
       window.removeEventListener("pawchive:seek", reset);
     };
-  }, [id, source, native, video]);
+  }, [id, source, native, video, connection]);
 
   return { stats: diagnostics ? statsText : "" };
 }

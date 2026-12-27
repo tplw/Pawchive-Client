@@ -2,19 +2,20 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../shared/api";
 import { usePlayerStore } from "./store";
-import { providerHealth, useStreamHealth } from "./useStreamHealth";
+import { PlaybackConnection, providerHealth, useStreamHealth } from "./useStreamHealth";
 
 vi.mock("../../../shared/api", () => ({
   api: { reportMediaBuffer: vi.fn().mockResolvedValue(undefined), streamStats: vi.fn() },
 }));
 
-function mount() {
+function mount(remote = false) {
   const options = {
     id: "a",
     source: "http://127.0.0.1:3000/media/a",
     video: { current: document.createElement("video") },
     native: false,
     waiting: true,
+    connection: remote ? new PlaybackConnection() : undefined,
     diagnostics: true,
     playing: true,
     retry: vi.fn(),
@@ -98,5 +99,38 @@ describe("stream recovery", () => {
     await advance(18000);
     expect(view.retry).not.toHaveBeenCalled();
     expect(view.stop).toHaveBeenCalledWith(providerHealth(509));
+  });
+
+  it("suspends the offline watchdog and retries once after reconnection", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      const view = mount(true);
+      await advance(55000);
+      expect(view.retry).not.toHaveBeenCalled();
+      expect(view.stop).not.toHaveBeenCalled();
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+      expect(view.retry).toHaveBeenCalledTimes(1);
+    } finally { online.mockRestore(); }
+  });
+
+  it("only retries a network change when the current remote stream has stalled", async () => {
+    const connection = new EventTarget();
+    Object.defineProperty(navigator, "connection", { value: connection, configurable: true });
+    try {
+      const view = mount(true);
+      await advance(3000);
+      view.video.current.currentTime = 12;
+      connection.dispatchEvent(new Event("change"));
+      expect(view.retry).not.toHaveBeenCalled();
+      await advance(4000);
+      connection.dispatchEvent(new Event("change"));
+      connection.dispatchEvent(new Event("change"));
+      expect(view.retry).toHaveBeenCalledTimes(1);
+      view.unmount();
+      connection.dispatchEvent(new Event("change"));
+      expect(view.retry).toHaveBeenCalledTimes(1);
+    } finally { Reflect.deleteProperty(navigator, "connection"); }
   });
 });

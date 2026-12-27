@@ -4,7 +4,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::io::Seek;
 
-const BLOCK: u64 = 2 * 1024 * 1024;
+pub(super) const BLOCK: u64 = 2 * 1024 * 1024;
 
 impl PlaybackCache {
     pub(crate) fn validate_ranges(&self, response: &reqwest::Response) -> bool {
@@ -65,75 +65,51 @@ impl PlaybackCache {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Assembler {
+/// Read the pages only when the writer is ready. The queue cannot pin
+/// older entries in the rewind ring. A gap is a cache miss, never a hole.
+pub(super) async fn publish(
+    prefix: &Prefix,
+    key: &str,
+    server: &LocalMediaServer,
     base: u64,
-    data: Vec<u8>,
-}
-
-impl Assembler {
-    pub(super) async fn append(
-        &mut self,
-        prefix: &Prefix,
-        key: &str,
-        write: Write,
-    ) -> std::io::Result<()> {
-        let mut offset = write.offset;
-        let mut bytes = write.data.as_slice();
-        while !bytes.is_empty() {
-            let base = offset / BLOCK * BLOCK;
-            let n = bytes.len().min((BLOCK - (offset - base)) as usize);
-            if offset == base {
-                self.base = base;
-                self.data.clear();
-            }
-            // Seeks and dropped writes can leave gaps. Resume at the next
-            // aligned boundary instead of allocating sparse files.
-            if self.base + self.data.len() as u64 == offset {
-                self.data.extend_from_slice(&bytes[..n]);
-                if self.data.len() as u64 == BLOCK {
-                    self.publish(prefix, key, &write.server).await?;
-                    self.data.clear();
-                }
-            }
-            offset += n as u64;
-            bytes = &bytes[n..];
-        }
-        Ok(())
+    history: History,
+) -> std::io::Result<()> {
+    let Some(pages) = history.lookup(base, base + BLOCK - 1) else {
+        return Ok(());
+    };
+    let path = prefix.temp.with_file_name(format!("{key}-{base}"));
+    if tokio::fs::symlink_metadata(&path)
+        .await
+        .is_ok_and(|m| m.is_file() && m.len() == BLOCK)
+    {
+        return Ok(());
     }
-
-    async fn publish(
-        &self,
-        prefix: &Prefix,
-        key: &str,
-        server: &LocalMediaServer,
-    ) -> std::io::Result<()> {
-        let path = prefix.temp.with_file_name(format!("{key}-{}", self.base));
-        if tokio::fs::symlink_metadata(&path)
-            .await
-            .is_ok_and(|m| m.is_file() && m.len() == BLOCK)
-        {
-            return Ok(());
-        }
-        let Some(dir) = path.parent() else {
-            return Ok(());
-        };
-        tokio::fs::create_dir_all(dir).await?;
-        let temp = path.with_file_name(format!(".part-{}", uuid::Uuid::new_v4()));
-        let result = async {
-            let mut out = tokio::fs::File::create_new(&temp).await?;
-            out.write_all(&self.data).await?;
-            out.flush().await?;
-            drop(out);
-            let _guard = media_cache::CACHE_FILES.lock().await;
-            tokio::fs::rename(&temp, &path).await
-        }
-        .await;
-        if result.is_err() {
-            let _ = tokio::fs::remove_file(temp).await;
-        }
-        result?;
-        media_cache::published(&path, prefix.limit, server).await;
-        Ok(())
+    let Some(dir) = path.parent() else {
+        return Ok(());
+    };
+    let temp = dir.join(format!(".part-{}", uuid::Uuid::new_v4()));
+    let out_path = temp.clone();
+    let result = async {
+        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            use std::io::Write;
+            if let Some(directory) = out_path.parent() {
+                std::fs::create_dir_all(directory)?;
+            }
+            let mut out = std::fs::File::create_new(out_path)?;
+            for (page, range) in pages {
+                out.write_all(&page[range])?;
+            }
+            out.flush()
+        })
+        .await??;
+        let _guard = media_cache::CACHE_FILES.lock().await;
+        tokio::fs::rename(&temp, &path).await
     }
+    .await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(temp).await;
+    }
+    result?;
+    media_cache::published(&path, prefix.limit, server).await;
+    Ok(())
 }

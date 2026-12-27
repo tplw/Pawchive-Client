@@ -134,6 +134,29 @@ async fn an_error_page_or_invalid_range_does_not_pin_its_validator() {
 }
 
 #[tokio::test]
+async fn a_resumed_range_must_advance_and_keep_its_validator() {
+    for (retry, tag) in [(b"".as_slice(), "\"v1\""), (b"cd".as_slice(), "\"v2\"")] {
+        let mock = MockServer::start().await;
+        for (offset, bytes, etag) in [(0, b"ab".as_slice(), "\"v1\""), (2, retry, tag)] {
+            Mock::given(header("range", format!("bytes={offset}-9")))
+                .respond_with(
+                    ResponseTemplate::new(206)
+                        .insert_header("content-range", format!("bytes {offset}-9/10"))
+                        .insert_header("etag", etag)
+                        .set_body_bytes(bytes.to_vec()),
+                )
+                .expect(1)
+                .mount(&mock)
+                .await;
+        }
+        let server = LocalMediaServer::start().unwrap();
+        let response = reqwest::get(register(&server, &mock, 10)).await.unwrap();
+        assert!(response.bytes().await.is_err());
+        assert_eq!(mock.received_requests().await.unwrap().len(), 2);
+    }
+}
+
+#[tokio::test]
 async fn resumes_an_interrupted_range_at_first_missing_byte() {
     let mock = MockServer::start().await;
     Mock::given(header("Range", "bytes=0-9"))

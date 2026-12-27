@@ -19,6 +19,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Reuse the rewind buffer when saving large cloud files so fast seeks leave fewer gaps in the disk cache.
 - Redraw native video on Linux when a frame arrives or the view changes, saving work while paused.
 - Reuse cached sections across long cloud seeks, fetch only missing ranges and reduce disk work when saving playback blocks.
 - Stream large HLS segments as they arrive and share recent small segment requests during playback.
@@ -40,6 +41,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Recover interrupted cloud playback after the connection returns. Pausing or changing the current video prevents an automatic restart of the old stream.
 - Reopen queued media, playlist previews and downloads after a temporary Pawchive link expires. Renew the matching attachment and keep the temporary signature out of saved links.
 - Match local copies by the full file path. A different attachment with the same name can no longer make a missing video appear playable.
 - Clear stale Android buffer readings after seeking, including when rewinding a long video.

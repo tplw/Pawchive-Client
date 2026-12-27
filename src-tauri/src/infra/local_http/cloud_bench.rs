@@ -8,12 +8,14 @@ async fn origin(size: u64, fault: u16, movie: Option<Arc<Vec<u8>>>) -> (String, 
     let traffic = Arc::new(AtomicU64::new(0));
     let counter = traffic.clone();
     tokio::spawn(async move {
-        let mut first = true;
+        // 1..=4 closes that many successive connections after one frame.
+        // An HTTP status code fails only the first request.
+        let mut failures = if fault < 100 { fault } else { 1 };
         while let Ok((mut socket, _)) = listener.accept().await {
             let bytes = counter.clone();
             let movie = movie.clone();
-            let failure = if first { fault } else { 0 };
-            first = false;
+            let failure = if failures == 0 { 0 } else { fault };
+            failures = failures.saturating_sub(1);
             tokio::spawn(async move {
                 let Some(request) = read_request(&mut socket).await.unwrap_or_default() else {
                     return;
@@ -44,7 +46,7 @@ async fn origin(size: u64, fault: u16, movie: Option<Arc<Vec<u8>>>) -> (String, 
                     }
                     bytes.fetch_add(len, Ordering::Relaxed);
                     pos += len;
-                    if failure == 1 {
+                    if (1..=4).contains(&failure) {
                         break;
                     }
                 }
@@ -55,6 +57,51 @@ async fn origin(size: u64, fault: u16, movie: Option<Arc<Vec<u8>>>) -> (String, 
 }
 
 #[tokio::test]
+async fn interrupted_seek_resumes_at_the_missing_byte_with_a_bounded_retry_budget() {
+    let size = 50 * 1024 * MIB;
+    let start = size / 2 + 71 * MIB;
+    let length = MIB + MIB / 2;
+    for cuts in [3, 4] {
+        let (upstream, traffic) = origin(size, cuts, None).await;
+        let server = LocalMediaServer::start().unwrap();
+        let client = reqwest::Client::new();
+        let url = server.register_remote(RemoteSource {
+            client: client.clone(),
+            url: upstream,
+            headers: vec![],
+            size,
+            content_type: "video/mp4".into(),
+            etag: "\"stable\"".into(),
+        });
+        let response = client
+            .get(&url)
+            .header("Range", format!("bytes={start}-{}", start + length - 1))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 206);
+        let data = response.bytes().await;
+        if cuts == 3 {
+            let data = data.expect("a recoverable interruption must not truncate the response");
+            assert_eq!(data.len() as u64, length);
+            for (i, chunk) in data.chunks(MIB as usize).enumerate() {
+                assert!(chunk
+                    .iter()
+                    .all(|b| *b == ((start / MIB + i as u64) % 251) as u8));
+            }
+            assert_eq!(
+                traffic.load(Ordering::Relaxed),
+                length,
+                "duplicate provider bytes"
+            );
+        } else {
+            assert!(data.is_err(), "persistent failures must stop retrying");
+            assert_eq!(traffic.load(Ordering::Relaxed), MIB);
+        }
+    }
+}
+
+#[tokio::test]
 #[ignore = "cloud performance and fault simulation"]
 async fn benchmark_cloud() {
     for (gb, fault) in [
@@ -62,6 +109,7 @@ async fn benchmark_cloud() {
         (5, 0),
         (10, 0),
         (25, 0),
+        (50, 0),
         (5, 1),
         (5, 403),
         (5, 429),
@@ -225,6 +273,43 @@ async fn compare_cloud_players() {
         println!("upstream bytes {}", traffic.load(Ordering::Relaxed));
         assert!(result.success());
     }
+}
+
+/// Real-time playback through both local-file and remote-range handlers.
+/// Use a generated clip. File length determines how long the test runs.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a generated MP4 and the macOS decoder probe"]
+async fn soak_generated_video() {
+    let path = std::fs::canonicalize(std::env::var("PAW_CLIP").unwrap()).unwrap();
+    let server = LocalMediaServer::start().unwrap();
+    let upstream = server.url_for(&path);
+    let url = server.register_remote(RemoteSource {
+        client: reqwest::Client::builder().no_proxy().build().unwrap(),
+        url: upstream.clone(),
+        headers: vec![],
+        size: path.metadata().unwrap().len(),
+        content_type: "video/mp4".into(),
+        etag: String::new(),
+    });
+    server.set_active_media(&[upstream, url.clone()]).unwrap();
+    let mut probe = tokio::process::Command::new(std::env::var("PAW_PROBE").unwrap())
+        .arg("soak")
+        .arg(&url)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    println!(
+        "server={} decoder={}",
+        std::process::id(),
+        probe.id().unwrap()
+    );
+    let status = probe.wait().await.unwrap();
+    let (bytes, issue) = server.stream_stats(&url).unwrap();
+    println!("total upstream={bytes} recent_status={issue}");
+    server.set_active_media(&[]).unwrap();
+    assert!(status.success());
+    assert!(bytes > 0);
 }
 
 /// Opt-in, online test. Keep signed media links in the process and pass only

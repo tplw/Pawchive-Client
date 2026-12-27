@@ -221,7 +221,8 @@ pub(crate) struct RemoteBody {
     skip: u64,
     cursor: u64,
     end: u64,
-    resumed: bool,
+    attempt_start: u64,
+    resumes: usize,
 }
 
 impl RemoteBody {
@@ -231,7 +232,8 @@ impl RemoteBody {
             skip,
             cursor: start,
             end,
-            resumed: false,
+            attempt_start: start,
+            resumes: 0,
         }
     }
 
@@ -241,7 +243,8 @@ impl RemoteBody {
             skip: 0,
             cursor: start,
             end,
-            resumed: false,
+            attempt_start: start,
+            resumes: 0,
         }
     }
 
@@ -281,11 +284,27 @@ impl RemoteBody {
             let result = tokio::time::timeout(Duration::from_secs(60), response.chunk()).await;
             let Ok(Ok(Some(chunk))) = result else {
                 stream_metrics::issue(if result.is_err() { 408 } else { 502 });
-                if self.resumed {
+                // An isolated disconnect gets an immediate retry. Allow a
+                // short burst of drops only when we made progress and can
+                // verify the same representation on every resumed request.
+                const BACKOFF_MS: [u64; 3] = [0, 150, 450];
+                let Some(&delay) = BACKOFF_MS.get(self.resumes) else {
                     return Err(RemoteChunkError::Body);
+                };
+                if self.resumes > 0 {
+                    if self.cursor == self.attempt_start
+                        || !matches!(
+                            session.validator.get(),
+                            Some(Validator::Strong(_) | Validator::Modified(_))
+                        )
+                    {
+                        return Err(RemoteChunkError::Body);
+                    }
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
                 }
+                let resumes = self.resumes + 1;
                 *self = session.range(self.cursor, self.end, None).await?;
-                self.resumed = true;
+                self.resumes = resumes;
                 continue;
             };
             stream_metrics::received(chunk.len());

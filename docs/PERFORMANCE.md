@@ -321,12 +321,19 @@ The player relies on the system webview's media engine for the actual request.
 ## Reproducing the cloud playback checks
 
 From `src-tauri`, run `cargo test --lib benchmark_cloud -- --ignored --nocapture`.
-The loopback origin generates ranges of logical 1, 5, 10 and 25 GiB files
+The loopback origin generates ranges of logical 1, 5, 10, 25 and 50 GiB files
 without allocating the whole file. It delays headers and body chunks,
 cuts one connection short and injects 403, 404, 429 and 503 responses.
 The test checks the first read, tail probes, overlapping seeks and recovery.
 Compare bytes requested upstream with bytes delivered to the player.
-The sparse benchmark measures transfer timing, not video decoding.
+The sparse benchmark measures transfer timing. The separate decoder test
+below measures first frame and seek latency.
+
+The standard Rust tests also interrupt a seek inside a 50 GiB file three
+times and verify every byte. A fourth interruption, an unchanged cursor
+or a changed validator ends the read. For oversized files the writer
+queues block positions and reads the bytes from the registration's rewind
+buffer. A gap or eviction abandons that block without delaying the decoder.
 
 Use `cargo test --lib benchmark_cloud_cache -- --ignored --nocapture`
 for a cold and warm 32 MiB read of a simulated 25 GiB file. The origin
@@ -372,6 +379,15 @@ with `PAW_POST=service/creatorId/postId`. Run
 entire video over the network. The decoder receives only a temporary
 loopback URL. The test reports media time, buffer end, transfer bytes,
 sampling gaps, playback stalls and session release.
+
+For an offline stability run, set `PAW_CLIP` to a silent generated MP4 of
+the desired duration and export `PAW_PROBE` as above. Run
+`cargo test --lib soak_generated_video -- --ignored --nocapture` from
+`src-tauri`. The probe plays in real time through both the local file handler
+and the remote range reader. On macOS, sample both printed process ids
+with `ps -o pid,etime,rss,%cpu -p <pid>` and
+`leaks --forkCorpse --quiet --noContent <pid>`. Check for continuous media
+time as well as elapsed time, especially if the computer went to sleep.
 
 ### Windows and Linux native playback checks
 

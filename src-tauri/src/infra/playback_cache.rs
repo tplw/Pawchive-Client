@@ -1,7 +1,10 @@
 //! A single writer per playback token combines overlapping webview requests.
 //! Never fetch missing bytes. Only complete files or validated blocks persist.
 mod blocks;
-use super::{local_http::LocalMediaServer, media_cache};
+use super::{
+    local_http::{rewind::History, LocalMediaServer},
+    media_cache,
+};
 use crate::app::state::AppState;
 use crate::infra::providers::{remote::RemoteMedia, resolution_kind, ResolutionKind};
 use std::io::SeekFrom;
@@ -13,10 +16,14 @@ use std::sync::{
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
+enum Payload {
+    File(Vec<u8>),
+    Block(History),
+}
+
 struct Write {
-    block: bool,
     offset: u64,
-    data: Vec<u8>,
+    payload: Payload,
     server: LocalMediaServer,
 }
 
@@ -110,39 +117,57 @@ impl PlaybackCache {
         Some(file)
     }
 
-    pub fn record(&self, server: &LocalMediaServer, offset: u64, bytes: &[u8]) {
-        self.enqueue(server, offset, bytes, false);
-    }
-
-    pub fn record_range(&self, server: &LocalMediaServer, offset: u64, bytes: &[u8]) {
-        self.enqueue(server, offset, bytes, self.prefix.blocks.get().is_some());
-    }
-
-    fn enqueue(&self, server: &LocalMediaServer, mut offset: u64, bytes: &[u8], block: bool) {
+    pub fn record(&self, server: &LocalMediaServer, mut offset: u64, bytes: &[u8]) {
         let prefix = &self.prefix;
         if prefix.stalled.load(Ordering::Relaxed)
-            || (!block && prefix.size > prefix.limit && !prefix.sequential.load(Ordering::Acquire))
+            || (prefix.size > prefix.limit && !prefix.sequential.load(Ordering::Acquire))
         {
             return;
         }
-        let limit = if block { prefix.size } else { prefix.limit };
-        let n = limit.saturating_sub(offset).min(bytes.len() as u64) as usize;
+        let n = prefix.limit.saturating_sub(offset).min(bytes.len() as u64) as usize;
         for data in bytes[..n].chunks(16 * 1024) {
             // Never put disk backpressure on the player. Keep any flushed
             // sequential prefix readable after abandoning a slow recording.
             let Ok(slot) = self.tx.try_reserve() else {
-                if !block {
-                    prefix.stalled.store(true, Ordering::Relaxed);
-                }
+                prefix.stalled.store(true, Ordering::Relaxed);
                 break;
             };
             slot.send(Write {
-                block,
                 offset,
-                data: data.to_vec(),
+                payload: Payload::File(data.to_vec()),
                 server: server.clone(),
             });
             offset += data.len() as u64;
+        }
+    }
+
+    pub(super) fn record_range(
+        &self,
+        server: &LocalMediaServer,
+        history: Option<&History>,
+        offset: u64,
+        bytes: &[u8],
+    ) {
+        if self.prefix.blocks.get().is_none() {
+            self.record(server, offset, bytes);
+            return;
+        }
+        let Some(history) = history else { return };
+        // The network task has already stored these bytes for rewind. Queue
+        // only completed block boundaries, never a second copy of the stream.
+        // A slow writer may miss evicted pages but cannot block playback.
+        let end = offset
+            .saturating_add(bytes.len() as u64)
+            .min(self.prefix.size);
+        for index in offset / blocks::BLOCK..end / blocks::BLOCK {
+            let Ok(slot) = self.tx.try_reserve() else {
+                break;
+            };
+            slot.send(Write {
+                offset: index * blocks::BLOCK,
+                payload: Payload::Block(history.clone()),
+                server: server.clone(),
+            });
         }
     }
 }
@@ -156,16 +181,18 @@ async fn write_ranges(
     let mut file = None;
     let mut ranges: Vec<(u64, u64)> = Vec::new();
     let mut cursor = 0;
-    let mut assembler = blocks::Assembler::default();
     while let Some(write) = rx.recv().await {
-        if write.block {
-            if let Some(key) = prefix.blocks.get() {
-                assembler.append(prefix, key, write).await?;
+        let data = match write.payload {
+            Payload::Block(history) => {
+                if let Some(key) = prefix.blocks.get() {
+                    blocks::publish(prefix, key, &write.server, write.offset, history).await?;
+                }
+                continue;
             }
-            continue;
-        }
+            Payload::File(bytes) => bytes,
+        };
         let mut start = write.offset;
-        let mut end = start.saturating_add(write.data.len() as u64);
+        let mut end = start.saturating_add(data.len() as u64);
         if end > size {
             return Ok(None);
         }
@@ -184,7 +211,7 @@ async fn write_ranges(
         if cursor != start {
             out.seek(SeekFrom::Start(start)).await?;
         }
-        out.write_all(&write.data).await?;
+        out.write_all(&data).await?;
         cursor = end;
         // Intervals are half-open. Repeated reads must never count twice.
         ranges.retain(|&(a, b)| {
@@ -219,6 +246,70 @@ async fn write_ranges(
 mod tests {
     use super::*;
 
+    // The decoder may drain a whole prefetched range before the writer is
+    // scheduled. There are no await points in the producer loop on purpose.
+    #[tokio::test]
+    async fn a_burst_larger_than_the_write_queue_preserves_verified_blocks() {
+        const MIB: u64 = 1024 * 1024;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.mp4");
+        let server = LocalMediaServer::test_instance();
+        let cache = PlaybackCache::start(path, 64 * MIB, 32 * MIB);
+        cache.prefix.blocks.set(".range-burst".into()).unwrap();
+        let key = Arc::new(Default::default());
+        let history = crate::infra::local_http::rewind::Rewind::default().for_registration(&key);
+        let blocks = if cfg!(mobile) { 3 } else { 6 };
+        for index in 0..blocks {
+            let bytes = vec![index as u8; 2 * MIB as usize];
+            history.record(index * 2 * MIB, &bytes);
+            cache.record_range(&server, Some(&history), index * 2 * MIB, &bytes);
+        }
+        drop(cache);
+        let last = dir
+            .path()
+            .join(format!(".range-burst-{}", (blocks - 1) * 2 * MIB));
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while !last.is_file() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("last block lost in a decoder burst");
+        for index in 0..blocks {
+            let bytes = std::fs::read(dir.path().join(format!(".range-burst-{}", index * 2 * MIB)))
+                .unwrap();
+            assert_eq!(bytes.len(), 2 * MIB as usize);
+            assert!(bytes.iter().all(|byte| *byte == index as u8));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_block_cannot_borrow_missing_pages_from_another_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("partial.mp4");
+        let server = LocalMediaServer::test_instance();
+        let (tx, rx) = mpsc::channel(2);
+        let prefix = Arc::new(Prefix::new(path.clone(), blocks::BLOCK * 2, blocks::BLOCK));
+        prefix.blocks.set(".range-test".into()).unwrap();
+        let cache = PlaybackCache {
+            path: Arc::new(path),
+            tx,
+            prefix: prefix.clone(),
+        };
+        let ring = crate::infra::local_http::rewind::Rewind::default();
+        let key = Arc::new(Default::default());
+        let other = Arc::new(Default::default());
+        let history = ring.for_registration(&key);
+        let half = blocks::BLOCK / 2;
+        let data = vec![2; half as usize];
+        ring.for_registration(&other).record(0, &data);
+        history.record(half, &data);
+        cache.record_range(&server, Some(&history), half, &data);
+        drop(cache);
+        assert!(write_ranges(rx, &prefix).await.unwrap().is_none());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
     #[tokio::test]
     async fn a_full_writer_drops_recording_without_waiting_for_capacity() {
         let (tx, mut rx) = mpsc::channel(1);
@@ -231,7 +322,10 @@ mod tests {
         cache.record(&server, 0, b"first");
         cache.record(&server, 5, b"second");
         assert!(cache.prefix.stalled.load(Ordering::Relaxed));
-        assert_eq!(rx.try_recv().unwrap().data, b"first");
+        let Payload::File(bytes) = rx.try_recv().unwrap().payload else {
+            panic!("expected a file write")
+        };
+        assert_eq!(bytes, b"first");
     }
 
     #[tokio::test]

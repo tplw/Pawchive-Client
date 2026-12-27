@@ -14,10 +14,10 @@ struct Block {
 }
 
 #[derive(Default, Clone)]
-pub(super) struct Rewind(Arc<Mutex<VecDeque<Block>>>);
+pub(in crate::infra) struct Rewind(Arc<Mutex<VecDeque<Block>>>);
 
 #[derive(Clone)]
-pub(super) struct History {
+pub(in crate::infra) struct History {
     ring: Rewind,
     key: Weak<PlaybackBuffer>,
 }
@@ -31,7 +31,7 @@ impl Rewind {
     }
 }
 
-pub(super) type Slice = (Arc<Vec<u8>>, Range<usize>);
+pub(in crate::infra) type Slice = (Arc<Vec<u8>>, Range<usize>);
 impl History {
     pub fn record(&self, mut offset: u64, mut bytes: &[u8]) {
         let mut ring = self.ring.0.lock().unwrap_or_else(|e| e.into_inner());

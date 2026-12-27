@@ -15,6 +15,7 @@ import {
   type TriedFallbacks,
 } from "./sourceRecovery";
 import { withProviderPassword } from "../../../shared/lib/providerPasswords";
+import type { PlaybackConnection } from "./useStreamHealth";
 
 function matchesSource(video: HTMLVideoElement | null, source: string | null) {
   return Boolean(
@@ -55,6 +56,7 @@ function triedFallbacks(
  */
 export function useMediaSource({
   item,
+  connection,
   videoRef,
   pendingSeek,
   preferNative = false,
@@ -72,6 +74,7 @@ export function useMediaSource({
   startTranscode,
 }: {
   item: QueueItem | null;
+  connection?: PlaybackConnection;
   videoRef: RefObject<HTMLVideoElement | null>;
   preferNative?: boolean;
   pendingSeek: RefObject<{ id: string; time: number } | null>;
@@ -140,6 +143,7 @@ export function useMediaSource({
 
     const retrying = forceNative.current === item.id;
     const loadSource = (url: string) => {
+      if (connection) connection.pending = false;
       const video = videoRef.current;
       // Avoid loading the whole file to probe a container WebKit rejects.
       // An explicit retry still lets WebKit try mislabeled downloads.
@@ -187,7 +191,7 @@ export function useMediaSource({
             }
           })
           .catch((validationError) => {
-            if (cancelled) return;
+            if (cancelled || connection?.defer(validationError)) return;
             // The new source never loaded. Stop the outgoing media so it
             // cannot keep playing behind the error overlay.
             videoRef.current?.pause();
@@ -211,7 +215,7 @@ export function useMediaSource({
           if (!cancelled && url) loadSource(url);
         })
         .catch((validationError) => {
-          if (cancelled) return;
+          if (cancelled || connection?.defer(validationError)) return;
           videoRef.current?.pause();
           setPlaying(false);
           setLoading(false);
@@ -278,6 +282,7 @@ export function useMediaSource({
     };
   }, [
     item,
+    connection,
     loadedItemRef,
     preferNative,
     resumeRef,
@@ -346,6 +351,14 @@ export function useMediaSource({
   const onError = useCallback(() => {
     if (!matchesSource(videoRef.current, source) || recoveringSource.current === source) return;
     const code = videoRef.current?.error?.code;
+    if (code === 2 && item && connection?.defer()) {
+      const video = videoRef.current;
+      if (video && !video.seeking && video.currentTime > 0 && !pendingSeek.current) {
+        pendingSeek.current = { id: item.id, time: video.currentTime };
+      }
+      setLoading(true);
+      return;
+    }
     if (item && !item.localPath && !item.offlineOnly && item.postId && item.creatorId &&
         !renewed.current && isSignedMedia(item.url) && source === item.url &&
         (code === 2 || code === 3 || code === 4)) {
@@ -515,6 +528,7 @@ export function useMediaSource({
       });
   }, [
     fallbacksRef,
+    connection,
     pendingSeek,
     retry,
     item,

@@ -1,7 +1,7 @@
 mod hls;
 mod mime;
 mod remote_session;
-mod rewind;
+pub(super) mod rewind;
 use crate::infra::stream_metrics;
 pub(crate) use remote_session::RemoteSession;
 use remote_session::{pipe_remote, Opened};
@@ -837,7 +837,7 @@ where
                     history.record(start + written, &bytes);
                 }
                 if let Some((cache, server)) = recording {
-                    cache.record_range(server, start + written, &bytes);
+                    cache.record_range(server, history, start + written, &bytes);
                 }
             }
             written += bytes.len() as u64;
@@ -1524,7 +1524,7 @@ async fn serve_remote(
 
     let _lease = is_media_stream(&source.content_type).then(|| server.priority.begin());
     let history = server.rewind.for_registration(&buffer);
-    let media = is_media_stream(&source.content_type);
+    let media = cache.is_some() || is_media_stream(&source.content_type);
     let prefix = server
         .probe
         .lock()
@@ -1555,7 +1555,8 @@ async fn serve_remote(
     let write_prefix = async |socket: &mut OwnedWriteHalf| -> std::io::Result<()> {
         if let Some(slice) = probe {
             if let Some(writer) = &cache {
-                writer.record_range(&server, start, slice);
+                history.record(start, slice);
+                writer.record_range(&server, Some(&history), start, slice);
             }
             socket.write_all(slice).await?;
         }
@@ -1642,7 +1643,8 @@ async fn serve_remote(
             .await?;
             let slice = &bytes[(start - base) as usize..=(end - base) as usize];
             if let Some(writer) = &cache {
-                writer.record_range(&server, start, slice);
+                history.record(start, slice);
+                writer.record_range(&server, Some(&history), start, slice);
             }
             return socket.write_all(slice).await;
         }
@@ -1724,7 +1726,7 @@ async fn serve_remote(
                         history.record(offset, &data);
                     }
                     if let Some(writer) = &cache {
-                        writer.record_range(&server, offset, &data);
+                        writer.record_range(&server, Some(&history), offset, &data);
                     }
                 }
                 if let Some(probe) = probe.as_mut() {
