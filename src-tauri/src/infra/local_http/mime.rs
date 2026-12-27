@@ -22,12 +22,17 @@ pub fn content_type_for_name(name: &str) -> &'static str {
         "bmp" => "image/bmp",
         "svg" => "image/svg+xml",
         "mp4" | "m4v" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "ogv" => "video/ogg",
         "webm" => "video/webm",
         "mov" => "video/quicktime",
         "mp3" => "audio/mpeg",
         "m4a" | "m4b" => "audio/mp4",
         "aac" => "audio/aac",
         "wav" => "audio/wav",
+        "wma" => "audio/x-ms-wma",
+        "aiff" => "audio/aiff",
         "ogg" | "oga" | "opus" => "audio/ogg",
         "flac" => "audio/flac",
         "3gp" => "video/3gpp",
@@ -35,5 +40,24 @@ pub fn content_type_for_name(name: &str) -> &'static str {
         "m3u8" => "application/vnd.apple.mpegurl",
         "vtt" => "text/vtt",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::content_type_for_name;
+
+    #[test]
+    fn known_media_containers_get_media_types_even_without_a_provider_hint() {
+        for (name, mime) in [
+            ("movie.MKV", "video/x-matroska"),
+            ("movie.avi", "video/x-msvideo"),
+            ("movie.ogv", "video/ogg"),
+            ("recording.wma", "audio/x-ms-wma"),
+            ("recording.aiff", "audio/aiff"),
+            ("unknown.bin", "application/octet-stream"),
+        ] {
+            assert_eq!(content_type_for_name(name), mime, "{name}");
+        }
     }
 }

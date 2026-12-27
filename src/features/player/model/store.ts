@@ -31,7 +31,7 @@ interface PlayerStore {
   toggleMute: () => void;
   setSpeed: (speed: number) => void;
   setExpanded: (expanded: boolean) => void;
-  setPosition: (time: number, duration: number) => void;
+  setPosition: (time: number, duration: number, buffered?: number) => void;
   setDuration: (duration: number) => void;
   setBuffered: (buffered: number) => void;
   setPlaying: (playing: boolean) => void;
@@ -358,16 +358,20 @@ export const usePlayerStore = create<PlayerStore>()(
 
   setExpanded: (expanded) => set({ expanded }),
 
-  setPosition: (currentTime, duration) => {
-    set({
-      currentTime: Number.isFinite(currentTime) ? currentTime : 0,
-      duration: Number.isFinite(duration) && duration > 0 ? duration : get().duration,
-    });
+  setPosition: (time, total, ahead) => {
+    const state = get();
+    const currentTime = Number.isFinite(time) ? time : 0;
+    const duration = Number.isFinite(total) && total > 0 ? total : state.duration;
+    const buffered = ahead !== undefined && Number.isFinite(ahead) ? ahead : state.buffered;
+    if (currentTime === state.currentTime && duration === state.duration && buffered === state.buffered) return;
+    set({ currentTime, duration, buffered });
   },
   setDuration: (duration) =>
     set({ duration: Number.isFinite(duration) && duration > 0 ? duration : 0 }),
 
-  setBuffered: (buffered) => set({ buffered }),
+  setBuffered: (buffered) => {
+    if (Number.isFinite(buffered) && buffered !== get().buffered) set({ buffered });
+  },
 
   setPlaying: (playing) => set({ playing }),
 

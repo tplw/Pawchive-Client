@@ -25,7 +25,7 @@ export function usePlaybackProgress({
   progressKey: string | null;
   progressKeys: string[];
   resumeRef: RefObject<number>;
-  setPosition: (current: number, duration: number) => void;
+  setPosition: (current: number, duration: number, buffered?: number) => void;
 }) {
   const playing = usePlayerStore((state) => state.playing);
   const setBuffered = usePlayerStore((state) => state.setBuffered);
@@ -140,9 +140,8 @@ export function usePlaybackProgress({
     const video = videoRef.current;
     if (!video || !item || loadedItemRef.current !== item.id) return;
     if (video.seeking) return;
-    setPosition(video.currentTime, video.duration);
-    setBuffered(contiguousEnd(video));
-  }, [item, loadedItemRef, setPosition, setBuffered, videoRef]);
+    setPosition(video.currentTime, video.duration, contiguousEnd(video));
+  }, [item, loadedItemRef, setPosition, videoRef]);
 
   const onProgress = useCallback(() => {
     const video = videoRef.current;

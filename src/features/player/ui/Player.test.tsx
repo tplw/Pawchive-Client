@@ -6,6 +6,7 @@ import { useAppStore } from "../../../app/store";
 import type { QueueItem } from "../../../shared/types";
 import { usePlaybackReport } from "../model/diagnostics";
 import { Player } from "./Player";
+import * as stage from "./Stage";
 import { clearProgressCache, rememberProgress } from "../model/progress";
 import { usePlayerStore } from "../model/store";
 
@@ -368,6 +369,105 @@ describe("player", () => {
     }
   });
 
+  it("starts WebM in a capable WebView in Automatic and tries native once on a decoder error", async () => {
+    const settings = useAppStore.getState().settings;
+    const webm = { ...item, id: "webm-probe", fileName: "clip.webm", url: item.url.replace("mp4", "webm") };
+    const canPlay = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    device.native = true;
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "automatic", resumePlayback: false } });
+    usePlayerStore.setState({ queue: [webm], currentId: webm.id });
+    vi.mocked(api.validateMedia).mockResolvedValue(webm.url);
+    vi.mocked(api.playNative).mockImplementation(() => new Promise(() => {}));
+    const view = render(<Player />);
+    try {
+      const video = document.querySelector("video")!;
+      await waitFor(() => expect(video.src).toBe(webm.url));
+      expect(api.playNative).not.toHaveBeenCalled();
+      fireEvent.loadedMetadata(video);
+      video.currentTime = 18;
+      fireEvent.timeUpdate(video);
+      Object.defineProperty(video, "error", { configurable: true, value: { code: 4 } });
+      fireEvent.error(video);
+      await waitFor(() => expect(api.playNative).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(api.playNative).mock.calls[0].slice(0, 2)).toEqual([webm.url, 18]);
+      expect(video).not.toHaveAttribute("src");
+      expect(api.resolveMedia).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      canPlay.mockRestore();
+      vi.mocked(api.playNative).mockReset();
+      useAppStore.setState({ settings });
+    }
+  });
+
+  it.each(["frame", "buffer"] as const)("only remembers a proven WebView fallback for a %s failure", async failure => {
+    const settings = useAppStore.getState().settings;
+    const clip = { ...item, id: "fallback-" + failure, fileName: "unusual.mov", url: item.url.replace("mp4", "mov") };
+    device.native = true;
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "automatic", resumePlayback: false } });
+    usePlayerStore.setState({ queue: [clip], currentId: clip.id });
+    vi.mocked(api.validateMedia).mockResolvedValue(clip.url);
+    const play = vi.mocked(api.playNative).mockResolvedValueOnce({ reason: "failed", failure, position: 0, duration: 120 })
+      .mockImplementation(() => new Promise(() => {}));
+    let view = render(<Player />);
+    try {
+      const video = document.querySelector("video")!;
+      await waitFor(() => expect(video.src).toBe(clip.url));
+      fireEvent.loadedMetadata(video);
+      video.currentTime = 8;
+      Object.defineProperties(video, {
+        videoWidth: { value: 640, configurable: true },
+        played: { value: { length: 1, start: () => 0, end: () => 8 }, configurable: true },
+      });
+      fireEvent.timeUpdate(video);
+      view.unmount();
+      view = render(<Player />);
+      await act(async () => {});
+      expect(play).toHaveBeenCalledTimes(failure === "frame" ? 1 : 2);
+      if (failure === "frame") expect(document.querySelector("video")?.src).toBe(clip.url);
+      view.unmount();
+      useAppStore.setState({ settings: { ...settings, playbackEngine: "native" } });
+      view = render(<Player />);
+      await waitFor(() => expect(play).toHaveBeenCalledTimes(failure === "frame" ? 2 : 3));
+    } finally {
+      view.unmount();
+      play.mockReset();
+      useAppStore.setState({ settings });
+    }
+  });
+
+  it.each([false, true])("updates the timeline without rerendering the video stage (expanded %s)", async expanded => {
+    const renderStage = vi.spyOn(stage, "PlayerStage");
+    usePlayerStore.setState({ expanded });
+    const view = render(<Player />);
+    try {
+      const video = document.querySelector("video")!;
+      await waitFor(() => expect(video.src).toBe(item.url));
+      Object.defineProperties(video, {
+        duration: { configurable: true, value: 120 },
+        buffered: { configurable: true, value: { length: 1, start: () => 0, end: () => video.currentTime + 5 } },
+      });
+      fireEvent.loadedMetadata(video);
+      renderStage.mockClear();
+      const notify = vi.fn();
+      const unsubscribe = usePlayerStore.subscribe(notify);
+      try {
+        for (let t = 1; t <= 20; ++t) {
+          video.currentTime = t;
+          fireEvent.timeUpdate(video);
+          fireEvent.progress(video);
+        }
+      } finally { unsubscribe(); }
+      expect(screen.getByLabelText("Seek")).toHaveValue("20");
+      expect(usePlayerStore.getState()).toMatchObject({ currentTime: 20, duration: 120, buffered: 25 });
+      expect(notify).toHaveBeenCalledTimes(20);
+      expect(renderStage).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      renderStage.mockRestore();
+    }
+  });
+
   it("only rewrites the native video cutout when the player bar moves", async () => {
     const settings = useAppStore.getState().settings;
     device.native = true;
@@ -401,6 +501,50 @@ describe("player", () => {
       useAppStore.setState({ settings });
     }
     expect(style.getPropertyValue("--bar-top")).toBe("");
+  });
+
+  it("slows the background native bridge and stops idle polls once paused and buffered", async () => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 96, 56));
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "native", playbackStats: false } });
+    vi.mocked(api.playNative).mockImplementationOnce((_url, _time, _vol, _rate, _signal, start) => {
+      start("throttle");
+      return new Promise(() => {});
+    });
+    const sync = vi.mocked(api.syncNative).mockResolvedValue({
+      waiting: false, position: 15, duration: 120, buffered: 120, aspect: 1.5,
+    });
+    vi.useFakeTimers();
+    const view = render(<Player />);
+    try {
+      await act(async () => {});
+      await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+      expect(sync.mock.calls.length).toBeGreaterThanOrEqual(4);
+      hidden.mockReturnValue(true);
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      sync.mockClear();
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(sync).toHaveBeenCalledTimes(4);
+      hidden.mockReturnValue(false);
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(sync).toHaveBeenCalledTimes(5);
+      await act(async () => { usePlayerStore.getState().pause(); });
+      sync.mockClear();
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+      expect(sync).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+      await act(async () => { usePlayerStore.getState().seek(27); });
+      expect(sync).toHaveBeenCalledWith("throttle", expect.objectContaining({ seek: 27, rate: 0 }));
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+      hidden.mockRestore();
+      layout.mockRestore();
+      useAppStore.setState({ settings });
+    }
   });
 
   it("resumes from the last played position after closing while native video buffers", async () => {
@@ -716,6 +860,42 @@ describe("player", () => {
       fireEvent.pause(video);
       expect(vi.mocked(api.getMediaSize).mock.calls[0][1]?.aborted).toBe(true);
     } finally {
+      useAppStore.setState({ settings });
+    }
+  });
+
+  it("hands off a fully buffered WebView stream to the primed cloud item without resolving twice", async () => {
+    const settings = useAppStore.getState().settings;
+    const url = "http://127.0.0.1:1234/media/primed-web";
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "webView", autoplayNext: true, cacheMedia: false } });
+    usePlayerStore.setState({ queue: [item, providerItem] });
+    vi.mocked(api.resolveMedia).mockResolvedValueOnce({
+      url, size: 4096, kind: "video", name: "share.mp4", provider: "nextcloud",
+    });
+    const view = render(<Player />);
+    try {
+      const video = document.querySelector("video")!;
+      await waitFor(() => expect(video.src).toBe(item.url));
+      Object.defineProperties(video, {
+        duration: { value: 60 }, paused: { value: false, configurable: true },
+        buffered: { value: { length: 1, start: () => 0, end: () => 60 } },
+      });
+      video.currentTime = 30;
+      fireEvent.timeUpdate(video);
+      expect(api.resolveMedia).not.toHaveBeenCalled();
+      video.currentTime = 48;
+      fireEvent.timeUpdate(video);
+      fireEvent.timeUpdate(video);
+      await waitFor(() => expect(api.resolveMedia).toHaveBeenCalledWith(
+        providerItem.url, false, expect.any(AbortSignal), false, true,
+      ));
+      expect(api.getMediaSize).not.toHaveBeenCalled();
+      act(() => usePlayerStore.getState().next(true));
+      await waitFor(() => expect(video.src).toBe(url));
+      expect(api.resolveMedia).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      vi.mocked(api.resolveMedia).mockReset();
       useAppStore.setState({ settings });
     }
   });

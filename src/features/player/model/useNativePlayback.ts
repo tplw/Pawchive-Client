@@ -53,7 +53,7 @@ export function useNativePlayback({
 }: SessionOptions) {
   const refreshed = useRef(false);
   useEffect(() => { refreshed.current = false; }, [itemId]);
-  const [failure, setFailure] = useState<{ itemId: string; source: string }>();
+  const [failure, setFailure] = useState<{ itemId: string; source: string; cause?: NativeFailure }>();
   const retry = useCallback(() => setFailure(undefined), []);
   useEffect(() => retry(), [itemId, source, engine, retry]);
   const failed = Boolean(failure && failure.itemId === itemId && failure.source === source);
@@ -94,6 +94,7 @@ export function useNativePlayback({
     let requestId: string | undefined;
     let syncing = false;
     let queued = false;
+    let timer: number | undefined;
     let ended = false;
     let startPosition = 0;
     let latest: { position: number; duration: number } | undefined;
@@ -141,7 +142,7 @@ export function useNativePlayback({
         return;
       }
       recordPlaybackFailure(engine === "automatic" ? "fallback" : "native", details, undefined, cause);
-      setFailure({ itemId, source });
+      setFailure({ itemId, source, cause });
       if (engine === "native") usePlayerStore.getState().setPlaying(false);
     };
 
@@ -150,6 +151,7 @@ export function useNativePlayback({
     const sync = async () => {
       if (!requestId || !active()) return;
       if (syncing) { queued = true; return; }
+      window.clearTimeout(timer);
       syncing = true;
       const id = requestId;
       const player = usePlayerStore.getState();
@@ -187,12 +189,12 @@ export function useNativePlayback({
         if (!snapshot.waiting) {
           if (!latest || latest.position !== snapshot.position || latest.duration !== snapshot.duration) {
             latest = snapshot;
-            player.setPosition(snapshot.position, snapshot.duration);
           }
+          player.setPosition(snapshot.position, snapshot.duration, snapshot.buffered);
           if (restarting && snapshot.position < 3) saveLatest(true);
           restarting = false;
-        } else if (snapshot.duration > 0 && snapshot.duration !== player.duration) {
-          player.setDuration(snapshot.duration);
+        } else {
+          player.setPosition(usePlayerStore.getState().currentTime, snapshot.duration, snapshot.buffered);
         }
         const { width, height, bitrate, codec } = snapshot;
         if (width !== details.width || height !== details.height || bitrate !== details.bitrate || codec !== details.codec) {
@@ -202,11 +204,10 @@ export function useNativePlayback({
         setAspect(snapshot.aspect);
         awaitingReady = snapshot.waiting;
         setWaiting(snapshot.waiting && player.playing);
-        if (snapshot.buffered !== player.buffered) player.setBuffered(snapshot.buffered);
         const now = Date.now();
         if (player.playing || snapshot.buffered !== player.buffered || pending) lastBufferChange = now;
         // Reduce IPC once a paused decoder reaches its own read-ahead cap.
-        nextBufferCheck = snapshot.buffered < 0 || snapshot.buffered >= snapshot.duration
+        nextBufferCheck = snapshot.buffered < 0 || (snapshot.duration > 0 && snapshot.buffered >= snapshot.duration)
           ? Infinity : now + (now - lastBufferChange >= 5000 ? 5000 : 1000);
         if (player.playing && Date.now() - lastSave >= 5000) save();
         const ahead = Math.max(0, Math.floor((snapshot.buffered - snapshot.position) / player.speed));
@@ -218,6 +219,15 @@ export function useNativePlayback({
       } finally {
         syncing = false;
         if (queued) { queued = false; void sync(); }
+        else if (requestId && active()) {
+          // Controls, visibility and layout changes still sync immediately.
+          // Idle paused playback needs no timer once read-ahead is complete.
+          const responsive = inPicture || awaitingReady || !latest || pendingSeek.current;
+          const delay = responsive ? 250
+            : usePlayerStore.getState().playing ? (document.hidden ? 1000 : 250)
+            : Math.max(250, nextBufferCheck - Date.now());
+          if (Number.isFinite(delay)) timer = window.setTimeout(sync, delay);
+        }
       }
     };
 
@@ -276,17 +286,15 @@ export function useNativePlayback({
     window.addEventListener("pawchive:seek", sync);
     window.addEventListener("pawchive:save-progress", save);
     window.addEventListener("pagehide", save);
-    const timer = window.setInterval(() => {
-      if (requestId && (usePlayerStore.getState().playing || inPicture || awaitingReady ||
-          !latest || pendingSeek.current || Date.now() >= nextBufferCheck)) void sync();
-    }, 250);
+    document.addEventListener("visibilitychange", sync);
     void run().catch(() => fail());
     return () => {
       disposed = true;
       unsubscribe();
       refresh.current = () => {};
       observer?.disconnect();
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", sync);
       window.removeEventListener("resize", sync);
       window.removeEventListener("pawchive:seek", sync);
       window.removeEventListener("pawchive:save-progress", save);
@@ -297,5 +305,10 @@ export function useNativePlayback({
     };
   }, [audio, recover, connection, engine, failed, itemId, native, pendingSeek, progressKeys, resumeRef, source, videoRef]);
 
-  return { native, togglePicture: pictureAvailable ? togglePicture : undefined, waiting, aspect, track, error: native && failed ? "The native player could not play this item." : null, retry };
+  return {
+    native, waiting, aspect, track, retry,
+    togglePicture: pictureAvailable ? togglePicture : undefined,
+    error: native && failed ? "The native player could not play this item." : null,
+    frameFallback: engine === "automatic" && failed && failure?.cause === "frame",
+  };
 }

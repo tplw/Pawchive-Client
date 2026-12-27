@@ -527,7 +527,7 @@ export function SettingsPage() {
             </label>
             <p className="pb-1 text-[10px] text-muted">
               {supportsNativePlayback
-                ? `Native uses ${nativePlayerName} inside Pawchive. Automatic uses WebView if native playback fails.`
+                ? `Native uses ${nativePlayerName} inside Pawchive. Automatic chooses an engine for each file and can fall back to the other engine.`
                 : "Automatic uses WebView on this platform."}
             </p>
             <Toggle

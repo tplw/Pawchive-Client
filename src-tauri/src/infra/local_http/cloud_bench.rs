@@ -275,6 +275,35 @@ async fn compare_cloud_players() {
     }
 }
 
+/// Compare the actual platform decoders. Format support varies by hardware.
+/// A control clip must complete on each decoder for the comparison to count.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires generated fixtures and the macOS decoder probe"]
+async fn report_apple_decoder_support() {
+    let dir = std::path::PathBuf::from(std::env::var("PAW_FORMATS").unwrap());
+    let server = LocalMediaServer::start().unwrap();
+    for name in ["h264.mp4", "hevc.mp4", "av1.mp4", "h264.mkv", "vp9.webm"] {
+        let path = dir.join(name);
+        assert!(path.is_file());
+        for mode in ["native", "webview"] {
+            let status = tokio::process::Command::new(std::env::var("PAW_PROBE").unwrap())
+                .env("PAW_COVER", "1")
+                .arg(mode)
+                .arg(server.url_for(&path))
+                .kill_on_drop(true)
+                .status()
+                .await
+                .unwrap();
+            println!("format={name} engine={mode} complete={}", status.success());
+            assert!(status.code().is_some(), "decoder crashed");
+            if name == "h264.mp4" {
+                assert!(status.success(), "H.264 control failed on {mode}");
+            }
+        }
+    }
+}
+
 /// Real-time playback through both local-file and remote-range handlers.
 /// Use a generated clip. File length determines how long the test runs.
 #[cfg(target_os = "macos")]

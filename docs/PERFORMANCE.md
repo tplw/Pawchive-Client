@@ -371,6 +371,21 @@ Each run pauses for four seconds, reports buffer growth, resumes, seeks to six
 seconds and checks for completion. Compare multiple runs before using
 these numbers to evaluate a playback default.
 
+To compare container support, export `PAW_FORMATS` pointing at a directory
+of silent 12-second clips. Use `h264.mp4`, `hevc.mp4` (hvc1), `av1.mp4`,
+`h264.mkv` and `vp9.webm`. Reuse the probe above and run
+`cargo test --lib report_apple_decoder_support -- --ignored --nocapture`
+from `src-tauri`. The H.264 control must play on both engines. Other
+results depend on OS and hardware. On the test Mac both players completed
+H.264 and HEVC. Only WebView completed VP9 WebM. Neither completed AV1 or
+Matroska. An appropriate MIME type cannot add a missing system decoder.
+
+Run `npm test -- src/features/player` to check bridge traffic and rendering.
+Twenty consecutive timeline updates previously rendered the video stage
+20 times and notified store listeners 60 times. The regression tests
+require no stage renders and one notification per update. Hidden playback
+uses four periodic bridge calls over four seconds, down from sixteen.
+
 For an unattended run, set `PAW_COVER=1` to cover the muted test window.
 On macOS the same probe supports a full public Pawchive HLS post selected
 with `PAW_POST=service/creatorId/postId`. Run

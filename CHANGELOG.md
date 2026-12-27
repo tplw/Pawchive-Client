@@ -19,6 +19,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Choose a playback engine per file in Automatic. Remember successful WebView fallbacks after a native video fails to show frames.
+- Reduce background playback checks and video redraws. Prepare the next cloud video when WebView has fully buffered the current one.
+
 - Reuse the rewind buffer when saving large cloud files so fast seeks leave fewer gaps in the disk cache.
 - Redraw native video on Linux when a frame arrives or the view changes, saving work while paused.
 - Reuse cached sections across long cloud seeks, fetch only missing ranges and reduce disk work when saving playback blocks.

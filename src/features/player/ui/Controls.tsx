@@ -153,11 +153,22 @@ function BufferingIndicator({
   );
 }
 
+// Keep frequent clock and buffer updates inside the controls that display them.
+function PlaybackTimeline({ compact }: { compact: boolean }) {
+  const value = usePlayerStore(state => state.currentTime);
+  const max = usePlayerStore(state => state.duration);
+  const buffered = usePlayerStore(state => state.buffered);
+  const seek = usePlayerStore(state => state.seek);
+  return <SeekBar value={value} max={max} buffered={buffered} onSeek={seek} compact={compact} />;
+}
+
+function PlaybackTime() {
+  const current = usePlayerStore(state => Math.floor(state.currentTime));
+  const duration = usePlayerStore(state => Math.floor(state.duration));
+  return <>{formatDuration(current)} / {formatDuration(duration)}</>;
+}
+
 export function CompactControls({
-  currentTime,
-  duration,
-  buffered,
-  onSeek,
   playing,
   onTogglePlayback,
   onPrevious,
@@ -171,10 +182,6 @@ export function CompactControls({
   onExpand,
   onStop,
 }: {
-  currentTime: number;
-  duration: number;
-  buffered: number;
-  onSeek: (value: number) => void;
   playing: boolean;
   onTogglePlayback: () => void;
   onPrevious: () => void;
@@ -190,13 +197,7 @@ export function CompactControls({
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <SeekBar
-        value={currentTime}
-        max={duration}
-        buffered={buffered}
-        onSeek={onSeek}
-        compact
-      />
+      <PlaybackTimeline compact />
       <div className="flex flex-wrap items-center gap-1.5">
         <IconButton
           label="Previous"
@@ -224,7 +225,7 @@ export function CompactControls({
         />
         <span className="player-time ml-1 flex items-center gap-1 whitespace-nowrap text-[10px] tabular-nums text-white/55">
           <span>
-            {formatDuration(currentTime)} / {formatDuration(duration)}
+            <PlaybackTime />
           </span>
           <BufferingIndicator loading={loading} error={error} />
         </span>
@@ -270,10 +271,6 @@ export function CompactControls({
 export function ExpandedControls({
   item,
   playing,
-  currentTime,
-  duration,
-  buffered,
-  onSeek,
   onPrevious,
   onNext,
   onTogglePlayback,
@@ -297,10 +294,6 @@ export function ExpandedControls({
     postId: string;
   };
   playing: boolean;
-  currentTime: number;
-  duration: number;
-  buffered: number;
-  onSeek: (value: number) => void;
   onPrevious: () => void;
   onNext: () => void;
   onTogglePlayback: () => void;
@@ -407,17 +400,11 @@ export function ExpandedControls({
             <SpeedButton />
           </div>
         </div>
-        <SeekBar
-          value={currentTime}
-          max={duration}
-          buffered={buffered}
-          onSeek={onSeek}
-          compact={false}
-        />
+        <PlaybackTimeline compact={false} />
         <div className="flex items-center justify-between gap-2 text-[10px] tabular-nums text-white/45">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="shrink-0">
-              {formatDuration(currentTime)} / {formatDuration(duration)}
+              <PlaybackTime />
             </span>
             <BufferingIndicator loading={loading} error={error} />
             {transcodeText ? (

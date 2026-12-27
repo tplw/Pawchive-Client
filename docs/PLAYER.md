@@ -7,11 +7,20 @@ native engine. Both use the same player interface.
 
 Choose **Settings → Player → Playback engine**. WebView is the default.
 Native (Experimental) uses AVPlayer on macOS and iOS, MediaPlayer on
-Android, Media Foundation on Windows and GStreamer on Linux. Automatic
-tries the native engine and falls back to WebView on failure. The Linux
+Android, Media Foundation on Windows and GStreamer on Linux. The Linux
 video surface uses the gdkpixbufsink plugin from GStreamer Good.
 It redraws on decoded frames and geometry changes, including a single
 new frame after a paused seek. Idle playback needs no redraw timer.
+
+Automatic normally tries the platform decoder first. On Apple devices with
+VP9 WebM support in WebKit, WebM videos start in WebView. When native
+video produces no frames and the same source plays in WebView for at
+least five seconds, Pawchive remembers that choice for the file in memory.
+Two different successes for the same provider and format enable a
+seven-day preference on this device. A subsequent WebView decode error
+clears the preference and tries native playback at the current position.
+Network stalls and seeks do not count as codec evidence. Explicit engine
+selections take precedence.
 
 Pawchive keeps its controls, queue and keyboard shortcuts in both modes.
 A native video layer sits behind a transparent part of the WebView. Resizing,
@@ -59,6 +68,16 @@ enabled. AVPlayer temporarily requests the maximum forward buffer above
 and restores the adaptive target on resume. Each engine can limit further
 reads based on memory, network conditions or the remaining media duration.
 The buffer indicator reflects reported data even while paused.
+A fully buffered, paused session stops polling for position. Background
+playback polls once per second after startup, except during a seek or
+picture-in-picture. Controls and visibility changes still sync immediately.
+
+With autoplay enabled, both players can prepare the next cloud item in
+the last 20 seconds. WebView looks up the next file size with five seconds
+of continuous playback ahead and only primes the next stream once the
+current video has buffered to the end. Native can prime at five seconds of
+headroom. Data saving, hidden pages, local items and HLS skip this work.
+A successful handoff reuses the same registered stream for up to 25 seconds.
 
 Android reports buffering in whole percentages. A single percentage point
 can span over a minute on a long video. When seeking, the player discards

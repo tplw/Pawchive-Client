@@ -252,6 +252,10 @@ these previews too.
   Items before the current item are dropped when saving and hydrating.
   Storage version 1 migrates signed Pawchive media URLs to the reference
   below and updates the selected id when it contains the old URL.
+- `localStorage["pawchive-engine-hint:<engine>:<provider>:<kind>:<format>"]`
+  stores a seven-day WebView preference as a numeric expiry in milliseconds.
+  Components are known labels only. File identities stay in a bounded
+  in-memory map. Explicit engine selections ignore these hints.
 - `localStorage["pawchive-creator-filter:<service>:<creatorId>"]` — per-creator
   filter overrides. Media and unavailable filters follow the main Settings
   unless `mediaFilterOverride` or `hideUnavailableOverride` is true.

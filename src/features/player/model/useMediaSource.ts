@@ -60,6 +60,7 @@ export function useMediaSource({
   videoRef,
   pendingSeek,
   preferNative = false,
+  tryOtherEngine,
   resumeRef,
   loadedItemRef,
   source,
@@ -77,6 +78,7 @@ export function useMediaSource({
   connection?: PlaybackConnection;
   videoRef: RefObject<HTMLVideoElement | null>;
   preferNative?: boolean;
+  tryOtherEngine?: () => boolean;
   pendingSeek: RefObject<{ id: string; time: number } | null>;
   resumeRef: RefObject<number>;
   loadedItemRef: RefObject<string | null>;
@@ -370,6 +372,7 @@ export function useMediaSource({
       retry();
       return;
     }
+    if ((code === 3 || code === 4) && tryOtherEngine?.()) return;
     const action = decideSourceRecovery({
       code,
       item: item && renewed.current
@@ -528,6 +531,7 @@ export function useMediaSource({
       });
   }, [
     fallbacksRef,
+    tryOtherEngine,
     connection,
     pendingSeek,
     retry,

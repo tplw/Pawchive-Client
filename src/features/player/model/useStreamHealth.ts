@@ -76,7 +76,6 @@ export function useStreamHealth(options: Options) {
     const loopback = source?.startsWith("http://127.0.0.1:");
     let active = true;
     let polling = false;
-    let lastPoll = -Infinity;
     let issue = 0;
     let sample: { bytes: number; at: number } | undefined;
     let rate: number | undefined;
@@ -141,10 +140,9 @@ export function useStreamHealth(options: Options) {
       if (
         loopback &&
         !polling &&
-        (actions.current.diagnostics ||
-          (state.playing && (stalled || actions.current.waiting || now - lastPoll >= 5000)))
+        ((actions.current.diagnostics && !document.hidden) ||
+          (state.playing && (stalled || actions.current.waiting)))
       ) {
-        lastPoll = now;
         polling = true;
         void api
           .streamStats(source)
@@ -187,25 +185,38 @@ export function useStreamHealth(options: Options) {
         }
       }
     };
-    const timer = source ? window.setInterval(poll, 1000) : undefined;
+    let timer: number | undefined;
+    const updateTimer = () => {
+      window.clearInterval(timer);
+      const playing = usePlayerStore.getState().playing;
+      if (source && (playing || (diagnostics && !document.hidden))) {
+        timer = window.setInterval(poll, playing ? 1000 : 5000);
+      }
+    };
+    updateTimer();
+    document.addEventListener("visibilitychange", updateTimer);
     const network = connection && (navigator as Navigator & { connection?: EventTarget }).connection;
     if (connection) window.addEventListener("online", reconnect);
     network?.addEventListener?.("change", reconnect);
-    const unsubscribe = connection && usePlayerStore.subscribe((current, previous) => {
-      if (connection.pending && current.playing && !previous.playing) reconnect();
+    const unsubscribe = usePlayerStore.subscribe((current, previous) => {
+      if (current.playing === previous.playing) return;
+      reset();
+      updateTimer();
+      if (connection?.pending && current.playing) reconnect();
     });
     if (loopback) window.addEventListener("pawchive:rebound", refresh);
     window.addEventListener("pawchive:seek", reset);
     return () => {
       active = false;
       window.clearInterval(timer);
-      unsubscribe?.();
+      unsubscribe();
+      document.removeEventListener("visibilitychange", updateTimer);
       window.removeEventListener("online", reconnect);
       network?.removeEventListener?.("change", reconnect);
       window.removeEventListener("pawchive:rebound", refresh);
       window.removeEventListener("pawchive:seek", reset);
     };
-  }, [id, source, native, video, connection]);
+  }, [id, source, native, video, connection, diagnostics]);
 
   return { stats: diagnostics ? statsText : "" };
 }

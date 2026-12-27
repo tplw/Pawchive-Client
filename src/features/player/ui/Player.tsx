@@ -1,7 +1,8 @@
+import { AutomaticPlan } from "../model/automaticPlayback";
 import { bufferReporter } from "../model/bufferReporter";
 import { GestureSurface } from "./GestureSurface";
 import { PlaybackConnection, useStreamHealth } from "../model/useStreamHealth";
-import { playbackStats, recordPlaybackFailure } from "../model/diagnostics";
+import { playbackStats, recordPlaybackFailure, type TrackInfo } from "../model/diagnostics";
 import { canFloat, togglePicture } from "../model/picture";
 import { useNativePlayback, wantsNativePlayback } from "../model/useNativePlayback";
 import { useNextMetadata } from "../model/useNextMetadata";
@@ -18,7 +19,7 @@ import {
   playbackProgressKey,
 } from "../model/queue";
 import { usePlayerStore } from "../model/store";
-import type { PlaylistItemInput } from "../../../shared/types";
+import type { PlaylistItemInput, QueueItem } from "../../../shared/types";
 
 import { Button, IconButton } from "../../../shared/ui";
 import { PlaylistPicker } from "../../playlists/ui/PlaylistPicker";
@@ -36,6 +37,22 @@ import { useMediaSource } from "../model/useMediaSource";
 import { usePlaybackProgress } from "../model/usePlaybackProgress";
 import { useVlc } from "../model/useVlc";
 import { useTranscode } from "../model/useTranscode";
+
+function PlaybackStats({ item, native, track, speed, stream }: {
+  item: QueueItem; native: boolean; track: TrackInfo; speed: number; stream: string;
+}) {
+  const currentTime = usePlayerStore((state) => state.currentTime);
+  const duration = usePlayerStore((state) => state.duration);
+  const buffered = usePlayerStore((state) => state.buffered);
+  return (
+    <output aria-label="Playback statistics" aria-live="off"
+      className="pointer-events-none absolute left-3 z-20 whitespace-pre rounded-lg bg-black/80 px-3 py-2 font-mono text-[11px] leading-relaxed text-white"
+      style={{ top: "calc(env(safe-area-inset-top, 0px) + 4rem)" }}>
+      {playbackStats(item, native, track, duration, currentTime, buffered, speed)}
+      {stream && "\n" + stream}
+    </output>
+  );
+}
 
 export function Player() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -64,9 +81,6 @@ export function Player() {
   const muted = usePlayerStore((state) => state.muted);
   const speed = usePlayerStore((state) => state.speed);
   const expanded = usePlayerStore((state) => state.expanded);
-  const currentTime = usePlayerStore((state) => state.currentTime);
-  const duration = usePlayerStore((state) => state.duration);
-  const buffered = usePlayerStore((state) => state.buffered);
 
   const setExpanded = usePlayerStore((state) => state.setExpanded);
   const setPlaying = usePlayerStore((state) => state.setPlaying);
@@ -76,7 +90,6 @@ export function Player() {
   const setSpeed = usePlayerStore((state) => state.setSpeed);
   const next = usePlayerStore((state) => state.next);
   const previous = usePlayerStore((state) => state.previous);
-  const seek = usePlayerStore((state) => state.seek);
   const clear = usePlayerStore((state) => state.clear);
 
   const settings = useAppStore((state) => state.settings);
@@ -115,9 +128,14 @@ export function Player() {
   const connection = useMemo(() => item && !item.offlineOnly && !item.localPath
     ? new PlaybackConnection() : undefined, [item]);
   const recover = useRef<(() => void) | null>(null);
+  const plan = useMemo(() => item && settings.playbackEngine === "automatic" && supportsNativePlayback
+    ? new AutomaticPlan(item) : undefined, [item, settings.playbackEngine]);
+  const [triedWeb, setTriedWeb] = useState<AutomaticPlan>();
+  const webFirst = plan?.webFirst && triedWeb !== plan;
   const nativePlayback = useNativePlayback({
     recover, connection,
-    itemId, source, progressKeys, engine: settings.playbackEngine, resumeRef, pendingSeek, videoRef, audio: isAudio,
+    itemId, source, progressKeys, resumeRef, pendingSeek, videoRef, audio: isAudio,
+    engine: webFirst ? "webView" : settings.playbackEngine,
   });
   const useNative = nativePlayback.native;
 
@@ -136,6 +154,20 @@ export function Player() {
     videoRef,
     pendingSeek,
     preferNative: wantsNativePlayback(settings.playbackEngine, supportsNativePlayback),
+    tryOtherEngine: () => {
+      if (!plan || !itemId || usePlayerStore.getState().currentId !== itemId) return false;
+      plan.reject();
+      if (!webFirst) return false;
+      const video = videoRef.current;
+      if (video && loadedItemRef.current === itemId && !video.seeking && Number.isFinite(video.currentTime)) {
+        pendingSeek.current = { id: itemId, time: video.currentTime };
+      }
+      loadedItemRef.current = null;
+      video?.pause();
+      setLoading(true);
+      setTriedWeb(plan);
+      return true;
+    },
     resumeRef,
     loadedItemRef,
     source,
@@ -491,12 +523,6 @@ export function Player() {
     setExpanded(true);
   };
 
-  const stats = expanded && settings.playbackStats ? playbackStats(
-    item, useNative, useNative ? nativePlayback.track : {
-      width: videoRef.current?.videoWidth, height: videoRef.current?.videoHeight,
-    }, duration, currentTime, buffered, speed,
-  ) : null;
-
   const mediaStage = (
     <PlayerStage
       expanded={expanded}
@@ -512,7 +538,14 @@ export function Player() {
       onDurationChange={(nextDuration) => {
         if (loadedItemRef.current === item.id) setDuration(nextDuration);
       }}
-      onTimeUpdate={onTimeUpdate}
+      onTimeUpdate={() => {
+        onTimeUpdate();
+        const video = videoRef.current;
+        if (video && nativePlayback.frameFallback && loadedItemRef.current === item.id &&
+            video.getAttribute("src") === source && (!video.currentSrc || video.currentSrc === video.src)) {
+          plan?.confirm(video);
+        }
+      }}
       onProgress={onProgress}
       onWaiting={() => {
         if (loadedItemRef.current === item.id) setLoading(true);
@@ -588,10 +621,6 @@ export function Player() {
 
   const controls = (
     <CompactControls
-      currentTime={currentTime}
-      duration={duration}
-      buffered={buffered}
-      onSeek={seek}
       playing={playing}
       onTogglePlayback={togglePlayback}
       onPrevious={previous}
@@ -611,10 +640,6 @@ export function Player() {
     <ExpandedControls
       item={item}
       playing={playing}
-      currentTime={currentTime}
-      duration={duration}
-      buffered={buffered}
-      onSeek={seek}
       onPrevious={previous}
       onNext={() => next()}
       onTogglePlayback={togglePlayback}
@@ -656,12 +681,11 @@ export function Player() {
         }
       >
         {mediaStage}
-        {stats && (
-          <output aria-label="Playback statistics" aria-live="off"
-            className="pointer-events-none absolute left-3 z-20 whitespace-pre rounded-lg bg-black/80 px-3 py-2 font-mono text-[11px] leading-relaxed text-white"
-            style={{ top: "calc(env(safe-area-inset-top, 0px) + 4rem)" }}>
-            {stats}{stream.stats && "\n" + stream.stats}
-          </output>
+        {expanded && settings.playbackStats && (
+          <PlaybackStats item={item} native={useNative} speed={speed} stream={stream.stats}
+            track={useNative ? nativePlayback.track : {
+              width: videoRef.current?.videoWidth, height: videoRef.current?.videoHeight,
+            }} />
         )}
 
         {expanded ? (
