@@ -131,6 +131,74 @@ async fn benchmark_cloud() {
     }
 }
 
+/// Measure both the cold writer and the first open-ended read after reopening
+/// an oversized file. No manually created blocks or resolver hints.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "cloud cache performance and correctness"]
+async fn benchmark_cloud_cache() {
+    let size = 25 * 1024 * MIB;
+    let len = 32 * MIB;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("movie.mp4");
+    let (upstream, traffic) = origin(size, 0, None).await;
+    let client = reqwest::Client::new();
+    for cold in [true, false] {
+        let server = LocalMediaServer::start().unwrap();
+        let url = server.register_playback(
+            RemoteSource {
+                client: client.clone(),
+                url: upstream.clone(),
+                headers: vec![],
+                size,
+                content_type: "video/mp4".into(),
+                etag: "probe".into(),
+            },
+            Some(PlaybackCache::start(path.clone(), size, 64 * MIB)),
+        );
+        server.set_active_media(std::slice::from_ref(&url)).unwrap();
+        let before = traffic.load(Ordering::Relaxed);
+        let began = Instant::now();
+        let mut response = client
+            .get(&url)
+            .header("Range", format!("bytes=0-{}", len - 1))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let mut delivered = 0u64;
+        let mut first = None;
+        while let Some(bytes) = response.chunk().await.unwrap() {
+            first.get_or_insert(began.elapsed());
+            for i in [0, bytes.len() - 1] {
+                assert_eq!(bytes[i], ((delivered + i as u64) / MIB % 251) as u8);
+            }
+            delivered += bytes.len() as u64;
+        }
+        let elapsed = began.elapsed();
+        assert_eq!(delivered, len);
+        server.set_active_media(&[]).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while std::fs::read_dir(dir.path())
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(".range-"))
+                .count()
+                < 16
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("writer did not publish every block");
+        let (fetched, _) = server.stream_stats(&url).unwrap();
+        let sent = traffic.load(Ordering::Relaxed) - before;
+        println!("25GiB cold={cold} first={first:.2?} elapsed={elapsed:.2?} origin={sent} read={fetched} delivered={delivered}");
+        assert_eq!(fetched, if cold { len } else { 0 });
+        assert!(!path.exists());
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a compiled local macOS player probe and a generated clip"]
@@ -157,4 +225,66 @@ async fn compare_cloud_players() {
         println!("upstream bytes {}", traffic.load(Ordering::Relaxed));
         assert!(result.success());
     }
+}
+
+/// Opt-in, online test. Keep signed media links in the process and pass only
+/// a revocable loopback address to the decoder. No account or local DB.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an explicitly selected public post and a local macOS decoder probe"]
+async fn soak_pawchive_hls() {
+    use crate::infra::pawchive_api::ApiClient;
+    use crate::shared::{config::PawchiveConfig, models::Attachment};
+    let selection = std::env::var("PAW_POST").expect("set PAW_POST to service/creatorId/postId");
+    let parts: Vec<_> = selection.split('/').collect();
+    let [service, creator, id] = parts.as_slice() else {
+        panic!("expected service/creatorId/postId")
+    };
+    let cfg = PawchiveConfig::default();
+    let api = ApiClient::new(cfg.clone(), Default::default()).unwrap();
+    let post = api
+        .post(service, creator, id, None)
+        .await
+        .expect("post request failed");
+    let root = post
+        .all_files()
+        .into_iter()
+        .filter_map(|file| Attachment::new(&cfg, file))
+        .filter(|file| !file.locked && !file.unavailable && !file.preview_only)
+        .filter_map(|file| crate::infra::media::validate_media_url(&cfg, &file.url).ok())
+        .find(|u| {
+            u.path().ends_with(".m3u8") && u.host_str().is_some_and(|h| h.ends_with(".pawchive.pw"))
+        })
+        .expect("no playable Pawchive playlist");
+    let http = crate::infra::media::streaming_client(&cfg).unwrap();
+    let server = LocalMediaServer::start().unwrap();
+    let stream = server.hls_session(http, root);
+    let base = stream.url.strip_suffix("/0.m3u8").unwrap();
+    let mut probe = tokio::process::Command::new(std::env::var("PAW_PROBE").unwrap())
+        .arg("soak")
+        .arg(&stream.url)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    println!(
+        "server={} decoder={}",
+        std::process::id(),
+        probe.id().unwrap()
+    );
+    let mut tick = tokio::time::interval(Duration::from_secs(30));
+    let result = loop {
+        tokio::select! {
+            status = probe.wait() => break status.unwrap(),
+            _ = tick.tick() => {
+                let (bytes, issue) = server.stream_stats(base).unwrap();
+                println!("upstream={bytes} recent_status={issue}");
+            }
+        }
+    };
+    let (bytes, _) = server.stream_stats(base).unwrap();
+    println!("total upstream={bytes}");
+    let address = base.to_owned();
+    drop(stream);
+    assert!(!server.owns_url(&address));
+    assert!(result.success());
 }

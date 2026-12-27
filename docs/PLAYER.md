@@ -51,6 +51,17 @@ session-local URL. The proxy accepts same-origin, unencrypted Pawchive
 playlists and releases the URLs when the player closes. Other HLS formats
 can still use WebView through Automatic.
 
+The proxy shares recent small segments and static playlists in memory.
+It streams larger segments directly to the player. Slow transfers may
+continue as long as data arrives. A transient failure before delivery
+gets one retry. Closing playback cancels outstanding segment requests.
+
+With Cache viewed media enabled, a reopened cloud file can reuse complete
+2 MiB blocks after the provider confirms the same file size and strong
+ETag. A seek across several cached sections downloads only the gaps.
+Changing the cache size applies to active writers. Current and paused
+files remain protected until the player releases them.
+
 ## Seeking and mobile controls
 
 Click or tap the timeline to seek. Keyboard seeking remains available.

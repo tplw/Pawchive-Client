@@ -16,6 +16,124 @@ fn register(server: &LocalMediaServer, origin: &MockServer, size: u64) -> String
 }
 
 #[tokio::test]
+async fn a_primed_prefix_cannot_be_joined_to_a_changed_file() {
+    let origin = MockServer::start().await;
+    let size = PROBE_LIMIT + 256;
+    let last = size - 1;
+    for (start, end, tag, byte) in [
+        (0, PROBE_LIMIT - 1, "\"v1\"", 1),
+        (PROBE_LIMIT, last, "\"v2\"", 2),
+    ] {
+        Mock::given(header("Range", format!("bytes={start}-{end}")))
+            .respond_with(
+                ResponseTemplate::new(206)
+                    .insert_header("Content-Range", format!("bytes {start}-{end}/{size}"))
+                    .insert_header("ETag", tag)
+                    .set_body_bytes(vec![byte; (end - start + 1) as usize]),
+            )
+            .expect(1)
+            .mount(&origin)
+            .await;
+    }
+    let server = LocalMediaServer::start().unwrap();
+    let url = register(&server, &origin, size);
+    server.prime(&url).await;
+    assert_eq!(reqwest::get(&url).await.unwrap().status(), 502);
+}
+
+#[tokio::test]
+async fn a_missing_media_tail_does_not_trigger_a_second_request() {
+    let origin = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&origin)
+        .await;
+    let server = LocalMediaServer::start().unwrap();
+    let url = register(&server, &origin, MIB);
+    let last = reqwest::Client::new()
+        .get(&url)
+        .header("Range", format!("bytes={}-", MIB - 16))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(last.status(), 502);
+}
+
+#[tokio::test]
+async fn the_movie_index_must_match_the_playing_file() {
+    let origin = MockServer::start().await;
+    let size = MIB;
+    let tail = size - 256 * 1024;
+    Mock::given(method("GET"))
+        .respond_with(move |request: &wiremock::Request| {
+            let requested = request.headers["Range"].to_str().unwrap();
+            let (start, end, tag) = if requested == "bytes=0-1" {
+                (0, 1, "\"v1\"")
+            } else {
+                (tail, size - 1, "\"v2\"")
+            };
+            ResponseTemplate::new(206)
+                .insert_header("Content-Range", format!("bytes {start}-{end}/{size}"))
+                .insert_header("ETag", tag)
+                .set_body_bytes(vec![1; (end - start + 1) as usize])
+        })
+        .mount(&origin)
+        .await;
+    let server = LocalMediaServer::start().unwrap();
+    let url = register(&server, &origin, size);
+    let client = reqwest::Client::new();
+    let first = client
+        .get(&url)
+        .header("Range", "bytes=0-1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(first.bytes().await.unwrap().len(), 2);
+    let last = client
+        .get(&url)
+        .header("Range", format!("bytes={}-", size - 16))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(last.status(), 502);
+}
+
+#[tokio::test]
+async fn an_error_page_or_invalid_range_does_not_pin_its_validator() {
+    for bad in [
+        ResponseTemplate::new(200)
+            .insert_header("Content-Type", "text/html")
+            .set_body_string("<html>expired</html>"),
+        ResponseTemplate::new(206)
+            .insert_header("Content-Range", "bytes 0-1/99")
+            .set_body_bytes(vec![1, 2]),
+    ] {
+        let origin = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(bad.insert_header("ETag", "\"not-media\""))
+            .up_to_n_times(1)
+            .mount(&origin)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(206)
+                    .insert_header("Content-Range", "bytes 0-1/2")
+                    .insert_header("ETag", "\"movie\"")
+                    .set_body_bytes(vec![3, 4]),
+            )
+            .mount(&origin)
+            .await;
+        let server = LocalMediaServer::start().unwrap();
+        let url = register(&server, &origin, 2);
+        assert_eq!(reqwest::get(&url).await.unwrap().status(), 502);
+        let next = reqwest::get(&url).await.unwrap();
+        assert_eq!(next.status(), 200);
+        assert_eq!(next.bytes().await.unwrap().as_ref(), &[3, 4]);
+    }
+}
+
+#[tokio::test]
 async fn resumes_an_interrupted_range_at_first_missing_byte() {
     let mock = MockServer::start().await;
     Mock::given(header("Range", "bytes=0-9"))

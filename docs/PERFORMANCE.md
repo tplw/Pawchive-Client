@@ -328,6 +328,20 @@ The test checks the first read, tail probes, overlapping seeks and recovery.
 Compare bytes requested upstream with bytes delivered to the player.
 The sparse benchmark measures transfer timing, not video decoding.
 
+Use `cargo test --lib benchmark_cloud_cache -- --ignored --nocapture`
+for a cold and warm 32 MiB read of a simulated 25 GiB file. The origin
+can send some bytes before the proxy checks the fresh response headers.
+The benchmark reports both the bytes sent by the origin and the bytes
+consumed by the proxy. The warm pass must deliver all 32 MiB from disk.
+
+`cargo test --lib benchmark_cache_churn -- --ignored --nocapture` times
+32 cache publications and evictions with 1,000 thumbnails and 32 old
+blocks. It uses sparse files to measure bookkeeping separately from
+transfer time. The server keeps a per-directory inventory for up to
+30 seconds and 16,384 entries. Explicit maintenance and usage checks
+read the directory afresh on a blocking worker. Run the 30-second
+reservation check with `cargo test --lib unmounted_prefetch -- --ignored`.
+
 For a macOS decoder comparison, run the following from the repository root.
 FFmpeg generates a silent test pattern with the index at the end. It is
 only needed to create the fixture. Each engine gets a new loopback token.
@@ -347,3 +361,19 @@ Keep the test window visible. The probe samples progress every 100 ms,
 pauses for four seconds, reports buffer growth, resumes, seeks to six
 seconds and checks for completion. Compare multiple runs before using
 these numbers to evaluate a playback default.
+
+For an unattended run, set `PAW_COVER=1` to cover the muted test window.
+On macOS the same probe supports a full public Pawchive HLS post selected
+with `PAW_POST=service/creatorId/postId`. Run
+`cargo test --lib soak_pawchive_hls -- --ignored --nocapture` from
+`src-tauri` with `PAW_POST` and `PAW_PROBE` exported. This streams the
+entire video over the network. The decoder receives only a temporary
+loopback URL. The test reports media time, buffer end, transfer bytes,
+sampling gaps, playback stalls and session release.
+
+Two optional tests run without public network access. Run
+`cargo test --lib healthy_segment_transfer -- --ignored --nocapture`
+to check a segment that takes 22 seconds to arrive. Run
+`cargo test --lib inspect_playlist_heap -- --ignored --nocapture` to open
+and close ten synthetic playlists. It pauses for ten seconds with the
+last playlist open and again after releasing it for heap inspection.

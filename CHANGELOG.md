@@ -19,6 +19,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Reuse cached sections across long cloud seeks, fetch only missing ranges and reduce disk work when saving playback blocks.
+- Stream large HLS segments as they arrive and share recent small segment requests during playback.
 - Restore fetching progress beside the image name while the full image downloads, including in comic mode.
 - Tune cloud read-ahead to playback speed and bitrate, reuse available bytes on seeks and renew expiring Pawchive links.
 - With Cache viewed media enabled, reuse validated blocks of large range-supported cloud files across sessions.
@@ -37,6 +39,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Keep cloud playback and conversion from combining different versions of the same file. Cancelling a conversion now interrupts pending cloud requests.
+- Apply media cache size changes immediately and release unused prefetched files after their reservation expires.
+- Let healthy HLS transfers run past 20 seconds and stop outstanding segment requests when playback closes.
 - Play segmented Pawchive HLS video through the native player and suppress false WebKit buffering indicators when playback is ready or paused.
 - Keep a long pause from resetting the automatic retry limit after a stall.
 - Preserve app fullscreen when closing the image viewer or minimizing a video.

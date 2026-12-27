@@ -48,7 +48,10 @@ Playback/progress: `save_progress`, `get_progress`, `open_in_vlc`, `play_native`
 registered loopback streams. Pawchive HLS registrations use one token
 for the lifetime of the native request. Child paths contain numeric indices
 and extensions. The server resolves those indices against validated,
-same-origin links from the current playlist. The result contains `reason` (`closed`,
+same-origin links from the current playlist. Closing the registration cancels
+pending requests and releases temporary segment data. Reuse is limited to
+the same session and excludes unfinished media playlists.
+The result contains `reason` (`closed`,
 `ended` or `failed`), `position` and `duration`. Failures may include a sanitized `failure` category
 (`startup`, `seek`, `frame`, `buffer` or `surface`).
 
@@ -93,8 +96,10 @@ releases it. The server protects live HTTP file reads independently and
 reserves new URLs for up to 30 seconds while the views mount. Automatic
 pruning counts these bytes toward the limit and skips protected files.
 When the previous pruning pass could not meet its target, releasing a file
-triggers a delayed recheck using the current cache limit. Clear still
-protects new links and active reads.
+triggers a delayed recheck using the current cache limit. When over budget,
+the server also rechecks unused handoffs after their reservation expires.
+Saving a new limit updates ongoing writers and schedules eviction. Clear
+still protects new links and active reads.
 
 `report_media_buffer` accepts a loopback `url` and `seconds` of contiguous
 playback ahead. Optional `playbackSeconds` is the total duration divided by
@@ -111,8 +116,10 @@ Only a complete set of byte ranges becomes a whole-file cache hit. Larger
 files can retain complete 2 MiB blocks under the same limit. Block names
 begin with `.range-` and never match a complete media filename. Each new
 registration requires a validated range response with the same strong ETag,
-file size and cache identity before using saved blocks. MEGA and Proton
-streams stay out of this cache.
+file size and cache identity before using saved blocks. Only missing ranges
+contribute to the upstream throughput estimate. Priming, tail probes,
+resumed reads and sequential requests must agree on the representation
+validator within a registration. MEGA and Proton streams stay out of this cache.
 
 `resolve_media` accepts optional `prime` to warm up to 512 KiB of the next
 registered remote stream for native autoplay.

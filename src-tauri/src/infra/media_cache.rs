@@ -1,6 +1,11 @@
+mod maintenance;
 use crate::app::state::AppState;
 use crate::infra::media::{content_range_total, is_html_content_type};
+use crate::infra::providers::{resolution_kind, ResolutionKind};
 use crate::shared::error::{AppError, AppResult};
+use crate::shared::task::blocking;
+use maintenance::clear_dir;
+pub(crate) use maintenance::{prune_cache, published, usage, Maintenance};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -123,43 +128,49 @@ async fn remove_idle(
 }
 
 fn usable_cache_file(path: &Path) -> bool {
-    path.metadata()
+    path.symlink_metadata()
         .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
 }
 
-pub async fn cached_url(state: &AppState, raw: &str) -> AppResult<Option<String>> {
-    // MEGA and Proton Drive files are decrypted while streaming and never
-    // stored in the plain media cache. The player uses their range servers.
-    match crate::infra::providers::resolution_kind(raw) {
-        crate::infra::providers::ResolutionKind::Mega
-        | crate::infra::providers::ResolutionKind::Proton => return Ok(None),
-        _ => {}
-    }
-    // Provider links are cached under the resolved filename's extension, but
-    // the original URL does not reveal it. Find the hashed entry regardless of
-    // extension so a cached video is served with the right content type.
-    if crate::infra::providers::resolution_kind(raw)
-        == crate::infra::providers::ResolutionKind::Remote
-    {
-        let prefix = format!("{}.", url_hash(raw)?);
-        if let Ok(entries) = std::fs::read_dir(cache_dir(state)) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with(&prefix))
-                {
-                    if let Some(url) = register_hit(&state.media_server, &path).await {
-                        return Ok(Some(url));
-                    }
-                }
+// A provider share URL does not carry the extension of the resolved file.
+// Accept exactly the hashed name plus one valid extension. Never hand out
+// partial files, range blocks or aliases outside the cache directory.
+async fn cached_provider_url(state: &AppState, raw: &str) -> AppResult<Option<String>> {
+    let dir = cache_dir(state);
+    let prefix = format!("{}.", url_hash(raw)?);
+    let candidate = blocking(move || {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Ok(None);
+        };
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_prefix(&prefix))
+                .is_some_and(valid_extension)
+                && usable_cache_file(&entry.path())
+            {
+                return Ok(Some(entry.path()));
             }
         }
-        return Ok(None);
+        Ok(None)
+    })
+    .await?;
+    match candidate {
+        Some(path) => Ok(register_hit(&state.media_server, &path).await),
+        None => Ok(None),
     }
-    let path = cache_path(state, raw)?;
-    Ok(register_hit(&state.media_server, &path).await)
+}
+
+pub async fn cached_url(state: &AppState, raw: &str) -> AppResult<Option<String>> {
+    match resolution_kind(raw) {
+        // Encrypted provider streams never enter the plain media cache.
+        ResolutionKind::Mega | ResolutionKind::Proton => Ok(None),
+        ResolutionKind::Remote => cached_provider_url(state, raw).await,
+        ResolutionKind::None => {
+            Ok(register_hit(&state.media_server, &cache_path(state, raw)?).await)
+        }
+    }
 }
 
 pub async fn cache_media(
@@ -169,13 +180,14 @@ pub async fn cache_media(
     request_id: Option<String>,
     token: Option<&CancellationToken>,
 ) -> AppResult<String> {
-    match crate::infra::providers::resolution_kind(raw) {
-        crate::infra::providers::ResolutionKind::Mega => {
+    let kind = resolution_kind(raw);
+    match kind {
+        ResolutionKind::Mega => {
             return Err(AppError::Validation(
                 "MEGA media is decrypted while streaming and cannot be cached directly".into(),
             ))
         }
-        crate::infra::providers::ResolutionKind::Proton => {
+        ResolutionKind::Proton => {
             return Err(AppError::Validation(
                 "Proton Drive media is decrypted while streaming and cannot be cached directly"
                     .into(),
@@ -183,10 +195,19 @@ pub async fn cache_media(
         }
         _ => {}
     }
-    let (url, extra_headers, remote) = if crate::infra::providers::resolution_kind(raw)
-        == crate::infra::providers::ResolutionKind::Remote
-    {
-        let media = state.remote.resolve(raw).await?;
+    let (url, extra_headers, remote) = if kind == ResolutionKind::Remote {
+        if let Some(hit) = cached_provider_url(state, raw).await? {
+            return Ok(hit);
+        }
+        let media = if let Some(token) = token {
+            tokio::select! {
+                biased;
+                _ = token.cancelled() => return Err(AppError::Cancelled),
+                result = state.remote.resolve(raw) => result?,
+            }
+        } else {
+            state.remote.resolve(raw).await?
+        };
         (media.url.clone(), media.headers.clone(), Some(media))
     } else {
         let url = crate::infra::media::validate_media_url(&state.cfg, raw)?;
@@ -335,15 +356,23 @@ pub async fn cache_media(
     }
 
     let guard = CACHE_FILES.lock().await;
+    // Another prefetch may already be serving the same file. Keep its
+    // published bytes stable for open readers, including on Windows.
+    if usable_cache_file(&final_path) {
+        let hit = state.media_server.url_for(&final_path);
+        drop(guard);
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        return Ok(hit);
+    }
     if let Err(error) = tokio::fs::rename(&temp_path, &final_path).await {
         let _ = tokio::fs::remove_file(&temp_path).await;
         return Err(AppError::Io(format!(
             "could not finish media cache: {error}"
         )));
     }
-    let published = state.media_server.url_for(&final_path);
+    let local_url = state.media_server.url_for(&final_path);
     drop(guard);
-    prune_cache(&dir, max_bytes, &state.media_server).await;
+    published(&final_path, max_bytes, &state.media_server).await;
     let _ = app.emit(
         "media-cache://progress",
         MediaCacheProgress {
@@ -353,7 +382,7 @@ pub async fn cache_media(
             total: Some(downloaded),
         },
     );
-    Ok(published)
+    Ok(local_url)
 }
 
 #[derive(Default, Serialize)]
@@ -368,119 +397,8 @@ fn temporary_file(name: &str) -> bool {
     name.starts_with(".part-") || name.starts_with(".transcode-source-")
 }
 
-pub(crate) async fn usage(dir: &Path) -> AppResult<CacheUsage> {
-    let mut usage = CacheUsage::default();
-    let mut entries = match tokio::fs::read_dir(dir).await {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(usage),
-        Err(error) => return Err(error.into()),
-    };
-    while let Some(entry) = entries.next_entry().await? {
-        let meta = match entry.metadata().await {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        if temporary_file(&entry.file_name().to_string_lossy()) {
-            usage.temporary_bytes += meta.len();
-        } else {
-            usage.files += 1;
-            usage.bytes += meta.len();
-        }
-    }
-    Ok(usage)
-}
-
 pub async fn clear(state: &AppState) -> AppResult<u64> {
     clear_dir(&cache_dir(state), &state.media_server).await
-}
-
-async fn clear_dir(
-    dir: &Path,
-    server: &crate::infra::local_http::LocalMediaServer,
-) -> AppResult<u64> {
-    let mut removed = 0u64;
-    let mut entries = match tokio::fs::read_dir(dir).await {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => return Err(AppError::Io(format!("could not read media cache: {error}"))),
-    };
-    while let Some(entry) = entries
-        .next_entry()
-        .await
-        .map_err(|error| AppError::Io(format!("could not read media cache entry: {error}")))?
-    {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let temporary = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(temporary_file);
-        if !temporary && remove_idle(server, &path).await? {
-            removed += 1;
-        }
-    }
-    Ok(removed)
-}
-
-pub(crate) async fn prune_cache(
-    dir: &Path,
-    max_bytes: u64,
-    media_server: &crate::infra::local_http::LocalMediaServer,
-) {
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
-        return;
-    };
-    let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
-    let mut total = 0u64;
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Ok(metadata) = entry.metadata().await else {
-            continue;
-        };
-        if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with(".part-"))
-        {
-            continue;
-        }
-        // A running transcode downloads its source into the cache folder
-        // under this prefix. It is a temp file, not cache weight, and
-        // deleting it mid-transcode breaks ffmpeg's input.
-        if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with(".transcode-source-"))
-        {
-            continue;
-        }
-        let length = metadata.len();
-        total = total.saturating_add(length);
-        files.push((
-            path,
-            length,
-            metadata.modified().unwrap_or(std::time::UNIX_EPOCH),
-        ));
-    }
-    files.sort_by_key(|entry| entry.2);
-    for (path, length, _) in files {
-        if total <= max_bytes {
-            break;
-        }
-        if remove_idle(media_server, &path).await.unwrap_or(false) {
-            total = total.saturating_sub(length);
-        }
-    }
-    media_server.set_cache_over_budget(total > max_bytes);
 }
 
 /// Collapse rapid view changes into one scan. Use the live limit so a user
@@ -530,6 +448,43 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[ignore = "local cache churn benchmark"]
+    async fn benchmark_cache_churn() {
+        const BLOCK: u64 = 2 * 1024 * 1024;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let server = crate::infra::local_http::LocalMediaServer::test_instance();
+        for index in 0..32 {
+            let old = std::fs::File::create(root.join(format!(".range-old-{index}"))).unwrap();
+            old.set_len(BLOCK).unwrap();
+            old.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + index))
+                .unwrap();
+        }
+        for index in 0..1000 {
+            std::fs::File::create(root.join(format!("image-{index}.jpg")))
+                .unwrap()
+                .set_len(4096)
+                .unwrap();
+        }
+        let limit = 32 * BLOCK + 1000 * 4096;
+        let start = Instant::now();
+        for index in 0..32 {
+            let new = root.join(format!(".range-new-{index}"));
+            std::fs::File::create(&new).unwrap().set_len(BLOCK).unwrap();
+            published(&new, limit, &server).await;
+        }
+        let publish = start.elapsed();
+        let start = Instant::now();
+        let stats = usage(root).await.unwrap();
+        eprintln!(
+            "32 publications with 1032 files: {publish:?}, usage: {:?}",
+            start.elapsed()
+        );
+        assert_eq!((stats.bytes, stats.files), (limit, 1032));
+        assert!(!root.join(".range-old-31").exists());
+    }
+
+    #[tokio::test]
     async fn usage_separates_transient_files_and_skips_directories() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -550,6 +505,65 @@ mod tests {
         assert!(usable_cache_file(file.path()));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cache_symlink_is_never_registered_or_counted_as_media() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = crate::infra::local_http::LocalMediaServer::test_instance();
+        let other = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(other.path(), b"external").unwrap();
+        let link = dir.path().join("fake.mp4");
+        std::os::unix::fs::symlink(other.path(), &link).unwrap();
+        assert!(register_hit(&server, &link).await.is_none());
+        assert_eq!(usage(dir.path()).await.unwrap().files, 0);
+        assert_eq!(clear_dir(dir.path(), &server).await.unwrap(), 0);
+        assert!(link.is_symlink());
+    }
+
+    #[tokio::test]
+    async fn concurrent_publications_and_clear_do_not_double_count_or_evict_fresh_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = crate::infra::local_http::LocalMediaServer::test_instance();
+        let root = dir.path();
+        let a = root.join("a");
+        let b = root.join("b");
+        std::fs::write(&a, b"aaa").unwrap();
+        published(&a, 6, &server).await;
+        std::fs::write(&b, b"bbb").unwrap();
+        tokio::join!(published(&a, 6, &server), published(&b, 6, &server));
+        assert_eq!(usage(root).await.unwrap().bytes, 6);
+        std::fs::write(&a, b"a").unwrap();
+        published(&a, 4, &server).await;
+        assert_eq!(usage(root).await.unwrap().bytes, 4);
+        assert_eq!(clear_dir(root, &server).await.unwrap(), 2);
+        std::fs::write(&b, b"bbb").unwrap();
+        published(&b, 3, &server).await;
+        assert_eq!(usage(root).await.unwrap().bytes, 3);
+        let c = root.join("c");
+        std::fs::write(&c, b"ccc").unwrap();
+        tokio::join!(published(&c, 6, &server), clear_dir(root, &server))
+            .1
+            .unwrap();
+        assert_eq!(usage(root).await.unwrap().bytes, 0);
+        // A delayed publication notice after clear must be a no-op.
+        published(&c, 6, &server).await;
+        assert_eq!(usage(root).await.unwrap().files, 0);
+    }
+
+    #[tokio::test]
+    async fn stale_writer_honors_the_new_budget_in_both_directions() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = crate::infra::local_http::LocalMediaServer::test_instance();
+        let path = dir.path().join("video");
+        std::fs::write(&path, b"abc").unwrap();
+        server.cache.set_limit(6);
+        published(&path, 1, &server).await;
+        assert!(path.exists());
+        server.cache.set_limit(2);
+        published(&path, 6, &server).await;
+        assert!(!path.exists());
+    }
+
     #[tokio::test]
     async fn protects_cache_hits_during_eviction() {
         let server = crate::infra::local_http::LocalMediaServer::start().unwrap();
@@ -566,6 +580,26 @@ mod tests {
             &b"active"[..]
         );
         assert!(register_hit(&server, &other).await.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "exercises the real 30-second URL handoff"]
+    async fn unmounted_prefetch_is_pruned_after_handoff_without_another_write() {
+        let server = crate::infra::local_http::LocalMediaServer::test_instance();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefetch.jpg");
+        std::fs::write(&path, b"prefetch").unwrap();
+        let url = server.url_for(&path);
+        published(&path, 1, &server).await;
+        assert!(path.exists() && server.owns_url(&url));
+        tokio::time::timeout(Duration::from_secs(35), async {
+            while path.exists() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("an unused handoff should not hold the cache over budget forever");
+        assert!(!server.owns_url(&url));
     }
 
     #[tokio::test]

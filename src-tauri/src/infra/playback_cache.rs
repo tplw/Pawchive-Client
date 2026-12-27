@@ -84,9 +84,7 @@ impl PlaybackCache {
                     && tokio::fs::rename(&temp, &path).await.is_ok()
                 {
                     drop(guard);
-                    if let Some(dir) = path.parent() {
-                        media_cache::prune_cache(dir, limit, &server).await;
-                    }
+                    media_cache::published(&path, limit, &server).await;
                     return;
                 }
             }

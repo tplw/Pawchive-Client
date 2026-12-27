@@ -4,6 +4,26 @@ use crate::shared::security::validate_media_remote_url;
 use reqwest::header::HeaderMap;
 use std::path::Path;
 
+/// Media reads share connection pools and guard both DNS and redirects.
+/// Each streaming loop enforces an idle timeout, never a total body timeout.
+pub(crate) fn streaming_client(cfg: &PawchiveConfig) -> AppResult<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(&cfg.user_agent)
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .tcp_nodelay(true)
+        .http2_adaptive_window(true)
+        .pool_max_idle_per_host(8)
+        .cookie_store(true)
+        .dns_resolver(std::sync::Arc::new(
+            crate::shared::security::PublicDnsResolver,
+        ))
+        .redirect(crate::shared::security::media_redirect_policy())
+        .build()
+        .map_err(|e| {
+            crate::shared::error::AppError::Internal(format!("could not build media client: {e}"))
+        })
+}
+
 /// Parse `Content-Range: bytes start-end/total`.
 pub(crate) fn content_range(headers: &HeaderMap) -> Option<(u64, u64, u64)> {
     let value = headers.get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?;
@@ -21,6 +41,19 @@ pub(crate) fn content_range(headers: &HeaderMap) -> Option<(u64, u64, u64)> {
 
 pub(crate) fn content_range_total(headers: &HeaderMap) -> Option<u64> {
     content_range(headers).map(|(_, _, total)| total)
+}
+
+/// Only a strong entity tag can authorize cross-session block reuse.
+pub(crate) fn strong_etag(headers: &HeaderMap) -> Option<&reqwest::header::HeaderValue> {
+    headers.get(reqwest::header::ETAG).filter(|tag| {
+        let bytes = tag.as_bytes();
+        bytes.len() >= 2
+            && bytes.starts_with(b"\"")
+            && bytes.ends_with(b"\"")
+            && bytes[1..bytes.len() - 1]
+                .iter()
+                .all(|&b| b != b'"' && b > 32 && b != 127)
+    })
 }
 
 /// A provider login/error page must never be saved or proxied as media.

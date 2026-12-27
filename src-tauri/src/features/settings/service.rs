@@ -39,6 +39,15 @@ impl SettingsService {
         blocking(move || db.save_settings(&saved)).await?;
         self.state.api.set_cache_size_mb(settings.cache_size_mb);
         if let Ok(mut current) = self.state.settings.write() {
+            if current.media_cache_size_mb != settings.media_cache_size_mb {
+                let limit = settings.media_cache_size_mb.saturating_mul(1024 * 1024);
+                let server = self.state.media_server.clone();
+                server.cache.set_limit(limit);
+                let dir = crate::infra::media_cache::cache_dir(&self.state);
+                tauri::async_runtime::spawn(async move {
+                    crate::infra::media_cache::prune_cache(&dir, limit, &server).await;
+                });
+            }
             *current = settings.clone();
         }
         Ok(settings)
@@ -201,6 +210,31 @@ mod tests {
             },
             directory.to_path_buf(),
         )
+    }
+
+    #[tokio::test]
+    async fn lowering_the_media_cache_budget_evicts_idle_media_without_a_new_download() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = state_with_download_dir(directory.path());
+        let cache = crate::infra::media_cache::cache_dir(&state);
+        std::fs::create_dir(&cache).unwrap();
+        let old = cache.join("old.mp4");
+        std::fs::File::create(&old)
+            .unwrap()
+            .set_len(65 * 1024 * 1024)
+            .unwrap();
+        let service = SettingsService::new(state);
+        let mut settings = service.current();
+        assert!(settings.media_cache_size_mb > 64);
+        settings.media_cache_size_mb = 64;
+        service.save(settings).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while old.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("idle files should be evicted after lowering the limit");
     }
 
     #[tokio::test]

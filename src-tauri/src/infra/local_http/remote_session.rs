@@ -1,27 +1,159 @@
 use super::*;
+use crate::infra::media::{is_html_content_type, strong_etag};
 use crate::infra::providers::{remote::RemoteResolver, session::Session};
+use reqwest::header::{HeaderValue, LAST_MODIFIED};
+use std::sync::OnceLock;
 
 /// The stable registration keeps the original identity while signed CDN
 /// locations rotate. Never persist or log either URL.
-pub(super) struct RemoteSession {
+pub(crate) struct RemoteSession {
     pub original: Arc<RemoteSource>,
     active: Session<Arc<RemoteSource>>,
     resolver: Option<(Arc<RemoteResolver>, String)>,
-    validator: Mutex<Option<reqwest::header::HeaderValue>>,
+    validator: OnceLock<Validator>,
+}
+
+#[derive(Clone, PartialEq)]
+enum Validator {
+    Strong(HeaderValue),
+    Modified(HeaderValue),
+    Absent,
+}
+
+pub(super) enum Opened {
+    Range(RemoteBody),
+    Sequential(reqwest::Response),
 }
 
 impl RemoteSession {
-    pub fn new(source: RemoteSource, resolver: Option<(Arc<RemoteResolver>, String)>) -> Arc<Self> {
-        let original = Arc::new(source);
+    pub(super) fn new(
+        source: RemoteSource,
+        resolver: Option<(Arc<RemoteResolver>, String)>,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            active: Session::new(original.clone()),
-            original,
             resolver,
-            validator: Mutex::default(),
+            ..Self::direct(Arc::new(source))
         })
     }
 
-    pub async fn open(&self, start: u64, end: u64) -> Result<reqwest::Response, RemoteChunkError> {
+    pub(crate) fn direct(original: Arc<RemoteSource>) -> Self {
+        Self {
+            active: Session::new(original.clone()),
+            original,
+            resolver: None,
+            validator: OnceLock::new(),
+        }
+    }
+
+    // Pin only valid media responses. A failed probe, expired login page or
+    // mismatched byte window cannot change the identity of this registration.
+    fn validate(&self, response: &reqwest::Response) -> Result<(), RemoteChunkError> {
+        let headers = response.headers();
+        let observed = if let Some(tag) = strong_etag(headers) {
+            Validator::Strong(tag.clone())
+        } else if let Some(date) = headers.get(LAST_MODIFIED) {
+            Validator::Modified(date.clone())
+        } else {
+            Validator::Absent
+        };
+        if self.validator.get_or_init(|| observed.clone()) != &observed {
+            return Err(RemoteChunkError::Changed);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn open(
+        &self,
+        start: u64,
+        mut end: u64,
+        allow_sequential: bool,
+        cache: Option<&PlaybackCache>,
+    ) -> Result<Opened, RemoteChunkError> {
+        if let Some(cache) = cache {
+            let (last, disk) = cache.span(start, end).await;
+            if let Some(file) = disk {
+                return Ok(Opened::Range(RemoteBody::disk(file, start, last)));
+            }
+            end = last;
+        }
+        let mut response = self.request(start, end).await?;
+        if is_html_content_type(response.headers()) {
+            return Err(if html_body_is_quota(&mut response).await {
+                stream_metrics::issue(509);
+                RemoteChunkError::Quota
+            } else {
+                stream_metrics::issue(410);
+                RemoteChunkError::Html
+            });
+        }
+        match response.status() {
+            reqwest::StatusCode::PARTIAL_CONTENT => {
+                let base = upstream_range_start(&response, self.original.size, start, end)
+                    .ok_or(RemoteChunkError::Mismatch)?;
+                self.validate(&response)?;
+                // The first 206 establishes the disk key. Even a decoder
+                // starting with one large GET can use a warm block immediately.
+                if let Some(cache) = cache {
+                    if cache.validate_ranges(&response) {
+                        let (last, disk) = cache.span(start, end).await;
+                        if let Some(file) = disk {
+                            return Ok(Opened::Range(RemoteBody::disk(file, start, last)));
+                        }
+                        end = last;
+                    }
+                }
+                Ok(Opened::Range(RemoteBody::new(
+                    response,
+                    start - base,
+                    start,
+                    end,
+                )))
+            }
+            reqwest::StatusCode::OK if allow_sequential => {
+                if response
+                    .content_length()
+                    .is_some_and(|len| len != self.original.size)
+                {
+                    return Err(RemoteChunkError::Mismatch);
+                }
+                self.validate(&response)?;
+                Ok(Opened::Sequential(response))
+            }
+            status => Err(RemoteChunkError::Status(status)),
+        }
+    }
+
+    pub(crate) async fn range(
+        &self,
+        start: u64,
+        end: u64,
+        cache: Option<&PlaybackCache>,
+    ) -> Result<RemoteBody, RemoteChunkError> {
+        match self.open(start, end, false, cache).await? {
+            Opened::Range(body) => Ok(body),
+            Opened::Sequential(_) => Err(RemoteChunkError::Status(reqwest::StatusCode::OK)),
+        }
+    }
+
+    pub(super) async fn read_range(
+        &self,
+        start: u64,
+        end: u64,
+        cache: Option<&PlaybackCache>,
+    ) -> Result<Vec<u8>, RemoteChunkError> {
+        let mut bytes = Vec::with_capacity((end - start + 1).min(32 * MIB) as usize);
+        let mut cursor = start;
+        while cursor <= end {
+            let mut body = self.range(cursor, end, cache).await?;
+            while let Some(chunk) = body.next(self).await? {
+                bytes.extend_from_slice(&chunk);
+            }
+            cursor = body.cursor;
+        }
+        Ok(bytes)
+    }
+
+    async fn request(&self, start: u64, end: u64) -> Result<reqwest::Response, RemoteChunkError> {
         for attempt in 0..=1 {
             let current = self.active.current();
             let response = match open_remote_range(&current.value, start, end).await {
@@ -37,19 +169,6 @@ impl RemoteSession {
             };
             let status = response.status();
             if status.is_success() {
-                let mut pinned = self.validator.lock().unwrap_or_else(|e| e.into_inner());
-                let validator = response
-                    .headers()
-                    .get(reqwest::header::ETAG)
-                    .filter(|v| !v.as_bytes().starts_with(b"W/"))
-                    .or_else(|| response.headers().get(reqwest::header::LAST_MODIFIED));
-                if let Some(expected) = pinned.as_ref() {
-                    if validator != Some(expected) {
-                        return Err(RemoteChunkError::Mismatch);
-                    }
-                } else {
-                    *pinned = validator.cloned()
-                }
                 return Ok(response);
             }
             stream_metrics::issue(status.as_u16());
@@ -64,9 +183,12 @@ impl RemoteSession {
                     drop(response);
                     self.active
                         .refresh(&current, async {
+                            // Resolution contains all provider-specific futures.
+                            // Keep that large state out of every range reader's
+                            // stack and allocate it only when a link expires.
                             let media = tokio::time::timeout(
                                 Duration::from_secs(30),
-                                resolver.resolve_fresh(url),
+                                Box::pin(resolver.resolve_fresh(url)),
                             )
                             .await
                             .map_err(|_| AppError::Timeout)??;
@@ -89,8 +211,13 @@ impl RemoteSession {
     }
 }
 
-pub(super) struct RemoteBody {
-    response: reqwest::Response,
+enum Reader {
+    Network(reqwest::Response),
+    Disk(tokio::fs::File),
+}
+
+pub(crate) struct RemoteBody {
+    reader: Reader,
     skip: u64,
     cursor: u64,
     end: u64,
@@ -100,7 +227,7 @@ pub(super) struct RemoteBody {
 impl RemoteBody {
     pub fn new(response: reqwest::Response, skip: u64, start: u64, end: u64) -> Self {
         Self {
-            response,
+            reader: Reader::Network(response),
             skip,
             cursor: start,
             end,
@@ -108,38 +235,22 @@ impl RemoteBody {
         }
     }
 
-    async fn open(session: &RemoteSession, start: u64, end: u64) -> Result<Self, RemoteChunkError> {
-        let mut response = session.open(start, end).await?;
-        if response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|s| {
-                matches!(
-                    s.split(';')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_ascii_lowercase()
-                        .as_str(),
-                    "text/html" | "application/xhtml+xml"
-                )
-            })
-        {
-            return Err(if html_body_is_quota(&mut response).await {
-                stream_metrics::issue(509);
-                RemoteChunkError::Quota
-            } else {
-                stream_metrics::issue(410);
-                RemoteChunkError::Html
-            });
+    fn disk(file: tokio::fs::File, start: u64, end: u64) -> Self {
+        Self {
+            reader: Reader::Disk(file),
+            skip: 0,
+            cursor: start,
+            end,
+            resumed: false,
         }
-        if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-            return Err(RemoteChunkError::Status(response.status()));
-        }
-        let base = upstream_range_start(&response, session.original.size, start, end)
-            .ok_or(RemoteChunkError::Mismatch)?;
-        Ok(Self::new(response, start - base, start, end))
+    }
+
+    pub(super) fn cached(&self) -> bool {
+        matches!(self.reader, Reader::Disk(_))
+    }
+
+    pub(super) fn remaining(&self) -> u64 {
+        self.end + 1 - self.cursor
     }
 
     pub async fn next(
@@ -147,13 +258,33 @@ impl RemoteBody {
         session: &RemoteSession,
     ) -> Result<Option<tokio_util::bytes::Bytes>, RemoteChunkError> {
         while self.cursor <= self.end {
-            let result = tokio::time::timeout(Duration::from_secs(60), self.response.chunk()).await;
+            let remaining = self.remaining();
+            let response = match &mut self.reader {
+                Reader::Disk(file) => {
+                    let mut bytes = vec![0; remaining.min(64 * 1024) as usize];
+                    match file.read(&mut bytes).await {
+                        Ok(n) if n > 0 => {
+                            bytes.truncate(n);
+                            self.cursor += n as u64;
+                            return Ok(Some(bytes.into()));
+                        }
+                        // Eviction or an interrupted local read is a cache miss.
+                        // Retry just the unserved suffix against the pinned file.
+                        _ => {
+                            *self = session.range(self.cursor, self.end, None).await?;
+                            continue;
+                        }
+                    }
+                }
+                Reader::Network(response) => response,
+            };
+            let result = tokio::time::timeout(Duration::from_secs(60), response.chunk()).await;
             let Ok(Ok(Some(chunk))) = result else {
                 stream_metrics::issue(if result.is_err() { 408 } else { 502 });
                 if self.resumed {
                     return Err(RemoteChunkError::Body);
                 }
-                *self = Self::open(session, self.cursor, self.end).await?;
+                *self = session.range(self.cursor, self.end, None).await?;
                 self.resumed = true;
                 continue;
             };
@@ -177,34 +308,19 @@ pub(super) async fn pipe_remote(
     end: u64,
     parts: Parts,
 ) -> Result<Duration, RemoteChunkError> {
-    let began = Instant::now();
-    if let Some(cache) = cache {
-        let (cursor, files) = cache.blocks(start, end).await;
-        for mut file in files {
-            let mut buf = vec![0; 64 * 1024];
-            while file.limit() > 0 {
-                let n = file
-                    .read(&mut buf)
-                    .await
-                    .map_err(|_| RemoteChunkError::Body)?;
-                if n == 0 {
-                    return Err(RemoteChunkError::Body);
-                }
-                forward(&parts, &buf[..n])
-                    .await
-                    .map_err(|_| RemoteChunkError::Body)?;
-            }
+    let mut fetched = Duration::ZERO;
+    while start <= end {
+        let began = Instant::now();
+        let mut body = session.range(start, end, cache.as_ref()).await?;
+        while let Some(chunk) = body.next(&session).await? {
+            forward(&parts, chunk, body.cached())
+                .await
+                .map_err(|_| RemoteChunkError::Body)?;
         }
-        start = cursor;
-        if start > end {
-            return Ok(began.elapsed());
+        if !body.cached() {
+            fetched += began.elapsed();
         }
+        start = body.cursor;
     }
-    let mut body = RemoteBody::open(&session, start, end).await?;
-    while let Some(chunk) = body.next(&session).await? {
-        forward(&parts, &chunk)
-            .await
-            .map_err(|_| RemoteChunkError::Body)?;
-    }
-    Ok(began.elapsed())
+    Ok(fetched)
 }

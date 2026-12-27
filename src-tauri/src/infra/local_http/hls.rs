@@ -1,7 +1,9 @@
 //! Pawchive VOD playlists contain relative, signed variant and transport
 //! stream links. Expose only session-local indices to the native decoder.
+mod transport;
 use super::*;
 use crate::shared::security::validate_media_remote_url;
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
 pub(crate) struct Session {
@@ -23,8 +25,18 @@ impl LocalMediaServer {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if let Ok(mut tokens) = self.server.tokens.lock() {
-            tokens.remove(&self.token);
+        let entry = self
+            .server
+            .tokens
+            .lock()
+            .ok()
+            .and_then(|mut tokens| tokens.remove(&self.token));
+        if let Some(Registered {
+            source: MediaSource::Hls(stream),
+            ..
+        }) = entry
+        {
+            stream.closed.cancel();
         }
     }
 }
@@ -56,6 +68,8 @@ impl Links {
 pub(super) struct Stream {
     client: reqwest::Client,
     links: Mutex<Links>,
+    recent: Mutex<transport::Recent>,
+    closed: CancellationToken,
 }
 
 impl Stream {
@@ -65,6 +79,8 @@ impl Stream {
         Self {
             client,
             links: Mutex::new(links),
+            recent: Mutex::default(),
+            closed: CancellationToken::new(),
         }
     }
 
@@ -140,84 +156,6 @@ impl Stream {
         }
         Some(output)
     }
-
-    pub(super) async fn serve(
-        &self,
-        mut socket: OwnedWriteHalf,
-        child: &str,
-        method: &str,
-        request: &str,
-    ) -> std::io::Result<()> {
-        let Some(url) = self.lookup(child) else {
-            return respond_status(&mut socket, "404 Not Found", "unknown resource").await;
-        };
-        let manifest = child.ends_with(".m3u8");
-        let limit = if manifest {
-            2 * MIB
-        } else {
-            StreamingTuning::current().chunk_bytes
-        };
-        let fetch = async {
-            let mut response = self
-                .client
-                .get(url.as_ref().clone())
-                .timeout(Duration::from_secs(20))
-                .send()
-                .await
-                .ok()?;
-            if !response.status().is_success() || response.url().origin() != url.origin() {
-                stream_metrics::issue(response.status().as_u16());
-                return None;
-            }
-            let length = response.content_length().unwrap_or(0);
-            if length > limit {
-                return None;
-            }
-            let mut data = Vec::with_capacity(length as usize);
-            while let Some(bytes) = response.chunk().await.ok()? {
-                if (data.len() + bytes.len()) as u64 > limit {
-                    return None;
-                }
-                stream_metrics::received(bytes.len());
-                data.extend_from_slice(&bytes);
-            }
-            if manifest {
-                Some(
-                    self.rewrite(&url, std::str::from_utf8(&data).ok()?)?
-                        .into_bytes(),
-                )
-            } else {
-                (data.first() == Some(&0x47)).then_some(data)
-            }
-        };
-        let Some(data) = fetch.await else {
-            return respond_status(&mut socket, "502 Bad Gateway", "unavailable HLS resource")
-                .await;
-        };
-        let size = data.len() as u64;
-        let mime = if manifest {
-            "application/vnd.apple.mpegurl"
-        } else {
-            "video/mp2t"
-        };
-        let (status, range, body) = match parse_range(request, size) {
-            ByteRange::Absent => ("200 OK", String::new(), data.as_slice()),
-            ByteRange::Satisfiable(start, end) => (
-                "206 Partial Content",
-                format!("Content-Range: bytes {start}-{end}/{size}\r\n"),
-                &data[start as usize..=end as usize],
-            ),
-            ByteRange::Unsatisfiable => {
-                return respond_range_not_satisfiable(&mut socket, size).await
-            }
-        };
-        let headers = format!("HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n{range}Accept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",body.len());
-        socket.write_all(headers.as_bytes()).await?;
-        if method == "HEAD" {
-            return Ok(());
-        }
-        socket.write_all(body).await
-    }
 }
 
 #[cfg(test)]
@@ -282,3 +220,6 @@ mod tests {
         assert_eq!(client.get(url).send().await.unwrap().status(), 404);
     }
 }
+
+#[cfg(test)]
+mod transport_tests;

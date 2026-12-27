@@ -1052,6 +1052,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn provider_cache_lookup_serves_only_a_complete_media_name() {
+        use crate::infra::media_cache::{cache_dir, cached_url};
+        use sha2::{Digest, Sha256};
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = test_state(AppSettings::default());
+        state.app_data_dir = temp.path().to_owned();
+        let dir = cache_dir(&state);
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = "https://drive.google.com/file/d/provider-test/view";
+        let path = dir.join(format!("{:x}.bin", Sha256::digest(raw)));
+        std::fs::write(path.with_extension("mp4.part"), b"partial").unwrap();
+        assert!(cached_url(&state, raw).await.unwrap().is_none());
+        std::fs::write(path.with_extension("webm"), b"complete").unwrap();
+        let url = cached_url(&state, raw).await.unwrap().unwrap();
+        assert!(state.media_server.owns_url(&url));
+    }
+
+    #[tokio::test]
     async fn closing_a_view_retries_over_budget_pruning_without_another_write() {
         use crate::infra::media_cache::{cache_dir, prune_cache};
         let temp = tempfile::tempdir().unwrap();

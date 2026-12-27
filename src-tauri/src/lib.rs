@@ -87,23 +87,7 @@ pub fn run() {
             };
             let api = ApiClient::new(cfg.clone(), net)?;
             let media_server = infra::local_http::LocalMediaServer::start()?;
-            let http = reqwest::Client::builder()
-                .user_agent(&cfg.user_agent)
-                .connect_timeout(std::time::Duration::from_secs(20))
-                .tcp_nodelay(true)
-                .http2_adaptive_window(true)
-                .pool_max_idle_per_host(8)
-                .cookie_store(true)
-                .dns_resolver(std::sync::Arc::new(
-                    crate::shared::security::PublicDnsResolver,
-                ))
-                .redirect(crate::shared::security::media_redirect_policy())
-                .build()
-                .map_err(|e| {
-                    crate::shared::error::AppError::Internal(format!(
-                        "could not build media client: {e}"
-                    ))
-                })?;
+            let http = infra::media::streaming_client(&cfg)?;
             let passwords =
                 std::sync::Arc::new(crate::infra::provider_passwords::ProviderPasswords::load(
                     data_dir.join("provider-passwords.json"),

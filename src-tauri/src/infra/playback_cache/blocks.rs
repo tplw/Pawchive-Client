@@ -2,64 +2,66 @@
 //! validated 206 establishes the representation before any disk lookup.
 use super::*;
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncReadExt;
+use std::io::Seek;
 
 const BLOCK: u64 = 2 * 1024 * 1024;
 
 impl PlaybackCache {
-    pub(crate) fn validate_ranges(&self, response: &reqwest::Response) {
+    pub(crate) fn validate_ranges(&self, response: &reqwest::Response) -> bool {
         let prefix = &self.prefix;
         if prefix.size <= prefix.limit || prefix.limit < BLOCK || prefix.blocks.get().is_some() {
-            return;
+            return false;
         }
-        let Some(tag) = response.headers().get(reqwest::header::ETAG) else {
-            return;
+        let Some(tag) = crate::infra::media::strong_etag(response.headers()) else {
+            return false;
         };
-        let bytes = tag.as_bytes();
-        if bytes.len() < 2
-            || !bytes.starts_with(b"\"")
-            || !bytes.ends_with(b"\"")
-            || bytes[1..bytes.len() - 1]
-                .iter()
-                .any(|&b| b == b'"' || b <= 32 || b == 127)
-        {
-            return;
-        }
         let mut hash = Sha256::new();
         hash.update(self.path.file_name().unwrap_or_default().as_encoded_bytes());
         hash.update(prefix.size.to_le_bytes());
-        hash.update(bytes);
+        hash.update(tag.as_bytes());
+        // Another request can establish the same key while we are opening.
         let _ = prefix.blocks.set(format!(".range-{:x}", hash.finalize()));
+        true
     }
 
-    /// Open only the next bounded run. Eviction between requests is a miss.
-    pub(crate) async fn blocks(
-        &self,
-        mut cursor: u64,
-        end: u64,
-    ) -> (u64, Vec<tokio::io::Take<tokio::fs::File>>) {
-        let mut files = Vec::new();
-        if let Some(key) = self.prefix.blocks.get() {
-            while cursor <= end && files.len() < 8 {
-                let base = cursor / BLOCK * BLOCK;
-                let path = self.prefix.temp.with_file_name(format!("{key}-{base}"));
-                let Ok(mut file) = tokio::fs::File::open(path).await else {
-                    break;
-                };
-                if !file
-                    .metadata()
-                    .await
-                    .is_ok_and(|m| m.is_file() && m.len() == BLOCK)
-                    || file.seek(SeekFrom::Start(cursor - base)).await.is_err()
+    /// Return one open block or the inclusive end of the next gap. Callers
+    /// supply one bounded read-ahead window. Never open the whole movie or
+    /// re-fetch a later cached block because an earlier one is missing.
+    pub(crate) async fn span(&self, start: u64, end: u64) -> (u64, Option<tokio::fs::File>) {
+        let Some(key) = self.prefix.blocks.get() else {
+            return (end, None);
+        };
+        let stem = self.prefix.temp.with_file_name(key);
+        tokio::task::spawn_blocking(move || {
+            let first = start / BLOCK * BLOCK;
+            for base in (first..=end).step_by(BLOCK as usize) {
+                let mut path = stem.clone().into_os_string();
+                path.push(format!("-{base}"));
+                if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == BLOCK)
                 {
-                    break;
+                    continue;
                 }
-                let len = (BLOCK - (cursor - base)).min(end - cursor + 1);
-                files.push(file.take(len));
-                cursor += len;
+                if base != first {
+                    return (base - 1, None);
+                }
+                let Ok(mut file) = std::fs::File::open(path) else {
+                    continue;
+                };
+                if file
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() == BLOCK)
+                    && file.seek(SeekFrom::Start(start - base)).is_ok()
+                {
+                    return (
+                        end.min(base.saturating_add(BLOCK - 1)),
+                        Some(tokio::fs::File::from_std(file)),
+                    );
+                }
             }
-        }
-        (cursor, files)
+            (end, None)
+        })
+        .await
+        .unwrap_or((end, None))
     }
 }
 
@@ -107,9 +109,9 @@ impl Assembler {
         server: &LocalMediaServer,
     ) -> std::io::Result<()> {
         let path = prefix.temp.with_file_name(format!("{key}-{}", self.base));
-        if tokio::fs::metadata(&path)
+        if tokio::fs::symlink_metadata(&path)
             .await
-            .is_ok_and(|m| m.len() == BLOCK)
+            .is_ok_and(|m| m.is_file() && m.len() == BLOCK)
         {
             return Ok(());
         }
@@ -131,7 +133,7 @@ impl Assembler {
             let _ = tokio::fs::remove_file(temp).await;
         }
         result?;
-        media_cache::prune_cache(dir, prefix.limit, server).await;
+        media_cache::published(&path, prefix.limit, server).await;
         Ok(())
     }
 }

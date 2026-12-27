@@ -480,6 +480,7 @@ fn transcode_source_error(error: crate::infra::local_http::RemoteChunkError) -> 
             "the media provider has exceeded its download quota for this file; try again later"
                 .into(),
         ),
+        RemoteChunkError::Changed => AppError::Unavailable("the media provider file changed during conversion".into()),
         RemoteChunkError::Mismatch => {
             AppError::Unavailable("media source returned a mismatched range".into())
         }
@@ -511,32 +512,36 @@ async fn download_remote_ranges(
         .await
         .map_err(|error| AppError::Io(format!("could not create transcode source: {error}")))?;
     let mut file = BufWriter::with_capacity(1024 * 1024, file);
+    let session = crate::infra::local_http::RemoteSession::direct(source);
     let mut downloaded = 0u64;
-    while downloaded < size {
-        if token.is_some_and(|token| token.is_cancelled()) {
-            return Err(AppError::Cancelled);
-        }
-        let end = downloaded
-            .saturating_add(chunk_bytes)
-            .saturating_sub(1)
-            .min(size - 1);
-        let (bytes, _) =
-            crate::infra::local_http::read_remote_range(source.clone(), downloaded, end)
+    let copy = async {
+        while downloaded < size {
+            let end = downloaded.saturating_add(chunk_bytes - 1).min(size - 1);
+            let mut body = session
+                .range(downloaded, end, None)
                 .await
                 .map_err(transcode_source_error)?;
-        if bytes.len() as u64 != end - downloaded + 1 {
-            return Err(AppError::Network(
-                "media source returned a short range".into(),
-            ));
+            while let Some(bytes) = body.next(&session).await.map_err(transcode_source_error)? {
+                file.write_all(&bytes).await.map_err(|error| {
+                    AppError::Io(format!("could not write transcode source: {error}"))
+                })?;
+                downloaded += bytes.len() as u64;
+                on_progress(downloaded, size);
+            }
+            if let Some(priority) = priority {
+                priority.background_yield().await;
+            }
         }
-        file.write_all(&bytes)
-            .await
-            .map_err(|error| AppError::Io(format!("could not write transcode source: {error}")))?;
-        downloaded += bytes.len() as u64;
-        on_progress(downloaded, size);
-        if let Some(priority) = priority {
-            priority.background_yield().await;
+        Ok::<(), AppError>(())
+    };
+    if let Some(token) = token {
+        tokio::select! {
+            biased;
+            _ = token.cancelled() => return Err(AppError::Cancelled),
+            result = copy => result?,
         }
+    } else {
+        copy.await?;
     }
     file.flush()
         .await
@@ -834,7 +839,7 @@ pub async fn transcode_media(
         }
         let published = state.media_server.url_for(&output);
         drop(guard);
-        crate::infra::media_cache::prune_cache(&cache_dir, max_bytes, &state.media_server).await;
+        crate::infra::media_cache::published(&output, max_bytes, &state.media_server).await;
         Ok(published)
     }
     .await;
@@ -995,6 +1000,79 @@ mod tests {
                 .insert_header("Content-Range", format!("bytes {start}-{end}/{total}"))
                 .set_body_bytes(self.body[start as usize..=end as usize].to_vec())
         }
+    }
+
+    #[tokio::test]
+    async fn remote_transcode_detects_changed_sources_between_ranges() {
+        use wiremock::matchers::header;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        for (start, tag) in [(0, "\"v1\""), (2, "\"v2\"")] {
+            let end = start + 1;
+            Mock::given(header("Range", format!("bytes={start}-{end}")))
+                .respond_with(
+                    ResponseTemplate::new(206)
+                        .insert_header("Content-Range", format!("bytes {start}-{end}/4"))
+                        .insert_header("ETag", tag)
+                        .set_body_bytes(b"ab".to_vec()),
+                )
+                .mount(&mock)
+                .await;
+        }
+        let source = std::sync::Arc::new(crate::infra::local_http::RemoteSource {
+            client: reqwest::Client::new(),
+            url: mock.uri(),
+            headers: vec![],
+            size: 4,
+            content_type: "video/mp4".into(),
+            etag: "\"test\"".into(),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let result = download_remote_ranges(
+            source,
+            &dir.path().join("source"),
+            4,
+            2,
+            None,
+            None,
+            |_, _| {},
+        )
+        .await;
+        assert!(matches!(result, Err(AppError::Unavailable(_))));
+    }
+
+    #[tokio::test]
+    async fn remote_transcode_cancel_interrupts_a_stalled_provider() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(206).set_delay(Duration::from_secs(10)))
+            .mount(&mock)
+            .await;
+        let source = std::sync::Arc::new(crate::infra::local_http::RemoteSource {
+            client: reqwest::Client::new(),
+            url: mock.uri(),
+            headers: vec![],
+            size: 4,
+            content_type: "video/mp4".into(),
+            etag: "\"test\"".into(),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let token = CancellationToken::new();
+        let cancel = async {
+            while mock.received_requests().await.unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            token.cancel();
+        };
+        let path = dir.path().join("source");
+        let read = download_remote_ranges(source, &path, 4, 2, Some(&token), None, |_, _| {});
+        let (result, _) =
+            tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(read, cancel) })
+                .await
+                .expect("cancelling a transcode must abort the in-flight range");
+        assert!(matches!(result, Err(AppError::Cancelled)));
     }
 
     #[tokio::test]
