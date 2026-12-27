@@ -1,10 +1,9 @@
 import { contiguousEnd } from "./useStreamHealth";
 import { useCallback, useEffect, type RefObject } from "react";
 import type { QueueItem } from "../../../shared/types";
-import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
 import { usePlayerStore } from "./store";
-import { cachedProgress, rememberProgress } from "./progress";
+import { persistProgress, readProgress } from "./progress";
 
 /**
  * Save and restore playback positions for the current queue item.
@@ -43,36 +42,25 @@ export function usePlaybackProgress({
       cancelled = true;
     };
     window.addEventListener("pawchive:seek", onSeek);
-    void (async () => {
-      for (const key of progressKeys) {
-        let progress = cachedProgress(key);
-        if (!progress) {
-          progress = await api.getProgress(key).catch(() => null);
-          // A seek or save made while SQLite was reading takes precedence.
-          if (cancelled || cachedProgress(progressKeys[0]) || cachedProgress(key)) return;
-        }
-        if (!progress) continue;
-        rememberProgress(progress);
-        if (progress.position <= 5) continue;
-        const video = videoRef.current;
-        // The element still holds the outgoing item until its metadata
-        // loads. Only seek directly when it belongs to this item; otherwise
-        // stash the position for onLoadedMetadata to apply.
-        if (!video || loadedItemRef.current !== item.id || video.readyState < 1) {
-          resumeRef.current = progress.position;
-          return;
-        }
-        const total = Number.isFinite(video.duration) ? video.duration : 0;
-        if (total && progress.position >= total - 8) return;
-        try {
-          video.currentTime = progress.position;
-          setPosition(progress.position, total);
-        } catch {
-          // Seeking can fail for unusual containers; start from the beginning.
-        }
+    void readProgress(progressKeys, () => cancelled).then((progress) => {
+      if (cancelled || !progress || progress.position <= 5) return;
+      const video = videoRef.current;
+      // The element still holds the outgoing item until its metadata
+      // loads. Only seek directly when it belongs to this item; otherwise
+      // stash the position for onLoadedMetadata to apply.
+      if (!video || loadedItemRef.current !== item.id || video.readyState < 1) {
+        resumeRef.current = progress.position;
         return;
       }
-    })();
+      const total = Number.isFinite(video.duration) ? video.duration : 0;
+      if (total && progress.position >= total - 8) return;
+      try {
+        video.currentTime = progress.position;
+        setPosition(progress.position, total);
+      } catch {
+        // Seeking can fail for unusual containers; start from the beginning.
+      }
+    });
 
     return () => {
       window.removeEventListener("pawchive:seek", onSeek);
@@ -87,7 +75,7 @@ export function usePlaybackProgress({
     videoRef,
   ]);
 
-  const saveProgress = useCallback(() => {
+  const saveProgress = useCallback((confirmedRewind = false) => {
     if (!progressKey || !item || loadedItemRef.current !== item.id) return;
     const video = videoRef.current;
     if (video?.seeking) return;
@@ -98,15 +86,13 @@ export function usePlaybackProgress({
         : state.currentTime;
     const total =
       video && Number.isFinite(video.duration) ? video.duration : state.duration;
-    if (!Number.isFinite(position) || position < 3) return;
-    const progress = {
+    if (!Number.isFinite(position) || position < 0 || (position < 3 && !confirmedRewind)) return;
+    void persistProgress({
       filePath: progressKey,
       position,
       duration: Number.isFinite(total) ? total : 0,
       updatedAt: Math.floor(Date.now() / 1000),
-    };
-    rememberProgress(progress);
-    void api.saveProgress(progress).catch(() => undefined);
+    });
   }, [item, loadedItemRef, progressKey, videoRef]);
 
   useEffect(() => {
@@ -120,36 +106,47 @@ export function usePlaybackProgress({
   }, [item, saveProgress]);
 
   useEffect(() => {
+    if (!item) return;
+    const video = videoRef.current;
+    let restarting = false;
+    const onSeek = (event: Event) => {
+      restarting = (event as CustomEvent<number>).detail < 3;
+    };
+    const onSeeked = () => {
+      if (restarting && video && video.currentTime < 3) saveProgress(true);
+      restarting = false;
+    };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") saveProgress();
     };
     const onSave = () => saveProgress();
+    window.addEventListener("pawchive:seek", onSeek);
+    video?.addEventListener("seeked", onSeeked);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pawchive:save-progress", onSave);
     window.addEventListener("pagehide", onSave);
     window.addEventListener("beforeunload", onSave);
     return () => {
+      window.removeEventListener("pawchive:seek", onSeek);
+      video?.removeEventListener("seeked", onSeeked);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pawchive:save-progress", onSave);
       window.removeEventListener("pagehide", onSave);
       window.removeEventListener("beforeunload", onSave);
     };
-  }, [saveProgress]);
+  }, [item, saveProgress, videoRef]);
 
   const onTimeUpdate = useCallback(() => {
     const video = videoRef.current;
-    if (!video || loadedItemRef.current !== item?.id) return;
+    if (!video || !item || loadedItemRef.current !== item.id) return;
     if (video.seeking) return;
     setPosition(video.currentTime, video.duration);
     setBuffered(contiguousEnd(video));
-  }, [item?.id, loadedItemRef, setPosition, setBuffered, videoRef]);
+  }, [item, loadedItemRef, setPosition, setBuffered, videoRef]);
 
   const onProgress = useCallback(() => {
     const video = videoRef.current;
-    if (
-      video &&
-      item && loadedItemRef.current === item.id
-    ) {
+    if (video && item && loadedItemRef.current === item.id) {
       setBuffered(contiguousEnd(video));
     }
   }, [item, loadedItemRef, setBuffered, videoRef]);

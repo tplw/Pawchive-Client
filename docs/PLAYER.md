@@ -10,6 +10,8 @@ Native (Experimental) uses AVPlayer on macOS and iOS, MediaPlayer on
 Android, Media Foundation on Windows and GStreamer on Linux. Automatic
 tries the native engine and falls back to WebView on failure. The Linux
 video surface uses the gdkpixbufsink plugin from GStreamer Good.
+It redraws on decoded frames and geometry changes, including a single
+new frame after a paused seek. Idle playback needs no redraw timer.
 
 Pawchive keeps its controls, queue and keyboard shortcuts in both modes.
 A native video layer sits behind a transparent part of the WebView. Resizing,
@@ -18,6 +20,13 @@ keeps the existing artwork. Closing an expanded video or image releases
 window fullscreen only when that viewer entered it.
 On macOS, transparency relies on WebKit’s private `drawsBackground` key,
 which may change in a future OS release.
+
+Both engines check the stable resume key first, followed by older path
+keys only when no record exists. A confirmed seek back to the start
+replaces the previous position even inside the first three seconds.
+An unfinished seek leaves the last confirmed position intact. When
+several saves overlap, the latest position for that file waits for the
+current write to finish.
 
 Apple native video waits for the player surface and the first displayable frame.
 Video seeks allow a keyframe within half a second of the target. If a seek

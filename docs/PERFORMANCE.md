@@ -357,8 +357,10 @@ xcrun clang -fobjc-arc scripts/test-cloud-player.m -framework AppKit \
 (cd src-tauri && cargo test --lib compare_cloud_players -- --ignored --nocapture)
 ```
 
-Keep the test window visible. The probe samples progress every 100 ms,
-pauses for four seconds, reports buffer growth, resumes, seeks to six
+The native probe first checks that closing a video after a paused seek
+reports the displayed position and releases the session. It then runs
+each decoder against the same fixture, sampling progress every 100 ms.
+Each run pauses for four seconds, reports buffer growth, resumes, seeks to six
 seconds and checks for completion. Compare multiple runs before using
 these numbers to evaluate a playback default.
 
@@ -370,6 +372,37 @@ with `PAW_POST=service/creatorId/postId`. Run
 entire video over the network. The decoder receives only a temporary
 loopback URL. The test reports media time, buffer end, transfer bytes,
 sampling gaps, playback stalls and session release.
+
+### Windows and Linux native playback checks
+
+Run `scripts/test-desktop-player.c` in a desktop session with a 12-second
+silent H.264 test pattern. The test opens the player twice, moves the video
+into and out of the floating window, pauses, seeks to six seconds and
+back to zero, resumes, seeks near the end and checks cleanup. Windows
+also checks the actual decoder rate after changing speed while paused.
+Linux counts WebView redraws while paused and checks that each seek
+triggers a repaint.
+
+```sh
+ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -t 12 \
+  -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 800k -g 24 \
+  -movflags +faststart /tmp/pawchive-probe.mp4
+cc -Isrc-tauri/native scripts/test-desktop-player.c -o /tmp/pawchive-probe \
+  $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1 gstreamer-1.0) -lm
+/tmp/pawchive-probe file:///tmp/pawchive-probe.mp4
+```
+
+Linux can also run the probe under `xvfb-run -a`. For Windows, put the
+test clip in a temporary directory and compile with a Windows C compiler.
+For example, with Zig and the clip in `C:\Temp`, run these commands from
+the repository root in PowerShell.
+
+```powershell
+zig cc -target x86_64-windows-gnu -Isrc-tauri/native scripts/test-desktop-player.c -lmfplay -lmfuuid -luuid -lole32 -luser32 -o C:\Temp\pawchive-probe.exe
+C:\Temp\pawchive-probe.exe file:///C:/Temp/pawchive-probe.mp4
+```
+
+### HLS resource checks
 
 Two optional tests run without public network access. Run
 `cargo test --lib healthy_segment_transfer -- --ignored --nocapture`

@@ -19,6 +19,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Redraw native video on Linux when a frame arrives or the view changes, saving work while paused.
 - Reuse cached sections across long cloud seeks, fetch only missing ranges and reduce disk work when saving playback blocks.
 - Stream large HLS segments as they arrive and share recent small segment requests during playback.
 - Restore fetching progress beside the image name while the full image downloads, including in comic mode.
@@ -39,6 +40,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Keep a deliberate rewind when reopening media, even after a pause or several quick saves. Wait for the player to confirm a seek before saving it.
+- Allow paused videos to seek back to the beginning on Windows and honor speed changes on resume.
+- Keep successful stream renewals out of the playback failure report.
 - Keep cloud playback and conversion from combining different versions of the same file. Cancelling a conversion now interrupts pending cloud requests.
 - Apply media cache size changes immediately and release unused prefetched files after their reservation expires.
 - Let healthy HLS transfers run past 20 seconds and stop outstanding segment requests when playback closes.

@@ -5,7 +5,7 @@ import { useAppStore } from "../../../app/store";
 import { api } from "../../../shared/api";
 import { supportsNativePlayback } from "../../../shared/lib/platform";
 import type { NativeControls, NativeFailure, PlaybackEngine } from "../../../shared/types";
-import { cachedProgress, rememberProgress } from "./progress";
+import { persistProgress, readProgress } from "./progress";
 import { recordPlaybackFailure, type TrackInfo } from "./diagnostics";
 import { usePlayerStore } from "./store";
 
@@ -16,7 +16,7 @@ export function wantsNativePlayback(engine: PlaybackEngine | undefined, supporte
 interface SessionOptions {
   itemId: string | undefined;
   source: string | null;
-  progressKey: string | null;
+  progressKeys: string[];
   engine: PlaybackEngine | undefined;
   resumeRef: RefObject<number>;
   pendingSeek: RefObject<{ id: string; time: number } | null>;
@@ -31,20 +31,23 @@ function bounds(stage: HTMLElement): NativeControls["rect"] {
   const { left, top, width, height } = stage.getBoundingClientRect();
   const scale = window.visualViewport?.scale || 1;
   const bar = stage.closest(".player-bar");
-  const root = document.documentElement;
+  const style = document.documentElement.style;
   if (bar) {
     const frame = bar.getBoundingClientRect();
-    root.style.setProperty("--bar-top", frame.top + "px");
-    root.style.setProperty("--bar-bottom", frame.bottom + "px");
-    stage.style.clipPath = `inset(${frame.top-top}px ${left+width-frame.right}px ${top+height-frame.bottom}px ${frame.left-left}px)`;
-  } else {
+    const barTop = frame.top + "px";
+    const barBottom = frame.bottom + "px";
+    const clip = `inset(${frame.top-top}px ${left+width-frame.right}px ${top+height-frame.bottom}px ${frame.left-left}px)`;
+    if (style.getPropertyValue("--bar-top") !== barTop) style.setProperty("--bar-top", barTop);
+    if (style.getPropertyValue("--bar-bottom") !== barBottom) style.setProperty("--bar-bottom", barBottom);
+    if (stage.style.clipPath !== clip) stage.style.clipPath = clip;
+  } else if (stage.style.clipPath) {
     stage.style.removeProperty("clip-path");
   }
   return [left * scale, top * scale, width * scale, height * scale];
 }
 
 export function useNativePlayback({
-  itemId, source, progressKey, engine, resumeRef, pendingSeek, videoRef, audio, recover,
+  itemId, source, progressKeys, engine, resumeRef, pendingSeek, videoRef, audio, recover,
 }: SessionOptions) {
   const refreshed = useRef(false);
   useEffect(() => { refreshed.current = false; }, [itemId]);
@@ -74,6 +77,7 @@ export function useNativePlayback({
     pictureRequest.current = false;
     setWaiting(false);
     if (!native || failed || !source || !itemId) return;
+    const [progressKey] = progressKeys;
     const stage = videoRef.current?.parentElement;
     let disposed = false;
     const active = () => usePlayerStore.getState().currentId === itemId && !disposed;
@@ -95,22 +99,22 @@ export function useNativePlayback({
     let lastSave = Date.now();
     const reportBuffer = bufferReporter(source);
     let awaitingReady = false;
+    let restarting = false;
     let nextBufferCheck = 0;
     let lastBufferChange = 0;
     let inPicture = false;
     let details: TrackInfo = {};
 
-    const save = () => {
-      if (!progressKey || !latest || latest.position < 3 || lastSaved === latest) return;
+    const saveLatest = (confirmedRewind: boolean) => {
+      if (!progressKey || !latest || (latest.position < 3 && !confirmedRewind) || lastSaved === latest) return;
       lastSaved = latest;
       lastSave = Date.now();
-      const progress = {
+      void persistProgress({
         filePath: progressKey, position: latest.position, duration: latest.duration,
         updatedAt: Math.floor(lastSave / 1000),
-      };
-      rememberProgress(progress);
-      void api.saveProgress(progress).catch(() => undefined);
+      });
     };
+    const save = () => saveLatest(false);
 
     const fail = (cause?: NativeFailure) => {
       if (!active()) return;
@@ -122,7 +126,6 @@ export function useNativePlayback({
       if (engine === "automatic" && !pendingSeek.current && resumeRef.current > 0) {
         pendingSeek.current = { id: itemId, time: resumeRef.current };
       }
-      recordPlaybackFailure(engine === "automatic" ? "fallback" : "native", details, undefined, cause);
       const signed = isSignedMedia(source);
       const loopback = engine === "native" && player.playing && source.startsWith("http://127.0.0.1:");
       if ((signed || loopback) && !refreshed.current && recover.current &&
@@ -131,6 +134,7 @@ export function useNativePlayback({
         recover.current();
         return;
       }
+      recordPlaybackFailure(engine === "automatic" ? "fallback" : "native", details, undefined, cause);
       setFailure({ itemId, source });
       if (engine === "native") usePlayerStore.getState().setPlaying(false);
     };
@@ -166,6 +170,7 @@ export function useNativePlayback({
           const root = document.documentElement;
           if (root.dataset.nativeVideo !== mode) root.dataset.nativeVideo = mode;
         }
+        if (pending?.id === itemId) restarting = pending.time < 3;
         pendingSeek.current = null;
         setPictureAvailable(Boolean(snapshot.pictureAvailable));
         if (snapshot.pictureFailed) useAppStore.getState().toast("error", "Could not open picture-in-picture");
@@ -178,6 +183,8 @@ export function useNativePlayback({
             latest = snapshot;
             player.setPosition(snapshot.position, snapshot.duration);
           }
+          if (restarting && snapshot.position < 3) saveLatest(true);
+          restarting = false;
         } else if (snapshot.duration > 0 && snapshot.duration !== player.duration) {
           player.setDuration(snapshot.duration);
         }
@@ -217,7 +224,7 @@ export function useNativePlayback({
       setWaiting(true);
       let position = ended ? 0 : player.currentTime;
       if (!ended && !position && useAppStore.getState().settings.resumePlayback && progressKey) {
-        const progress = cachedProgress(progressKey) ?? await api.getProgress(progressKey).catch(() => null);
+        const progress = await readProgress(progressKeys, () => signal.aborted || !active());
         if (progress && progress.position > 5 &&
             (!progress.duration || progress.position < progress.duration - 8)) position = progress.position;
       }
@@ -282,7 +289,7 @@ export function useNativePlayback({
       save();
       restoreStage();
     };
-  }, [audio, recover, engine, failed, itemId, native, pendingSeek, progressKey, resumeRef, source, videoRef]);
+  }, [audio, recover, engine, failed, itemId, native, pendingSeek, progressKeys, resumeRef, source, videoRef]);
 
   return { native, togglePicture: pictureAvailable ? togglePicture : undefined, waiting, aspect, track, error: native && failed ? "The native player could not play this item." : null, retry };
 }

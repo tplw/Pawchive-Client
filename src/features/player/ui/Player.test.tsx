@@ -241,6 +241,41 @@ describe("player", () => {
     }
   });
 
+  it("only rewrites the native video cutout when the player bar moves", async () => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 40, 96, 56));
+    const style = document.documentElement.style;
+    const writes = vi.spyOn(style, "setProperty");
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "native" } });
+    vi.mocked(api.playNative).mockImplementationOnce((_url, _time, _vol, _rate, _signal, start) => {
+      start("cutout");
+      return new Promise(() => {});
+    });
+    vi.mocked(api.syncNative).mockResolvedValue({
+      waiting: false, position: 20, duration: 120, buffered: 120, aspect: 1.5,
+    });
+    const view = render(<Player />);
+    try {
+      await waitFor(() => expect(style.getPropertyValue("--bar-top")).toBe("40px"));
+      writes.mockClear();
+      await act(async () => { fireEvent(window, new Event("resize")); });
+      expect(writes.mock.calls.filter(([name]) => name.startsWith("--bar-"))).toHaveLength(0);
+      layout.mockReturnValue(new DOMRect(0, 64, 96, 56));
+      await act(async () => { fireEvent(window, new Event("resize")); });
+      expect(style.getPropertyValue("--bar-top")).toBe("64px");
+      expect(style.getPropertyValue("--bar-bottom")).toBe("120px");
+      expect(api.syncNative).toHaveBeenLastCalledWith("cutout", expect.objectContaining({ rect: [0, 64, 96, 56] }));
+    } finally {
+      view.unmount();
+      writes.mockRestore();
+      layout.mockRestore();
+      useAppStore.setState({ settings });
+    }
+    expect(style.getPropertyValue("--bar-top")).toBe("");
+  });
+
   it("resumes from the last played position after closing while native video buffers", async () => {
     const settings = useAppStore.getState().settings;
     device.native = true;
@@ -273,6 +308,92 @@ describe("player", () => {
       vi.mocked(api.playNative).mockReset();
       useAppStore.setState({ settings });
     }
+  });
+
+  it("keeps a confirmed native rewind on reopen, without saving the pending seek", async () => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "native", resumePlayback: true } });
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 96, 56));
+    const play = vi.mocked(api.playNative).mockImplementation((_source, _time, _volume, _speed, _signal, start) => {
+      start("rewind");
+      return new Promise(() => {});
+    });
+    let confirmed = false;
+    let seeking = false;
+    vi.mocked(api.syncNative).mockImplementation(async (_id, controls) => {
+      if (controls.seek === 0) seeking = true;
+      return { waiting: seeking && !confirmed, position: seeking ? 0 : 38, duration: 120, buffered: 44, aspect: 1.5 };
+    });
+    const first = render(<Player />);
+    try {
+      await waitFor(() => expect(usePlayerStore.getState().currentTime).toBe(38));
+      act(() => usePlayerStore.getState().pause());
+      await waitFor(() => expect(api.saveProgress).toHaveBeenLastCalledWith(expect.objectContaining({ position: 38 })));
+      await act(async () => usePlayerStore.getState().seek(0));
+      expect(seeking).toBe(true);
+      expect(api.saveProgress).toHaveBeenCalledTimes(1);
+      confirmed = true;
+      await act(async () => { fireEvent(window, new Event("resize")); });
+      first.unmount();
+      expect(api.saveProgress).toHaveBeenLastCalledWith(expect.objectContaining({ position: 0 }));
+      usePlayerStore.setState({ currentTime: 0, duration: 0, playing: true });
+      render(<Player />);
+      await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+      expect(play.mock.calls[1][1]).toBe(0);
+      expect(api.getProgress).toHaveBeenCalledTimes(1);
+    } finally {
+      layout.mockRestore();
+      play.mockReset();
+      vi.mocked(api.syncNative).mockReset();
+      useAppStore.setState({ settings });
+    }
+  });
+
+  it("keeps a confirmed WebView rewind ahead of an older file-path resume point", async () => {
+    const view = render(<Player />);
+    const video = view.container.querySelector("video")!;
+    await waitFor(() => expect(video.src).toBe(item.url));
+    Object.defineProperty(video, "duration", { configurable: true, value: 120 });
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(30);
+    fireEvent.pause(video);
+    Object.defineProperty(video, "seeking", { configurable: true, value: true });
+    act(() => usePlayerStore.getState().seek(0));
+    fireEvent(window, new Event("pawchive:save-progress"));
+    expect(api.saveProgress).toHaveBeenLastCalledWith(expect.objectContaining({ position: 30 }));
+    Object.defineProperty(video, "seeking", { configurable: true, value: false });
+    fireEvent.seeked(video);
+    view.unmount();
+    // The pause write can still be in flight when the rewind is confirmed.
+    await waitFor(() => expect(api.saveProgress).toHaveBeenLastCalledWith(expect.objectContaining({ position: 0 })));
+    const next = render(<Player />).container.querySelector("video")!;
+    await waitFor(() => expect(next.src).toBe(item.url));
+    fireEvent.loadedMetadata(next);
+    expect(next.currentTime).toBe(0);
+    expect(api.getProgress).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the latest position when several saves overlap a slow write", async () => {
+    let complete!: () => void;
+    const save = vi.mocked(api.saveProgress).mockImplementationOnce(
+      () => new Promise<void>(resolve => { complete = resolve; }),
+    );
+    const view = render(<Player />);
+    const video = view.container.querySelector("video")!;
+    await waitFor(() => expect(video.src).toBe(item.url));
+    fireEvent.loadedMetadata(video);
+    for (const position of [32, 35, 38]) {
+      video.currentTime = position;
+      fireEvent(window, new Event("pawchive:save-progress"));
+    }
+    try {
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => complete());
+    }
+    expect(save.mock.calls.map(([progress]) => progress.position)).toEqual([32, 38]);
   });
 
   it("waits for video layout and falls back without saving an unrendered frame", async () => {
@@ -942,6 +1063,7 @@ describe("player", () => {
     const settings = useAppStore.getState().settings;
     device.native = true;
     useAppStore.setState({ settings: { ...settings, playbackEngine } });
+    usePlaybackReport.setState({ report: null });
     setupSigned();
     usePlayerStore.setState({ currentTime: 52 });
     vi.mocked(api.playNative)
@@ -953,6 +1075,7 @@ describe("player", () => {
       expect(vi.mocked(api.playNative).mock.calls[1].slice(0, 2)).toEqual([renewed.url, 52]);
       expect(api.getPost).toHaveBeenCalledTimes(1);
       expect(usePlayerStore.getState().queue[0].url).toBe(signed.url);
+      expect(usePlaybackReport.getState().report).toBeNull();
     } finally {
       useAppStore.setState({ settings });
     }
@@ -1579,7 +1702,8 @@ describe("player", () => {
     Object.defineProperty(video, "readyState", { configurable: true, value: 2 });
     video.currentTime = 48;
     window.dispatchEvent(new Event("pawchive:save-progress"));
+    video.currentTime = 49;
     await act(async () => finish());
-    expect(video.currentTime).toBe(48);
+    expect(video.currentTime).toBe(49);
   });
 });

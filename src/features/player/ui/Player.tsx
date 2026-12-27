@@ -115,7 +115,7 @@ export function Player() {
   const recover = useRef<(() => void) | null>(null);
   const nativePlayback = useNativePlayback({
     recover,
-    itemId, source, progressKey, engine: settings.playbackEngine, resumeRef, pendingSeek, videoRef, audio: isAudio,
+    itemId, source, progressKeys, engine: settings.playbackEngine, resumeRef, pendingSeek, videoRef, audio: isAudio,
   });
   const useNative = nativePlayback.native;
 
@@ -148,7 +148,7 @@ export function Player() {
   });
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !source?.startsWith("http://127.0.0.1:")) return;
+    if (useNative || !video || !source?.startsWith("http://127.0.0.1:")) return;
     const reportBuffer = bufferReporter(source);
     const report = () => {
       if (video.src !== source || (video.currentSrc && video.currentSrc !== source)) return;
@@ -165,7 +165,7 @@ export function Player() {
     const events = ["timeupdate", "progress", "waiting", "seeking", "play", "pause", "durationchange", "ratechange"];
     events.forEach((name) => video.addEventListener(name, report));
     return () => events.forEach((name) => video.removeEventListener(name, report));
-  }, [source, videoRef]);
+  }, [source, useNative, videoRef]);
 
   const following = useMemo(() => {
     const index = queue.findIndex(entry => entry.id === itemId);
@@ -177,7 +177,7 @@ export function Player() {
     codecFailure?.url ?? null, item, settings.showVlcButton, () => dismissVlc(codecFailure),
   );
   const { saveProgress, onTimeUpdate, onProgress } = usePlaybackProgress({
-    item,
+    item: useNative ? null : item,
     videoRef,
     loadedItemRef,
     progressKey,

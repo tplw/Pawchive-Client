@@ -6,11 +6,11 @@
 static GstElement *player, *sink;
 static GtkWidget *web, *picture;
 static uint64_t active;
-static guint timer;
+static gint redraw_pending;
 static gulong draw_handler;
 static GdkRectangle rect;
-static double pending, speed;
-static gboolean prepared, seeking, ended;
+static double pending, speed, volume;
+static gboolean prepared, seeking, playing, ended;
 
 static GtkWidget *find_web(GtkWidget *widget) {
     if (g_str_equal(G_OBJECT_TYPE_NAME(widget), "WebKitWebView")) return widget;
@@ -54,9 +54,27 @@ static gboolean paint(GtkWidget *widget, cairo_t *cr, gpointer data) {
 
 static gboolean repaint(gpointer data) {
     (void)data;
+    g_atomic_int_set(&redraw_pending, 0);
     if (picture) gtk_widget_queue_draw(picture);
     else if (web) gtk_widget_queue_draw_area(web,rect.x,rect.y,rect.width,rect.height);
-    return G_SOURCE_CONTINUE;
+    return G_SOURCE_REMOVE;
+}
+
+// The sink can publish frames on a decoding thread. Only enqueue a single
+// repaint at a time and let GTK pick up the latest frame on its UI thread.
+static void frame_ready(GObject *object, GParamSpec *property, gpointer data) {
+    (void)object;
+    (void)property;
+    (void)data;
+    if (g_atomic_int_compare_and_exchange(&redraw_pending, 0, 1))
+        g_idle_add_full(G_PRIORITY_HIGH_IDLE, repaint, NULL, NULL);
+}
+
+static void picture_closed(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    (void)data;
+    picture = NULL;
+    if (web) gtk_widget_queue_draw_area(web,rect.x,rect.y,rect.width,rect.height);
 }
 
 static void toggle(void) {
@@ -68,13 +86,13 @@ static void toggle(void) {
     GtkWidget *area = gtk_drawing_area_new();
     gtk_container_add(GTK_CONTAINER(picture),area);
     g_signal_connect(area,"draw",G_CALLBACK(paint),NULL);
-    g_signal_connect(picture,"destroy",G_CALLBACK(gtk_widget_destroyed),&picture);
+    g_signal_connect(picture,"destroy",G_CALLBACK(picture_closed),NULL);
+    gtk_widget_queue_draw_area(web,rect.x,rect.y,rect.width,rect.height);
     gtk_widget_show_all(picture);
 }
 
 void paw_stop(uint64_t id) {
     if (!active || active != id) return;
-    if (timer) g_source_remove(timer);
     if (picture) gtk_widget_destroy(picture);
     if (web) {
         if (draw_handler) g_signal_handler_disconnect(web,draw_handler);
@@ -87,7 +105,7 @@ void paw_stop(uint64_t id) {
     if (sink) gst_object_unref(sink);
     player = sink = NULL;
     web = NULL;
-    timer = draw_handler = active = 0;
+    draw_handler = active = 0;
 }
 
 static int start(uint64_t id, const char *url, gboolean video) {
@@ -95,8 +113,8 @@ static int start(uint64_t id, const char *url, gboolean video) {
     if (!gst_init_check(NULL,NULL,NULL)) return 0;
     active = id;
     speed = 1;
-    pending = -1;
-    prepared = seeking = ended = FALSE;
+    pending = volume = -1;
+    prepared = seeking = playing = ended = FALSE;
     player = gst_element_factory_make("playbin",NULL);
     if (!player) return 0;
     if (video) {
@@ -106,12 +124,14 @@ static int start(uint64_t id, const char *url, gboolean video) {
         if (!web) return 0;
         g_object_add_weak_pointer(G_OBJECT(web),(gpointer *)&web);
         draw_handler = g_signal_connect(web,"draw",G_CALLBACK(paint),NULL);
-        timer = g_timeout_add(16,repaint,NULL);
     }
     sink = gst_element_factory_make(video ? "gdkpixbufsink" : "fakesink",NULL);
     if (!sink) return 0;
     gst_object_ref_sink(sink);
-    if (video) g_object_set(sink,"post-messages",FALSE,NULL);
+    if (video) {
+        g_object_set(sink,"post-messages",FALSE,NULL);
+        g_signal_connect(sink,"notify::last-pixbuf",G_CALLBACK(frame_ready),NULL);
+    }
     g_object_set(player,"uri",url,"video-sink",sink,NULL);
     return gst_element_set_state(player,GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE;
 }
@@ -121,7 +141,12 @@ int paw_update(uint64_t id, void *host, const char *url, const double *a, double
     if (url && !start(id,url,a[5]>0)) return 0;
     if (id != active || !player || (a[5]>0 && !web)) return 0;
     if (a[2]>=0) pending = a[2];
-    rect = (GdkRectangle){(int)a[3],(int)a[4],(int)a[5],(int)a[6]};
+    GdkRectangle next = {(int)a[3],(int)a[4],(int)a[5],(int)a[6]};
+    if (web && !picture && !gdk_rectangle_equal(&rect, &next)) {
+        gtk_widget_queue_draw_area(web,rect.x,rect.y,rect.width,rect.height);
+        gtk_widget_queue_draw_area(web,next.x,next.y,next.width,next.height);
+    }
+    rect = next;
     GstBus *bus = gst_element_get_bus(player);
     GstMessage *msg;
     gboolean failed = FALSE;
@@ -149,9 +174,15 @@ int paw_update(uint64_t id, void *host, const char *url, const double *a, double
         seeking = TRUE;
     }
     pending = -1;
-    g_object_set(player,"volume",a[1],NULL);
-    if (!ended && gst_element_set_state(player,a[0]>0 ? GST_STATE_PLAYING : GST_STATE_PAUSED)
-            == GST_STATE_CHANGE_FAILURE) return 0;
+    if (volume != a[1]) {
+        volume = a[1];
+        g_object_set(player,"volume",volume,NULL);
+    }
+    if (!ended && playing != (a[0] > 0)) {
+        playing = a[0] > 0;
+        if (gst_element_set_state(player,playing ? GST_STATE_PLAYING : GST_STATE_PAUSED)
+                == GST_STATE_CHANGE_FAILURE) return 0;
+    }
     if (web) {
         GdkPixbuf *image = NULL;
         g_object_get(sink,"last-pixbuf",&image,NULL);

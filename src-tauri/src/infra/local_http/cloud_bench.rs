@@ -205,7 +205,7 @@ async fn benchmark_cloud_cache() {
 async fn compare_cloud_players() {
     let movie = Arc::new(std::fs::read(std::env::var("PAW_CLIP").unwrap()).unwrap());
     let size = movie.len() as u64;
-    for mode in ["native", "webview"] {
+    for mode in ["paused-seek", "native", "webview"] {
         let (upstream, traffic) = origin(size, 0, Some(movie.clone())).await;
         let server = LocalMediaServer::start().unwrap();
         let url = server.register_remote(RemoteSource {

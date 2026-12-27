@@ -1,7 +1,7 @@
 // Use with compare_cloud_players. Both decoders receive a fresh registration.
 #import "../src-tauri/native/NativePlayback.m"
 static double began, first, seekBegan, seekLatency, lastTime, lastAdvance, maxGap;
-static BOOL seek, paused, resumed, soak;
+static BOOL seek, paused, resumed, soak, pausedSeek, stopping;
 static double lastReport;
 static int stalls, sampleGaps;
 static __weak PawchivePlayback *observed;
@@ -10,8 +10,9 @@ static double pauseStart, pauseTime, pauseBuffer;
 static void finish(void *ctx, int code, double pos, double dur) {
     fprintf(stderr, "first %.3fs seek %.3fs longest sample gap %.3fs end %.2fs\n",
             first, seekLatency, maxGap, pos);
-    if (soak) {
-        BOOL completed = code == 1 && first > 0 && dur > 0 && fabs(pos - dur) < 2;
+    if (soak || pausedSeek) {
+        BOOL completed = pausedSeek ? code == 0 && stopping && fabs(pos - lastTime) < 0.2 :
+            code == 1 && first > 0 && dur > 0 && fabs(pos - dur) < 2;
         fprintf(stderr, "completed=%d reason=%d stalls=%d sample_gaps=%d duration=%.2fs\n", completed, code, stalls, sampleGaps, dur);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
             fprintf(stderr, "released=%d\n", observed == nil);
@@ -23,8 +24,8 @@ static void finish(void *ctx, int code, double pos, double dur) {
 }
 static void sample(void *ctx, int status, double time, double dur, double buffered,
                    double aspect, double w, double h, double bit, uint32_t codec) {
+    if (current) observed = current;
     if (soak) {
-        if (current) observed = current;
         double elapsed = CACurrentMediaTime() - began;
         if (elapsed - lastReport >= 30 || (lastReport == 0 && time > 0)) {
             fprintf(stderr,"elapsed=%.2f position=%.2f duration=%.2f buffer=%.2f width=%.0f stalls=%d\n",
@@ -42,6 +43,20 @@ static void sample(void *ctx, int status, double time, double dur, double buffer
         pauseTime = time;
         pauseBuffer = buffered;
         paused = YES;
+    }
+    if (pausedSeek && paused) {
+        if (!seekBegan && CACurrentMediaTime() - pauseStart > 0.5) {
+            seek = YES;
+            seekBegan = CACurrentMediaTime();
+        }
+        if (seekBegan && fabs(time - 6) < 0.6 && !stopping) {
+            seekLatency = CACurrentMediaTime() - seekBegan;
+            fprintf(stderr,"closing while paused at %.3fs\n",time);
+            lastTime = time;
+            stopping = YES;
+            pawchive_native_stop("test");
+        }
+        return;
     }
     if (paused && CACurrentMediaTime()-pauseStart > 4) {
         fprintf(stderr,"paused position %.2f -> %.2f buffer %.2f -> %.2f\n",pauseTime,time,pauseBuffer,buffered);
@@ -79,6 +94,7 @@ int main(int argc, const char **argv) {
         WKWebView *web = [[WKWebView alloc] initWithFrame:window.contentView.bounds configuration:config];
         [window.contentView addSubview:web];
         soak = !strcmp(argv[1],"soak");
+        pausedSeek = !strcmp(argv[1],"paused-seek");
         if (soak || getenv("PAW_COVER")) {
             // Keep the test muted and covered for the whole session.
             NSView *cover = [[NSView alloc] initWithFrame:window.contentView.bounds];
@@ -88,7 +104,7 @@ int main(int argc, const char **argv) {
             window.alphaValue = 0;
             [window orderBack:nil];
         } else [window orderFrontRegardless];
-        BOOL native = soak || !strcmp(argv[1],"native");
+        BOOL native = soak || pausedSeek || !strcmp(argv[1],"native");
         began = CACurrentMediaTime();
         if (native) pawchive_native_play("test",argv[2],0,0,1,finish,NULL);
         else [web loadHTMLString:[NSString stringWithFormat:

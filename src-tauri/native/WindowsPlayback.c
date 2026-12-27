@@ -9,8 +9,8 @@
 static IMFPMediaPlayer *player;
 static HWND video, floating;
 static uint64_t active;
-static BOOL ready, ended, failed, seeking;
-static double pending, rate, volume;
+static BOOL ready, started, ended, failed, seeking;
+static double pending, rate, playbackSpeed, volume;
 static const GUID timeFormat = {0};
 
 static HRESULT STDMETHODCALLTYPE query(IMFPMediaPlayerCallback *self, REFIID iid, void **out) {
@@ -90,9 +90,10 @@ int paw_update(uint64_t id, HWND host, const char *url, const double *a, double 
         if (!host || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,url,-1,wide,2048)) return 0;
         paw_stop(active);
         active = id;
-        ready = ended = failed = seeking = FALSE;
+        ready = started = ended = failed = seeking = FALSE;
         pending = -1;
         rate = 0;
+        playbackSpeed = 1;
         volume = -1;
         video = CreateWindowExW(WS_EX_TRANSPARENT,L"STATIC",NULL,WS_CHILD | WS_DISABLED,
             0,0,1,1,host,NULL,GetModuleHandleW(NULL),NULL);
@@ -122,15 +123,22 @@ int paw_update(uint64_t id, HWND host, const char *url, const double *a, double 
         PROPVARIANT pos = {0};
         pos.vt = VT_I8;
         pos.hVal.QuadPart = (LONGLONG)(pending * 10000000.);
-        if (pending || rate) {
+        // The first sync supplies an implicit start position of zero.
+        // Subsequent zeroes are real seeks, including while paused.
+        if (pending > 0 || started) {
             if (FAILED(IMFPMediaPlayer_SetPosition(player,&timeFormat,&pos))) return 0;
             seeking = TRUE;
         }
         pending = -1;
     }
+    started = TRUE;
     if (rate != a[0] && !ended) {
-        if (a[0] > 0 && (a[0] != 1 || rate > 0) &&
-            FAILED(IMFPMediaPlayer_SetRate(player,(float)a[0]))) return 0;
+        // Pause preserves MFPlay's speed. A change back to 1x while paused
+        // still needs to reach the decoder before Play.
+        if (a[0] > 0 && a[0] != playbackSpeed) {
+            if (FAILED(IMFPMediaPlayer_SetRate(player,(float)a[0]))) return 0;
+            playbackSpeed = a[0];
+        }
         if (FAILED(a[0] ? IMFPMediaPlayer_Play(player) : IMFPMediaPlayer_Pause(player))) return 0;
         rate = a[0];
     }

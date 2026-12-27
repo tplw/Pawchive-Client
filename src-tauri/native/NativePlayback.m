@@ -186,16 +186,26 @@ static PawchivePlayback *current;
     // frame-exact seek. Prefer a nearby sync sample, then allow an earlier
     // keyframe on a single retry. Never jump far ahead of the requested time.
     CMTime nearby = self.video ? CMTimeMake(1, 2) : kCMTimeZero;
+    __weak PawchivePlayback *weakSession = self;
     [self.player seekToTime:CMTimeMakeWithSeconds(self.position, 600)
         toleranceBefore:(recover ? CMTimeMake(12, 1) : nearby) toleranceAfter:nearby
         completionHandler:^(BOOL finished) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (current != self || generation != self.seekGeneration) return;
-                if (!finished) { [self finish:SeekFailed]; return; }
-                self.seeking = NO;
-                [self applyRate];
+                PawchivePlayback *session = weakSession;
+                if (!session || current != session || generation != session.seekGeneration) return;
+                if (!finished) { [session finish:SeekFailed]; return; }
+                session.seeking = NO;
+                [session applyRate];
             });
         }];
+}
+
+// A paused seek can display a new frame without advancing the playback clock.
+// Never commit the requested timestamp while decoding is still pending.
+- (void)confirmPausedPosition {
+    if (self.speed || ![self canPresent] || self.player.currentItem.status != AVPlayerItemStatusReadyToPlay) return;
+    double time = CMTimeGetSeconds(self.player.currentTime);
+    if (isfinite(time) && time >= 0) self.confirmedPosition = time;
 }
 
 - (double)bufferEnd {
@@ -307,12 +317,14 @@ static PawchivePlayback *current;
     if (current != self) return;
     PawchivePlayback *session = current;
     current = nil;
+    if (reason == 0) [session confirmPausedPosition];
     double time = CMTimeGetSeconds(session.player.currentTime);
     double duration = CMTimeGetSeconds(session.player.currentItem.duration);
     session.picture.delegate = nil;
     [session.picture stopPictureInPicture];
     session.picture = nil;
     [session.player pause];
+    [session.player.currentItem cancelPendingSeeks];
     [session.timer invalidate];
     [NSNotificationCenter.defaultCenter removeObserver:session.ended];
     [NSNotificationCenter.defaultCenter removeObserver:session.failed];
@@ -376,6 +388,7 @@ void pawchive_native_sync(const char *identifier, double rate, double volume, do
             item.canUseNetworkResourcesForLiveStreamingWhilePaused = NO;
             session.playingBuffer = 0;
         }
+        if (changed || seek >= 0) [session confirmPausedPosition];
         session.speed = rate;
         if (seek >= 0) {
             session.position = seek;
