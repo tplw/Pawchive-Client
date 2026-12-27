@@ -4,16 +4,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Attachment } from "../../../shared/types";
 import { api } from "../../../shared/api";
 import { withProviderPassword } from "../../../shared/lib/providerPasswords";
-import {
-  isMegaFileUrl, providerForUrl,
-  needsMediaResolution,
-} from "../../player/model/queue";
+import { isMegaFileUrl, needsArchiveRefresh, needsImageResolution, providerForUrl } from "./providers";
 import {
   cachedImagePrefetched,
   forgetCachedImage,
   isImagePrefetched,
   pendingCachedImagePrefetch,
 } from "./imagePrefetch";
+
+async function resolveImage(url: string, signal: AbortSignal) {
+  const media = await withProviderPassword(url, () => api.resolveMedia(url, false, signal), signal);
+  return media.url;
+}
 
 /**
  * Load the current image for the viewer. Reuse cached images and
@@ -36,7 +38,7 @@ export function useImageViewerSource({
   const triedDirect = useRef(false);
   const waitingForOriginal = useRef(false);
   const imageUrl = offlineOnly ? undefined : image?.url;
-  const thumbnailUrl = offlineOnly ? undefined : image?.thumbnailUrl;
+  const thumbnailUrl = offlineOnly || needsArchiveRefresh(image?.thumbnailUrl) ? undefined : image?.thumbnailUrl;
   const localPath = image?.localPath;
 
   useEffect(() => {
@@ -49,26 +51,27 @@ export function useImageViewerSource({
     triedDirect.current = false;
     waitingForOriginal.current = false;
     if (localPath) {
-      let cancelled = false;
+      const controller = new AbortController();
+      const { signal } = controller;
       setProgress(null);
       setDisplaySrc(thumbnailUrl ?? null);
       setFailed(false);
       void api
         .localMediaUrl(localPath)
+        .catch(() => {
+          if (signal.aborted || !imageUrl) return null;
+          return needsImageResolution(imageUrl) ? resolveImage(imageUrl, signal) : imageUrl;
+        })
         .then((url) => {
-          if (!cancelled) {
+          if (!signal.aborted) {
             setDisplaySrc(url);
-            setFailed(false);
+            setFailed(!url);
           }
         })
         .catch(() => {
-          if (cancelled) return;
-          setDisplaySrc(imageUrl ?? null);
-          setFailed(!imageUrl);
+          if (!signal.aborted) setFailed(true);
         });
-      return () => {
-        cancelled = true;
-      };
+      return () => controller.abort();
     }
     if (!imageUrl) return;
     // A completed media-cache prefetch already has a loopback URL. Use it
@@ -132,10 +135,7 @@ export function useImageViewerSource({
     const loadFromNetwork = async (direct = false) => {
       let src = imageUrl;
       try {
-        if (needsMediaResolution(imageUrl)) {
-          src = (await withProviderPassword(imageUrl, () =>
-            api.resolveMedia(imageUrl, false, controller.signal), controller.signal)).url;
-        }
+        if (needsImageResolution(imageUrl)) src = await resolveImage(imageUrl, controller.signal);
       } catch {
         if (!cancelled) {
           finished = true;
@@ -227,7 +227,7 @@ export function useImageViewerSource({
       setDisplaySrc(null);
       return;
     }
-    if (imageUrl && !needsMediaResolution(imageUrl) && displaySrc !== imageUrl && !triedDirect.current) {
+    if (imageUrl && !needsImageResolution(imageUrl) && displaySrc !== imageUrl && !triedDirect.current) {
       triedDirect.current = true;
       setDisplaySrc(imageUrl);
       return;

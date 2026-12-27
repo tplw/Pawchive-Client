@@ -33,6 +33,28 @@ describe("image viewer source", () => {
     clearImagePrefetchCache();
   });
 
+  it.each([false, true])("renews saved archive images before display (missing local file: %s)", async local => {
+    const url = "https://pawchive.pw/d/hash/old.jpeg#pawchive-refresh";
+    const fresh = "http://127.0.0.1:9/media/restored";
+    if (local) vi.spyOn(api, "localMediaUrl").mockRejectedValueOnce(new Error("missing"));
+    const resolve = vi.spyOn(api, "resolveMedia").mockResolvedValue({
+      url: fresh, name: image.name, size: 1024, kind: "image", provider: "pawchive",
+    });
+    const opened = vi.fn();
+    vi.stubGlobal("XMLHttpRequest", class {
+      open(_method: string, src: string) { opened(src); }
+      onerror?: () => void;
+      send() { this.onerror?.(); }
+      abort() {}
+    });
+    const page = { ...image, url, thumbnailUrl: url, localPath: local ? "/gone.jpeg" : null };
+    const { result } = renderHook(() => useImageViewerSource({ image: page, cacheMedia: false }));
+    expect(result.current.displaySrc).not.toBe(url);
+    await waitFor(() => expect(result.current.displaySrc).toBe(fresh));
+    expect(resolve).toHaveBeenCalledWith(url, false, expect.any(AbortSignal));
+    expect(opened).not.toHaveBeenCalledWith(url);
+  });
+
   it("uses a downloaded local image without fetching the remote file", async () => {
     const localImage: Attachment = {
       ...image,

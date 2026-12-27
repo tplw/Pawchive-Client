@@ -1,4 +1,5 @@
 use crate::app::state::AppState;
+use crate::infra::archive_links;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::MediaKind;
 use reqwest::StatusCode;
@@ -203,6 +204,8 @@ impl MediaService {
         refresh: bool,
         cache_playback: bool,
     ) -> AppResult<ResolvedMediaInfo> {
+        let resolved = archive_links::library_url(&self.state, url, refresh, None).await?;
+        let url = resolved.as_ref();
         match crate::infra::providers::resolution_kind(url) {
             crate::infra::providers::ResolutionKind::Mega => {
                 let stream = self.mega_stream(url, refresh).await?;
@@ -264,6 +267,8 @@ impl MediaService {
     /// Best-effort media size, first from provider metadata and then a HEAD or
     /// one-byte range request for direct URLs.
     pub(crate) async fn size(&self, url: &str) -> AppResult<Option<u64>> {
+        let resolved = archive_links::library_url(&self.state, url, false, None).await?;
+        let url = resolved.as_ref();
         match crate::infra::providers::resolution_kind(url) {
             crate::infra::providers::ResolutionKind::Mega => {
                 return Ok(self
@@ -350,6 +355,8 @@ impl MediaService {
 
     /// Read just enough of an image to detect its dimensions.
     pub(crate) async fn image_dimensions(&self, url: &str) -> AppResult<Option<MediaDimensions>> {
+        let resolved = archive_links::library_url(&self.state, url, false, None).await?;
+        let url = resolved.as_ref();
         let resolution = crate::infra::providers::resolution_kind(url);
         if resolution == crate::infra::providers::ResolutionKind::Mega {
             let stream = self.mega_stream(url, false).await?;

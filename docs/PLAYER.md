@@ -28,6 +28,12 @@ An unfinished seek leaves the last confirmed position intact. When
 several saves overlap, the latest position for that file waits for the
 current write to finish.
 
+The queue stores a reference for temporary Pawchive media. Opening the item
+checks its local copy first, then requests a fresh link from the original
+post if needed. The attachment must match the saved path and media type.
+If the file is missing or the match is ambiguous, playback stops. Offline
+items never request a replacement from the network.
+
 Apple native video waits for the player surface and the first displayable frame.
 Video seeks allow a keyframe within half a second of the target. If a seek
 is still pending after four seconds with data available, AVPlayer gets one
@@ -53,6 +59,11 @@ enabled. AVPlayer temporarily requests the maximum forward buffer above
 and restores the adaptive target on resume. Each engine can limit further
 reads based on memory, network conditions or the remaining media duration.
 The buffer indicator reflects reported data even while paused.
+
+Android reports buffering in whole percentages. A single percentage point
+can span over a minute on a long video. When seeking, the player discards
+the old percentage and ignores late updates until the seek completes. With
+no new buffer estimate, the indicator stays at the current frame.
 
 Pawchive HLS video can contain many short segments. Native playback uses
 a local playlist that maps each signed variant and MPEG-TS segment to a

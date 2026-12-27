@@ -1,5 +1,6 @@
 use super::{download_target_dir, enqueue};
 use crate::app::state::AppState;
+use crate::infra::archive_links;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{Attachment, CreatorDownloadRequest, DownloadRequest, MediaKind, Post};
 use crate::shared::security::safe_filename;
@@ -114,7 +115,7 @@ pub(crate) async fn plan_post(
         .into_iter()
         .filter(|attachment| !attachment.preview_only)
     {
-        if existing.contains(&attachment.download_url) {
+        if existing.contains(archive_links::reference(&attachment.download_url).as_ref()) {
             plan.skipped += 1;
             continue;
         }
@@ -408,10 +409,10 @@ fn select_download_attachments(
             skipped += 1;
             continue;
         }
-        let url = attachment.download_url.clone();
+        let url = archive_links::reference(&attachment.download_url);
         let existing_file = !attachment.name.trim().is_empty()
             && existing_files.contains(&safe_filename(&attachment.name));
-        if existing.contains(&url) || existing_file || !seen.insert(url) {
+        if existing.contains(url.as_ref()) || existing_file || !seen.insert(url.into_owned()) {
             skipped += 1;
             continue;
         }
@@ -460,6 +461,34 @@ mod tests {
             unavailable: false,
             local_path: None,
         }
+    }
+
+    #[test]
+    fn rotating_signatures_do_not_queue_duplicate_files() {
+        let mut first = downloadable("clip.mp4", MediaKind::Video, false, false);
+        first.download_url = "https://t1.pawchive.pw/d/hash/clip.mp4?s=old&e=1".into();
+        let mut second = first.clone();
+        second.download_url = "https://t2.pawchive.pw/d/hash/clip.mp4?e=2&s=renewed".into();
+        let mut third = first.clone();
+        third.download_url = "https://t2.pawchive.pw/d/other/clip.mp4?e=2&s=other".into();
+        let mut seen = HashSet::new();
+        let selected = select_download_attachments(
+            vec![first, second, third],
+            &HashSet::new(),
+            &HashSet::new(),
+            &HashSet::new(),
+            &mut seen,
+        );
+        assert_eq!(selected.skipped, 1);
+        assert_eq!(selected.files.len(), 2);
+        let next = select_download_attachments(
+            vec![selected.files[0].0.clone()],
+            &HashSet::new(),
+            &HashSet::from(["https://pawchive.pw/d/hash/clip.mp4#pawchive-refresh".into()]),
+            &HashSet::new(),
+            &mut HashSet::new(),
+        );
+        assert_eq!(next.skipped, 1);
     }
 
     #[test]

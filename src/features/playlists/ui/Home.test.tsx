@@ -10,6 +10,7 @@ vi.mock("../../../shared/api", () => ({
     listPlaylists: vi.fn(),
     listFavoriteCreators: vi.fn(),
     listPlaylistItems: vi.fn(),
+    resolveMedia: vi.fn(),
     downloadPlaylist: vi.fn(),
     setFavoriteCreator: vi.fn(),
   },
@@ -53,6 +54,20 @@ describe("home page", () => {
     expect(await screen.findByText("Watch later")).toBeInTheDocument();
     expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
     expect(screen.getByText("Your playlists")).toBeInTheDocument();
+  });
+
+  it("renews temporary playlist covers without giving the browser a stored reference", async () => {
+    const coverUrl = "https://pawchive.pw/d/hash/photo.jpg#pawchive-refresh";
+    vi.mocked(api.listPlaylists).mockResolvedValueOnce([{
+      id: 1, name: "Gallery", description: "", itemCount: 1, coverUrl, createdAt: 1, updatedAt: 1,
+    }]);
+    const url = "http://127.0.0.1:9/media/cover";
+    vi.mocked(api.resolveMedia).mockResolvedValueOnce({ name: "photo.jpg", size: 400, kind: "image", provider: "pawchive", url });
+    const view = wrapper(<HomePage />);
+    await screen.findByText("Gallery");
+    expect(view.container.querySelector('img[src*="pawchive-refresh"]')).toBeNull();
+    await waitFor(() => expect(view.container.querySelector(`img[src="${url}"]`)).toBeInTheDocument());
+    expect(api.resolveMedia).toHaveBeenCalledTimes(1);
   });
 
   it.each(["Enter", " "])("leaves %s on a nested playlist button to the button", async (key) => {

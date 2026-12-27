@@ -40,6 +40,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Reopen queued media, playlist previews and downloads after a temporary Pawchive link expires. Renew the matching attachment and keep the temporary signature out of saved links.
+- Match local copies by the full file path. A different attachment with the same name can no longer make a missing video appear playable.
+- Clear stale Android buffer readings after seeking, including when rewinding a long video.
 - Keep a deliberate rewind when reopening media, even after a pause or several quick saves. Wait for the player to confirm a seek before saving it.
 - Allow paused videos to seek back to the beginning on Windows and honor speed changes on resume.
 - Keep successful stream renewals out of the playback failure report.

@@ -1,4 +1,5 @@
 use super::{map_playlist, map_playlist_item, Db};
+use crate::infra::archive_links;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{now_ts, Playlist, PlaylistItem};
 use rusqlite::{params, OptionalExtension};
@@ -135,6 +136,7 @@ impl Db {
         playlist_id: i64,
         item: &PlaylistItem,
     ) -> AppResult<PlaylistItem> {
+        let media_path = archive_links::media_path(&item.media_path);
         self.with_conn(|conn| {
             let exists: i64 = conn.query_row(
                 "SELECT COUNT(*) FROM playlists WHERE id = ?1",
@@ -169,11 +171,11 @@ impl Db {
                     item.service,
                     item.creator_id,
                     item.post_id,
-                    item.media_path,
-                    item.media_url,
+                    media_path.as_ref(),
+                    archive_links::reference(&item.media_url).as_ref(),
                     item.title,
                     item.creator_name,
-                    item.thumbnail_url,
+                    archive_links::artwork(item.thumbnail_url.as_deref()),
                     item.media_kind,
                     now_ts()
                 ],
@@ -191,7 +193,7 @@ impl Db {
                          ORDER BY d.created_at DESC LIMIT 1)
                  FROM playlist_items i
                  WHERE i.playlist_id = ?1 AND i.media_path = ?2",
-                params![playlist_id, item.media_path],
+                params![playlist_id, media_path.as_ref()],
                 map_playlist_item,
             )?)
         })

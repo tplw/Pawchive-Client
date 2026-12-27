@@ -17,7 +17,7 @@ import { isMobile } from "../../../shared/lib/platform";
 import { useAppStore } from "../../../app/store";
 import type { Attachment } from "../../../shared/types";
 import { IconButton, lockBodyScroll, unlockBodyScroll } from "../../../shared/ui";
-import { needsMediaResolution } from "../../player/model/queue";
+import { needsArchiveRefresh, needsMediaResolution } from "../model/providers";
 import {
   cachedImagePrefetched,
   forgetImagePrefetched,
@@ -179,6 +179,7 @@ export function ImageViewer({
     for (const target of targets) {
       if (
         target.localPath ||
+        (!cacheMedia && needsArchiveRefresh(target.url)) ||
         !target.url.startsWith("https://") ||
         needsMediaResolution(target.url)
       ) {

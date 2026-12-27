@@ -250,6 +250,8 @@ these previews too.
 
 - `localStorage["pawchive-player"]` — persisted queue and current id only.
   Items before the current item are dropped when saving and hydrating.
+  Storage version 1 migrates signed Pawchive media URLs to the reference
+  below and updates the selected id when it contains the old URL.
 - `localStorage["pawchive-creator-filter:<service>:<creatorId>"]` — per-creator
   filter overrides. Media and unavailable filters follow the main Settings
   unless `mediaFilterOverride` or `hideUnavailableOverride` is true.
@@ -285,6 +287,13 @@ Changing any shape requires an explicit migration.
 - Direct external audio and video files (excluding HLS playlists) enter
   the pending pass. A guarded range probe checks availability before play.
 - Deferred attachments without a path or signed URL are not real media.
+- For a temporary Pawchive URL carrying `e` and `s`, the queue, playlists and
+  download history store `https://pawchive.pw/<original-path>#pawchive-refresh`.
+  This reference has no credentials. Never send it to an HTTP server or
+  player. Resolve it against its original service, creator, post, media type
+  and path, requiring exactly one match. Other providers retain their full
+  query and fragment. Migration 0011 upgrades existing SQLite entries and
+  preserves playlist order, duplicate entries and local file associations.
 - Provider folders expand into individual file attachments. Post detail,
   downloads and creator scans expand folders. Card summaries stay lazy and
   show a cloud-drive marker by default; `fetchDriveInfo` (`general` or

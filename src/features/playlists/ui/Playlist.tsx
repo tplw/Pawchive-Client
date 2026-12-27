@@ -35,6 +35,7 @@ import { attachmentFromPlaylistItem } from "../../media/model/attachments";
 import { useDownloadActions } from "../../downloads/model/useDownloadActions";
 import { ImageViewer } from "../../media/ui/ImageViewer";
 import { MediaThumbnail } from "../../media/ui/MediaThumbnail";
+import { PlaylistCover } from "./PlaylistCover";
 import { SiteIcon } from "../../../shared/SiteIcon";
 import {
   Button,
@@ -340,7 +341,7 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
       <section className="overflow-hidden rounded-xl2 border border-line/80 bg-card">
         <div className="relative h-40 overflow-hidden bg-elevated sm:h-52">
           {coverUrl ? (
-            <img src={coverUrl} alt="" className="h-full w-full object-cover" />
+            <PlaylistCover src={coverUrl} alt="" className="h-full w-full object-cover" />
           ) : (
             <div className="grid h-full w-full place-items-center bg-[radial-gradient(circle_at_30%_20%,rgb(var(--accent)/0.2),transparent_55%)]">
               <SiteIcon name="playlists" size={56} className="opacity-35" />

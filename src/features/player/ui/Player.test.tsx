@@ -1002,7 +1002,7 @@ describe("player", () => {
     path: item.filePath, kind: item.mediaKind, provider: "pawchive",
     name: item.fileName, ext: "mp4", thumbnailUrl: null, previewOnly: false,
   } as const;
-  function setupSigned() {
+  function setupSigned(otherDownload = renewed.downloadUrl) {
     usePlayerStore.setState({ queue: [signed], currentId: signed.id });
     vi.mocked(api.validateMedia).mockImplementation(async url => url);
     vi.mocked(api.getPost).mockResolvedValueOnce({
@@ -1012,9 +1012,89 @@ describe("player", () => {
         edited: null, file: null, attachments: [],
       },
       creator: null, next: null, prev: null,
-      attachments: [{ ...renewed, path: "/other.mp4", url: item.url }, renewed],
+      attachments: [{ ...renewed, path: "/other.mp4", url: item.url, downloadUrl: otherDownload }, renewed],
     });
   }
+
+  it("renews restored playback before opening it and keeps fresh links out of storage", async () => {
+    setupSigned();
+    await usePlayerStore.persist.rehydrate();
+    render(<Player />);
+    await waitFor(() => expect(api.validateMedia).toHaveBeenCalledWith(renewed.url));
+    expect(api.validateMedia).toHaveBeenCalledTimes(1);
+    expect(api.getPost).toHaveBeenCalledWith(expect.objectContaining({ refresh: true, postId: item.postId }));
+    expect(document.querySelector("video")?.src).toBe(renewed.url);
+    expect(window.localStorage.getItem("pawchive-player")).not.toContain("&s=");
+  });
+
+  it("refreshes an expired archive source when the local copy is gone", async () => {
+    setupSigned();
+    vi.mocked(api.localMediaUrl).mockRejectedValueOnce(new Error("missing"));
+    const expired = { ...signed, url: signed.url.replace("e=1", "e=1600000000"), localPath: "/gone.mp4" };
+    usePlayerStore.setState({ queue: [expired] });
+    render(<Player />);
+    await waitFor(() => expect(api.validateMedia).toHaveBeenCalledWith(renewed.url));
+    expect(api.validateMedia).not.toHaveBeenCalledWith(expired.url);
+  });
+
+  it("does not renew an offline-only queue entry when the local copy is gone", async () => {
+    vi.mocked(api.localMediaUrl).mockRejectedValueOnce(new Error("missing"));
+    usePlayerStore.setState({ queue: [{ ...signed, localPath: "/gone.mp4", offlineOnly: true }] });
+    await usePlayerStore.persist.rehydrate();
+    usePlayerStore.getState().play();
+    render(<Player />);
+    await waitFor(() => expect(api.localMediaUrl).toHaveBeenCalled());
+    expect(api.getPost).not.toHaveBeenCalled();
+    expect(api.validateMedia).not.toHaveBeenCalled();
+    expect(usePlayerStore.getState().playing).toBe(false);
+  });
+
+  it.each(["download", "playlist"])("matches a restored %s by its original archive download path", async kind => {
+    setupSigned(item.url);
+    const original = signed.downloadUrl.replace("t1.", "t2.");
+    const copy = kind === "download"
+      ? { filePath: "/Downloads/clip.mp4", localPath: "/Downloads/clip.mp4" }
+      : { filePath: original };
+    if (kind === "download") vi.mocked(api.localMediaUrl).mockRejectedValueOnce(new Error("missing"));
+    usePlayerStore.setState({ queue: [{ ...signed, ...copy, url: original, downloadUrl: null }] });
+    await usePlayerStore.persist.rehydrate();
+    render(<Player />);
+    await waitFor(() => expect(api.validateMedia).toHaveBeenCalledWith(renewed.url));
+    expect(document.querySelector("video")?.src).toBe(renewed.url);
+  });
+
+  it("does not guess which attachment to play when an old download path is ambiguous", async () => {
+    setupSigned();
+    usePlayerStore.setState({ queue: [{ ...signed, url: signed.downloadUrl, filePath: signed.downloadUrl }] });
+    await usePlayerStore.persist.rehydrate();
+    usePlayerStore.getState().play();
+    render(<Player />);
+    await waitFor(() => expect(usePlayerStore.getState().playing).toBe(false));
+    expect(api.getPost).toHaveBeenCalledTimes(1);
+    expect(api.validateMedia).not.toHaveBeenCalled();
+  });
+
+  it("uses the renewed download link when a signed video needs transcoding", async () => {
+    const settings = useAppStore.getState().settings;
+    useAppStore.setState({ settings: { ...settings, transcodeMedia: true } });
+    setupSigned();
+    usePlayerStore.setState({ queue: [{ ...signed, url: signed.url.replace("e=1", "e=1600000000") }] });
+    vi.mocked(api.transcodeMedia).mockResolvedValue("http://127.0.0.1:1/media/converted");
+    const view = render(<Player />);
+    try {
+      const video = document.querySelector("video")!;
+      await waitFor(() => expect(video.src).toBe(renewed.url));
+      Object.defineProperty(video, "error", { configurable: true, value: { code: 4 } });
+      fireEvent.error(video);
+      await waitFor(() => expect(video.src).toBe(renewed.downloadUrl));
+      fireEvent.error(video);
+      await waitFor(() => expect(api.transcodeMedia).toHaveBeenCalled());
+      expect(api.transcodeMedia).toHaveBeenCalledWith(renewed.downloadUrl, expect.any(String));
+    } finally {
+      view.unmount();
+      useAppStore.setState({ settings });
+    }
+  });
 
   it("replaces an expired queue link before opening it", async () => {
     setupSigned();

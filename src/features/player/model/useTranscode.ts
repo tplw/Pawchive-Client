@@ -70,7 +70,7 @@ export function useTranscode({
    * forever. Resolves to true once this call owns the outcome, including the
    * failure case, which sets its own error state.
    */
-  const startTranscode = useCallback(async (): Promise<boolean> => {
+  const startTranscode = useCallback(async (downloadUrl?: string): Promise<boolean> => {
     if (!item) return false;
     if (attemptedRef.current === item.id) return false;
     attemptedRef.current = item.id;
@@ -86,7 +86,7 @@ export function useTranscode({
     setProgress(0);
     try {
       const localUrl = await api.transcodeMedia(
-        item.downloadUrl ?? item.url,
+        downloadUrl ?? item.downloadUrl ?? item.url,
         requestId,
       );
       // A superseded request must stay silent; the new item's load flow owns

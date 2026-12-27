@@ -1,5 +1,6 @@
 import { useInView } from "../../../shared/lib/useInView";
-import { needsMediaResolution } from "../model/providers";
+import { needsArchiveRefresh, needsImageResolution } from "../model/providers";
+import { useArchivePreview } from "../model/useArchivePreview";
 import { rememberDimensions, scheduleMetadata } from "../model/metadata";
 import {
   Download,
@@ -142,9 +143,9 @@ export const MediaThumbnail = memo(function MediaThumbnail({
   const imageSources = [
     ...new Set(
       (kind === "image"
-        ? [localUrl, thumbnailUrl, mediaUrl && !needsMediaResolution(mediaUrl) ? mediaUrl : null]
+        ? [localUrl, thumbnailUrl, mediaUrl && !needsImageResolution(mediaUrl) ? mediaUrl : null]
         : [thumbnailUrl]
-      ).filter((value): value is string => Boolean(value)),
+      ).filter((value): value is string => Boolean(value) && !needsArchiveRefresh(value)),
     ),
   ];
   const imageKey = imageSources.join("\n");
@@ -160,6 +161,7 @@ export const MediaThumbnail = memo(function MediaThumbnail({
         : mediaUrl
       : null;
   const canSnapshot = Boolean(localPath && localState === "ready" && localUrl);
+  const previewSrc = useArchivePreview(videoSrc, videoInView && !imageSrc && !videoFrame);
 
   useEffect(() => {
     setImageIndex(0);
@@ -228,7 +230,7 @@ export const MediaThumbnail = memo(function MediaThumbnail({
     }
   };
 
-  if (kind === "image" && mediaUrl && needsMediaResolution(mediaUrl) &&
+  if (kind === "image" && mediaUrl && needsImageResolution(mediaUrl) &&
       (!localPath || localState === "failed")) {
     return <ProviderImage key={mediaUrl} url={mediaUrl} preview={thumbnailUrl} className={className} />;
   }
@@ -281,7 +283,7 @@ export const MediaThumbnail = memo(function MediaThumbnail({
     return (
       <video
         ref={videoRef}
-        src={videoInView ? `${videoSrc}#t=0.1` : undefined}
+        src={previewSrc ? `${previewSrc}#t=0.1` : undefined}
         muted
         playsInline
         preload={videoInView ? "metadata" : "none"}

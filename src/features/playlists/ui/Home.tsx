@@ -28,6 +28,7 @@ import {
   Skeleton,
 } from "../../../shared/ui";
 import type { Playlist } from "../../../shared/types";
+import { PlaylistCover } from "./PlaylistCover";
 
 function PlaylistCard({
   playlist,
@@ -65,7 +66,7 @@ function PlaylistCard({
       >
         <div className="absolute inset-0">
           {playlist.coverUrl ? (
-            <img
+            <PlaylistCover
               src={playlist.coverUrl}
               alt=""
               loading="lazy"
@@ -142,7 +143,7 @@ function PlaylistCard({
     >
       <div className="relative aspect-[16/9] overflow-hidden bg-elevated">
         {playlist.coverUrl ? (
-          <img
+          <PlaylistCover
             src={playlist.coverUrl}
             alt=""
             loading="lazy"

@@ -539,20 +539,8 @@ mod tests {
         assert!(fresh_resolved(Some(stale)).is_none());
     }
 
-    #[tokio::test]
-    async fn retries_rate_limited_downloads() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(429))
-            .up_to_n_times(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"ok"))
-            .mount(&server)
-            .await;
-        let cfg = PawchiveConfig::default();
-        let state = AppState {
+    fn download_state(cfg: PawchiveConfig) -> AppState {
+        AppState {
             db: Arc::new(Db::open_in_memory().unwrap()),
             api: ApiClient::new(cfg.clone(), NetworkSettings::default()).unwrap(),
             cfg,
@@ -574,7 +562,129 @@ mod tests {
             media_server: crate::infra::local_http::LocalMediaServer::test_instance(),
             post_media_cache: Arc::new(Default::default()),
             account: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    #[tokio::test]
+    async fn archive_preview_renews_only_the_original_attachment_on_refresh() {
+        use crate::infra::archive_links::library_url;
+        use crate::shared::models::PlaylistItem;
+        let server = MockServer::start().await;
+        let state = download_state(PawchiveConfig {
+            api_base: format!("{}/api/v1", server.uri()),
+            ..Default::default()
+        });
+        let playlist = state.db.create_playlist("Saved", "").unwrap();
+        let item = PlaylistItem {
+            service: "patreon".into(),
+            creator_id: "42".into(),
+            post_id: "1".into(),
+            media_path: "/d/assets/cover.jpg".into(),
+            media_url: "https://t1.pawchive.pw/d/assets/cover.jpg?e=1&s=initial".into(),
+            media_kind: "image".into(),
+            ..Default::default()
         };
+        let key = state
+            .db
+            .add_playlist_item(playlist.id, &item)
+            .unwrap()
+            .media_url;
+        for (refresh, signature) in [(false, "first"), (true, "second")] {
+            let url = format!("https://t2.pawchive.pw/d/assets/cover.jpg?s={signature}&e=2");
+            Mock::given(method("GET"))
+                .and(wiremock::matchers::path("/api/v1/patreon/user/42/post/1"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "service":"patreon","user":"42","id":"1","attachments":[
+                        {"name":"cover.jpg","temp_url":"https://t2.pawchive.pw/d/other/cover.jpg?e=1&s=test"},
+                        {"name":"cover.jpg","temp_url":url}
+                    ]
+                })))
+                .up_to_n_times(1).expect(1).mount(&server).await;
+            assert_eq!(library_url(&state, &key, refresh, None).await.unwrap(), url);
+        }
+        let other = state.db.create_playlist("Different post", "").unwrap();
+        state
+            .db
+            .add_playlist_item(
+                other.id,
+                &PlaylistItem {
+                    post_id: "2".into(),
+                    ..item
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            library_url(&state, &key, false, None).await,
+            Err(AppError::Unavailable(_))
+        ));
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn unknown_archive_references_never_contact_a_media_host() {
+        let server = MockServer::start().await;
+        let mut state = download_state(PawchiveConfig::default());
+        let http = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(server.uri()).unwrap())
+            .build()
+            .unwrap();
+        state.http = http.clone();
+        state.remote = Arc::new(crate::infra::providers::remote::RemoteResolver::new(http));
+        let media = crate::features::media::service::MediaService::new(state);
+        let url = "https://pawchive.pw/d/unknown/photo.jpg#pawchive-refresh";
+        let result = media.resolve(url, false, false).await;
+        assert!(matches!(result, Err(AppError::Unavailable(_))));
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn archive_retry_rejects_a_missing_file_before_issuing_a_download() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(wiremock::matchers::path("/api/v1/patreon/user/42/post/1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "service":"patreon","user":"42","id":"1","attachments":[
+                    {"name":"clip.mp4","temp_url":"https://t2.pawchive.pw/d/other/clip.mp4?e=1&s=test"}
+                ]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut state = download_state(PawchiveConfig {
+            api_base: format!("{}/api/v1", server.uri()),
+            ..Default::default()
+        });
+        // Any attempt to use an unrenewed URL stays inside the test server.
+        state.http = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(server.uri()).unwrap())
+            .build()
+            .unwrap();
+        let record = DownloadRecord {
+            service: "patreon".into(),
+            creator_id: "42".into(),
+            post_id: "1".into(),
+            media_kind: "video".into(),
+            url: "https://pawchive.pw/d/hash/clip.mp4#pawchive-refresh".into(),
+            ..Default::default()
+        };
+        let result = fetch_with_retry(&state, &record, &CancellationToken::new(), None).await;
+        assert!(matches!(result, Err(AppError::Unavailable(_))));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn retries_rate_limited_downloads() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(429))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"ok"))
+            .mount(&server)
+            .await;
+        let state = download_state(PawchiveConfig::default());
         let record = DownloadRecord {
             id: "test".into(),
             url: server.uri(),

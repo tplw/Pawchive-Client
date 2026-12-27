@@ -72,10 +72,10 @@ object NativePlayback {
     private var rendering = false
     private var ended = false
     private var failed = false
-    private var seeking = false
+    private val buffer = PlaybackBuffer()
     private var seek = -1.0
-    private var percent = 0
     private var rate = 0f
+    private var volume = -1f
     private var bounds = DoubleArray(9)
 
     fun start(url: String, video: Boolean) {
@@ -89,8 +89,8 @@ object NativePlayback {
       player.setOnPreparedListener { ready = true }
       player.setOnCompletionListener { ended = true }
       player.setOnErrorListener { _, _, _ -> failed = true; true }
-      player.setOnSeekCompleteListener { seeking = false }
-      player.setOnBufferingUpdateListener { _, value -> percent = value }
+      player.setOnSeekCompleteListener { buffer.finishSeek() }
+      player.setOnBufferingUpdateListener { _, value -> buffer.update(value) }
       player.setOnInfoListener { _, what, _ ->
         if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) rendering = true
         false
@@ -154,8 +154,10 @@ object NativePlayback {
         val scale = if (w > 0 && h > 0) minOf(width/w, height/h) else 1.0
         val vw = if (w > 0) w * scale else width
         val vh = if (h > 0) h * scale else height
-        it.x = ((if (pip) 0.0 else a[3]*density) + (width-vw)/2).toFloat()
-        it.y = ((if (pip) 0.0 else a[4]*density) + (height-vh)/2).toFloat()
+        val x = ((if (pip) 0.0 else a[3]*density) + (width-vw)/2).toFloat()
+        val y = ((if (pip) 0.0 else a[4]*density) + (height-vh)/2).toFloat()
+        if (it.x != x) it.x = x
+        if (it.y != y) it.y = y
         if (it.width != vw.toInt() || it.height != vh.toInt())
           it.layoutParams = FrameLayout.LayoutParams(vw.toInt(), vh.toInt())
       }
@@ -163,15 +165,19 @@ object NativePlayback {
 
     private fun playback(a: DoubleArray, w: Int, h: Int, picture: Double): DoubleArray {
       if (!ready || (view != null && surface == null)) return DoubleArray(7).also { it[0]=1.0 }
-      if (seek >= 0) {
+      // The completion callback has no request id. Keep the newest pending
+      // target until the current seek completes instead of overlapping seeks.
+      if (seek >= 0 && !buffer.seeking) {
         if (seek > 0 || rate != 0f || player.currentPosition > 0) {
-          seeking = true
+          buffer.beginSeek()
           player.seekTo((seek*1000).toInt())
         }
         seek = -1.0
       }
-      val volume = a[1].toFloat()
-      player.setVolume(volume, volume)
+      if (volume != a[1].toFloat()) {
+        volume = a[1].toFloat()
+        player.setVolume(volume, volume)
+      }
       val speed = a[0].toFloat()
       if (speed != rate && !ended) {
         if (speed == 0f) player.pause()
@@ -184,12 +190,12 @@ object NativePlayback {
       val duration = maxOf(0,player.duration)/1000.0
       val status = when {
         ended -> 3.0
-        seeking || (view != null && !rendering) || (rate > 0 && !player.isPlaying) -> 1.0
+        buffer.seeking || (view != null && !rendering) || (rate > 0 && !player.isPlaying) -> 1.0
         else -> 2.0
       }
       // Some Android devices rewind before onCompletion is delivered.
       val position = if (ended && duration > 0) duration else player.currentPosition / 1000.0
-      return doubleArrayOf(status, position, duration, duration * percent / 100,
+      return doubleArrayOf(status, position, duration, buffer.end(position, duration),
         w.toDouble(), h.toDouble(), picture)
     }
   }

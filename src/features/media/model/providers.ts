@@ -2,6 +2,17 @@ import type { MediaProvider } from "../../../shared/types";
 import { isNextcloudShareUrl } from "../../../shared/lib/providerUrls";
 import { providerForHost } from "../../../shared/lib/providerHosts";
 
+// Mirrors infra/archive_links.rs. This identifies a saved resource only.
+export const ARCHIVE_FRAGMENT = "#pawchive-refresh";
+
+export function needsArchiveRefresh(url: string | null | undefined): boolean {
+  return Boolean(url?.startsWith("https://pawchive.pw/") && url.endsWith(ARCHIVE_FRAGMENT) && !url.includes("?"));
+}
+
+export function needsImageResolution(url: string): boolean {
+  return needsArchiveRefresh(url) || needsMediaResolution(url);
+}
+
 const MEGA_FILE_PATTERN =
   /^https:\/\/(?:www\.)?mega\.(?:nz|co\.nz|io)\/(?:file\/[a-z0-9_-]+#|#![a-z0-9_-]+!)/i;
 const MEGA_FOLDER_FILE_PATTERN =

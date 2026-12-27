@@ -195,7 +195,7 @@ pub async fn cache_media(
         }
         _ => {}
     }
-    let (url, extra_headers, remote) = if kind == ResolutionKind::Remote {
+    let (mut url, extra_headers, remote) = if kind == ResolutionKind::Remote {
         if let Some(hit) = cached_provider_url(state, raw).await? {
             return Ok(hit);
         }
@@ -220,6 +220,11 @@ pub async fn cache_media(
     };
     if let Some(hit) = register_hit(&state.media_server, &final_path).await {
         return Ok(hit);
+    }
+    if crate::infra::archive_links::is_reference(raw) {
+        url = crate::infra::archive_links::library_url(state, raw, false, token)
+            .await?
+            .into_owned();
     }
 
     let dir = cache_dir(state);

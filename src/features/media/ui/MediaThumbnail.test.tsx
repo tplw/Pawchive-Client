@@ -8,6 +8,18 @@ describe("media thumbnail", () => {
     vi.restoreAllMocks();
   });
 
+  it.each(["image", "video"] as const)("renews a saved archive %s before showing a preview", async kind => {
+    const mediaUrl = `https://pawchive.pw/d/hash/file.${kind === "video" ? "mp4" : "jpg"}#pawchive-refresh`;
+    const local = "http://127.0.0.1:9/media/refreshed";
+    const resolve = vi.spyOn(api, "resolveMedia").mockResolvedValue({
+      url: local, kind, name: "sample", provider: "pawchive", size: 1024,
+    });
+    const view = render(<MediaThumbnail mediaUrl={mediaUrl} kind={kind} thumbnailUrl={kind === "image" ? mediaUrl : null} />);
+    expect(view.container.innerHTML).not.toContain("#pawchive-refresh");
+    await waitFor(() => expect(view.container.querySelector("img, video")?.getAttribute("src")).toContain(local));
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
   it("resolves provider images only near the viewport and refreshes once", async () => {
     const mediaUrl = "https://www.dropbox.com/s/abc/photo.jpg";
     const media = { name: "photo.jpg", size: 1024, kind: "image" as const, provider: "dropbox" as const };

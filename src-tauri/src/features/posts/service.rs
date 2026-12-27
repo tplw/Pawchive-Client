@@ -2,6 +2,7 @@ use crate::app::state::AppState;
 use crate::features::posts::summary::{
     build_post_page_blocking, build_post_page_unfiltered_blocking, creator_names_blocking,
 };
+use crate::infra::archive_links;
 use crate::shared::config::PAGE_SIZE;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{
@@ -10,7 +11,7 @@ use crate::shared::models::{
 };
 use crate::shared::security::sanitize_html;
 use crate::shared::task::blocking;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 
@@ -106,36 +107,40 @@ fn apply_local_downloads(
     downloads: &[DownloadRecord],
     download_dir: &std::path::Path,
 ) {
-    for attachment in attachments.iter_mut() {
-        let record = downloads
-            .iter()
-            .find(|record| record.url == attachment.url || record.url == attachment.download_url)
-            // Signed archive URLs rotate. The file name is stable within one
-            // post, so use it as a fallback when the recorded URL no longer
-            // matches the freshly signed one.
-            .or_else(|| {
-                (!attachment.name.trim().is_empty())
-                    .then(|| {
-                        downloads
-                            .iter()
-                            .find(|record| record.file_name == attachment.name)
-                    })
-                    .flatten()
-            });
-        let Some(record) = record else {
-            continue;
-        };
-        if record.file_path.trim().is_empty() {
-            continue;
+    if downloads.is_empty() {
+        return;
+    }
+    // The database returns completed copies newest first. Two attachments
+    // can have identical filenames, so only compare full resource identities.
+    let mut by_url = HashMap::with_capacity(downloads.len());
+    for record in downloads {
+        if !record.file_path.trim().is_empty() && !record.url.is_empty() {
+            by_url
+                .entry(archive_links::reference(&record.url))
+                .or_insert_with(Vec::new)
+                .push(record);
         }
-        // A completed row can outlive the file (deleted by the user, or an
-        // old iOS container path). Only claim a local path that still exists.
-        let recorded = std::path::Path::new(&record.file_path);
-        let Ok(found) = crate::infra::downloads::checked_download(
-            download_dir,
-            recorded,
-            record.expected_bytes(),
-        ) else {
+    }
+    for attachment in attachments.iter_mut() {
+        let lookup = |url: &str| {
+            let key = archive_links::reference(url);
+            by_url.get(key.as_ref())?.iter().find_map(|record| {
+                let found = crate::infra::downloads::checked_download(
+                    download_dir,
+                    std::path::Path::new(&record.file_path),
+                    record.expected_bytes(),
+                )
+                .ok()?;
+                Some((*record, found))
+            })
+        };
+        let Some((record, found)) = lookup(&attachment.download_url).or_else(|| {
+            if attachment.url == attachment.download_url {
+                None
+            } else {
+                lookup(&attachment.url)
+            }
+        }) else {
             continue;
         };
         let local_path = found.to_string_lossy().to_string();
@@ -278,25 +283,21 @@ impl PostService {
         let post_service = post.service.clone();
         let post_creator = post.user.clone();
         let post_id_value = post.id.clone();
-        let downloads =
-            blocking(move || db.downloads_for_post(&post_service, &post_creator, &post_id_value))
-                .await?;
-        apply_local_downloads(&mut attachments, &downloads, &self.state.download_dir());
-        let creator = {
-            let db = Arc::clone(&self.state.db);
-            let post_service = post.service.clone();
-            let post_creator = post.user.clone();
-            blocking(move || db.get_creator(&post_service, &post_creator))
-                .await?
-                .or_else(|| {
-                    Some(CreatorSummary {
-                        id: post.user.clone(),
-                        name: post.user.clone(),
-                        service: post.service.clone(),
-                        ..Default::default()
-                    })
-                })
-        };
+        let download_dir = self.state.download_dir();
+        let (attachments, creator) = blocking(move || {
+            let downloads = db.downloads_for_post(&post_service, &post_creator, &post_id_value)?;
+            apply_local_downloads(&mut attachments, &downloads, &download_dir);
+            let creator = db
+                .get_creator(&post_service, &post_creator)?
+                .unwrap_or_else(|| CreatorSummary {
+                    id: post_creator.clone(),
+                    name: post_creator,
+                    service: post_service,
+                    ..Default::default()
+                });
+            Ok((attachments, Some(creator)))
+        })
+        .await?;
         Ok(PostDetail {
             post,
             attachments,
@@ -962,6 +963,61 @@ mod tests {
             created_at: 1,
             updated_at: 1,
         }
+    }
+
+    #[test]
+    fn local_downloads_do_not_replace_an_unavailable_file_with_a_namesake() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("clip.mp4");
+        std::fs::write(&file, b"0123456789").unwrap();
+        let mut saved = download("https://mega.nz/file/available");
+        saved.file_path = file.to_string_lossy().into_owned();
+        let mut files = [
+            attachment("https://mega.nz/file/available", false),
+            attachment("https://mega.nz/file/deleted", false),
+        ];
+        for entry in &mut files {
+            entry.name = "clip.mp4".into();
+        }
+        apply_local_downloads(&mut files, &[saved], dir.path());
+        assert!(files[0].local_path.is_some());
+        assert!(files[1].unavailable);
+        assert!(files[1].local_path.is_none());
+    }
+
+    #[test]
+    fn local_downloads_match_rotated_archive_paths_even_when_renamed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("renamed.mp4");
+        std::fs::write(&file, b"0123456789").unwrap();
+        let mut saved = download("https://t1.pawchive.pw/d/hash/clip.mp4?e=1&s=before");
+        saved.file_path = file.to_string_lossy().into_owned();
+        saved.file_name = "renamed.mp4".into();
+        let mut video = attachment(
+            "https://t2.pawchive.pw/v/hash/master.m3u8?s=after&e=2",
+            true,
+        );
+        video.provider = crate::infra::providers::MediaProvider::Pawchive;
+        video.download_url = "https://t2.pawchive.pw/d/hash/clip.mp4?s=after&e=2".into();
+        let mut files = [video];
+        apply_local_downloads(&mut files, &[saved], dir.path());
+        assert_eq!(files[0].local_path.as_deref(), file.to_str());
+        assert!(!files[0].unavailable);
+    }
+
+    #[test]
+    fn local_downloads_try_an_older_complete_copy_if_the_newest_was_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("clip.mp4");
+        std::fs::write(&file, b"0123456789").unwrap();
+        let url = "https://file.pawchive.pw/data/hash/clip.mp4";
+        let mut saved = download(url);
+        saved.file_path = file.to_string_lossy().into_owned();
+        let mut missing = saved.clone();
+        missing.file_path = dir.path().join("gone.mp4").to_string_lossy().into_owned();
+        let mut files = [attachment(url, true)];
+        apply_local_downloads(&mut files, &[missing, saved], dir.path());
+        assert_eq!(files[0].local_path.as_deref(), file.to_str());
     }
 
     #[test]

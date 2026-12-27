@@ -1,3 +1,4 @@
+mod archive;
 mod backup;
 mod creators;
 mod downloads;
@@ -24,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0008_download_indexes.sql"),
     include_str!("../../../migrations/0009_creator_date_order.sql"),
     include_str!("../../../migrations/0010_creator_search.sql"),
+    include_str!("../../../migrations/0011_archive_references.sql"),
 ];
 
 /// Preserve the raw corrupt settings row before the app falls back to defaults.
@@ -102,6 +104,9 @@ impl Db {
         for (index, sql) in MIGRATIONS.iter().enumerate().skip(version) {
             let tx = conn.transaction()?;
             tx.execute_batch(sql)?;
+            if index + 1 == 11 {
+                archive::migrate_references(&tx)?;
+            }
             tx.pragma_update(None, "user_version", (index + 1) as i64)?;
             tx.commit()?;
             tracing::info!(migration = index + 1, "applied database migration");
@@ -293,6 +298,111 @@ mod tests {
             is_favorite: false,
             ever_imported: Some(true),
         }
+    }
+
+    #[test]
+    fn archive_signatures_never_reach_new_playlist_or_download_rows() {
+        let db = Db::open_in_memory().unwrap();
+        let playlist = db.create_playlist("Saved", "").unwrap();
+        let first = "https://t1.pawchive.pw/d/abc/clip.mp4?s=one&e=1";
+        let second = "https://t2.pawchive.pw/d/abc/clip.mp4?e=2&s=two";
+        let cover = "https://t2.pawchive.pw/d/def/cover.jpg?s=cover&e=3";
+        let media = PlaylistItem {
+            service: "patreon".into(),
+            creator_id: "42".into(),
+            post_id: "1".into(),
+            media_kind: "video".into(),
+            media_path: first.into(),
+            media_url: first.into(),
+            thumbnail_url: Some(cover.into()),
+            ..Default::default()
+        };
+        let saved = db.add_playlist_item(playlist.id, &media).unwrap();
+        assert!(!saved.media_url.contains('?'));
+        assert!(!saved.media_path.contains('?'));
+        assert!(saved.thumbnail_url.is_none());
+        let mut record = DownloadRecord {
+            id: "copy".into(),
+            file_name: "clip.mp4".into(),
+            file_path: "/Downloads/clip.mp4".into(),
+            status: "failed".into(),
+            media_kind: "video".into(),
+            service: "patreon".into(),
+            creator_id: "42".into(),
+            post_id: "1".into(),
+            url: second.into(),
+            thumbnail_url: Some(cover.into()),
+            ..Default::default()
+        };
+        db.insert_download(&record).unwrap();
+        assert_eq!(
+            db.download_urls().unwrap(),
+            std::collections::HashSet::from([saved.media_url.clone()])
+        );
+        record.url = first.into();
+        db.reset_download(&record).unwrap();
+        db.update_download("copy", 100, Some(100), "completed", None)
+            .unwrap();
+        let loaded = db.get_download("copy").unwrap().unwrap();
+        assert_eq!(loaded.url, saved.media_url);
+        assert!(loaded.thumbnail_url.is_none());
+        let rows = db.list_playlist_items(playlist.id).unwrap();
+        assert_eq!(rows[0].local_path.as_deref(), Some("/Downloads/clip.mp4"));
+    }
+
+    #[test]
+    fn archive_signatures_migrate_without_losing_order_or_provider_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("archive.sqlite3");
+        let conn = Connection::open(&file).unwrap();
+        for sql in &MIGRATIONS[..10] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "PRAGMA user_version=10;
+            INSERT INTO playlists(id,name,created_at,updated_at) VALUES (1,'Mix',1,1);",
+        )
+        .unwrap();
+        let shared = "https://drive.proton.me/urls/demo?pawchive_node=v~n#key";
+        let other = "https://notpawchive.pw/clip.mp4?e=1&s=public";
+        let previous = "https://t1.pawchive.pw/d/hash/f.mp4?s=old&e=1";
+        let rotated = "https://t1.pawchive.pw/d/hash/f.mp4?s=next&e=2";
+        for (i, url) in [previous, rotated, shared, other].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO playlist_items(playlist_id,media_path,media_url,thumbnail_url,
+                position,added_at,service,creator_id,post_id,media_kind)
+                VALUES(1,?1,?1,?2,?3,1,'patreon','42','1','video')",
+                params![url, previous, i as i64],
+            )
+            .unwrap();
+        }
+        conn.execute("INSERT INTO downloads(id,url,file_path,file_name,status,created_at,updated_at,
+            service, creator_id, post_id,media_kind,thumbnail_url) VALUES('old',?1,'/clip.mp4','clip.mp4',
+            'completed',1,1,'patreon','42','1','video',?1)", [previous]).unwrap();
+        drop(conn);
+        let db = Db::open(&file).unwrap();
+        let items = db.list_playlist_items(1).unwrap();
+        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), [1, 2, 3, 4]);
+        for entry in &items[..2] {
+            assert!(!entry.media_path.contains('?'));
+            assert!(!entry.media_url.contains('?'));
+            assert_eq!(entry.local_path.as_deref(), Some("/clip.mp4"));
+        }
+        assert!(items.iter().all(|i| i.thumbnail_url.is_none()));
+        assert_eq!(items[2].media_url, shared);
+        assert_eq!(items[3].media_url, other);
+        let old = db.get_download("old").unwrap().unwrap();
+        assert!(old.thumbnail_url.is_none());
+        assert_eq!(old.url, items[0].media_url);
+        drop(db);
+        assert_eq!(
+            Db::open(&file)
+                .unwrap()
+                .list_playlist_items(1)
+                .unwrap()
+                .len(),
+            4
+        );
     }
 
     #[test]

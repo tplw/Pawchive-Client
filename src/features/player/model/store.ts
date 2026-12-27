@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type PersistStorage, type StateStorage } from "zustand/middleware";
 import { isPlayableMediaKind } from "./queue";
+import { storedQueueItem } from "./signedMedia";
 import type { QueueItem } from "../../../shared/types";
 
 interface PlayerStore {
@@ -139,13 +140,27 @@ export function trimPlayedQueue(
   return index > 0 ? queue.slice(index) : queue;
 }
 
+function savedQueue(queue: QueueItem[], currentId: string | null): SavedQueue {
+  const remaining = trimPlayedQueue(queue, currentId);
+  const stored = remaining.map(storedQueueItem);
+  return { queue: stored, currentId: remaining[0]?.id === currentId ? stored[0].id : currentId };
+}
+
+function readSavedQueue(value: unknown): SavedQueue {
+  const saved = (value ?? {}) as Partial<SavedQueue>;
+  const queue = Array.isArray(saved.queue) ? saved.queue.filter(isStoredQueueItem) : [];
+  return savedQueue(queue, saved.currentId ?? null);
+}
+
 function savedQueueSelector() {
   let previous: QueueItem[] | undefined;
+  let selected: string | null = null;
   let saved: SavedQueue | undefined;
   return ({ queue, currentId }: PlayerStore) => {
-    if (!saved || queue !== previous || currentId !== saved.currentId) {
+    if (!saved || queue !== previous || currentId !== selected) {
       previous = queue;
-      saved = { queue: trimPlayedQueue(queue, currentId), currentId };
+      selected = currentId;
+      saved = savedQueue(queue, currentId);
     }
     return saved;
   };
@@ -400,23 +415,16 @@ export const usePlayerStore = create<PlayerStore>()(
     {
       name: "pawchive-player",
       storage: queueStorage(),
+      version: 1,
+      // Replace previous signed queue entries on disk during hydration.
+      migrate: readSavedQueue,
       partialize: savedQueueSelector(),
       merge: (persisted, current) => {
-        const saved = (persisted ?? {}) as Partial<PlayerStore>;
-        const savedQueue: unknown[] = Array.isArray(saved.queue)
-          ? saved.queue
-          : [];
-        const queue = trimPlayedQueue(
-          savedQueue.filter(isStoredQueueItem),
-          saved.currentId ?? null,
-        );
-        const currentId = queue.some((entry) => entry.id === saved.currentId)
-          ? saved.currentId ?? null
-          : queue[0]?.id ?? null;
+        const { queue } = readSavedQueue(persisted);
         return {
           ...current,
           queue,
-          currentId,
+          currentId: queue[0]?.id ?? null,
           playing: false,
           expanded: false,
           currentTime: 0,

@@ -1,4 +1,5 @@
 import { isSignedMedia, renewSignedMedia, signedMediaExpiring } from "./signedMedia";
+import { needsArchiveRefresh } from "../../media/model/providers";
 import { takePrepared } from "./useNextMetadata";
 import { rememberDimensions, rememberSize } from "../../media/model/metadata";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -85,7 +86,7 @@ export function useMediaSource({
   setPosition: (current: number, duration: number) => void;
   setDuration: (duration: number) => void;
   setPlaying: (playing: boolean) => void;
-  startTranscode: () => Promise<boolean>;
+  startTranscode: (downloadUrl?: string) => Promise<boolean>;
 }) {
   const toast = useAppStore((state) => state.toast);
   const settings = useAppStore((state) => state.settings);
@@ -155,8 +156,8 @@ export function useMediaSource({
 
     };
 
-    const refreshSigned = !item.localPath && !item.offlineOnly && item.postId && item.creatorId &&
-      (retrying ? isSignedMedia(item.url) : signedMediaExpiring(item.url));
+    const refreshSigned = needsArchiveRefresh(item.url) || needsArchiveRefresh(item.downloadUrl) ||
+      (item.postId && item.creatorId && (retrying ? isSignedMedia(item.url) : signedMediaExpiring(item.url)));
     const loadRemote = () => {
       if (item.offlineOnly) {
         setPlaying(false);
@@ -410,7 +411,7 @@ export function useMediaSource({
       // Keep the position like the provider and proxy fallbacks do, so the
       // transcoded source resumes where playback failed.
       rememberPosition();
-      void startTranscode().then((attempted) => {
+      void startTranscode(renewed.current?.downloadUrl || renewed.current?.url).then((attempted) => {
         // A transcode was already attempted for this item and its output
         // failed the same way. Surface the error instead of leaving an
         // endless loading spinner with no retry.

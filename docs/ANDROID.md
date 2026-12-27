@@ -231,6 +231,10 @@ keystore copies and the recovery password in separate, backed-up locations.
 
 ## Known limitations
 
+- Android MediaPlayer supplies whole percentages for the buffer indicator.
+  The old estimate is cleared on each seek. The calculation and download
+  service state can be tested with `./gradlew :app:testArm64DebugUnitTest`
+  in `src-tauri/gen/android` after the first arm64 debug build.
 - Local release APKs need signing before installation.
 - App-specific downloads are removed when the app is uninstalled and are not
   exposed through the system Files app on all devices.

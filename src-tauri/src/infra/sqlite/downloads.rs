@@ -1,4 +1,5 @@
 use super::{map_download, Db};
+use crate::infra::archive_links;
 use crate::shared::error::AppResult;
 use crate::shared::models::{now_ts, BlockedCreator, DownloadFilter, DownloadRecord};
 use rusqlite::{params, OptionalExtension};
@@ -28,7 +29,7 @@ impl Db {
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                 params![
                     record.id,
-                    record.url,
+                    archive_links::reference(&record.url).as_ref(),
                     record.file_path,
                     record.file_name,
                     record.media_kind,
@@ -38,7 +39,7 @@ impl Db {
                     record.creator_id,
                     record.post_id,
                     record.playlist_id,
-                    record.thumbnail_url,
+                    archive_links::artwork(record.thumbnail_url.as_deref()),
                     record.total_bytes,
                     record.downloaded_bytes,
                     record.status,
@@ -93,10 +94,10 @@ impl Db {
                      OR (status='completed' AND file_path=?7))",
                 params![
                     record.id,
-                    record.url,
+                    archive_links::reference(&record.url).as_ref(),
                     record.file_path,
                     record.file_name,
-                    record.thumbnail_url,
+                    archive_links::artwork(record.thumbnail_url.as_deref()),
                     now_ts(),
                     damaged_path
                 ],

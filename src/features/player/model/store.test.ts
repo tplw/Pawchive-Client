@@ -133,6 +133,49 @@ describe("player queue", () => {
     setItem.mockRestore();
   });
 
+  it("keeps signed archive links in the running player only", async () => {
+    const clip = {
+      ...item("signed", "video"),
+      url: "https://t1.pawchive.pw/v/clip/master.m3u8?s=stream-secret&e=1900000000",
+      downloadUrl: "https://t1.pawchive.pw/d/clip/video.mp4?e=1900000000&s=download-secret",
+      artwork: "https://t1.pawchive.pw/d/clip/cover.jpg?e=1900000000&s=cover-secret",
+    };
+    const cloud = { ...item("folder"), url: "https://drive.proton.me/urls/share?pawchive_node=volume~file#key" };
+    const other = { ...item("other"), url: "https://notpawchive.pw/movie?s=track&e=episode" };
+    usePlayerStore.getState().playItems([clip, cloud, other]);
+    const raw = window.localStorage.getItem("pawchive-player")!;
+    expect(raw).not.toContain("-secret");
+    expect(raw).not.toContain("1900000000");
+    expect(usePlayerStore.getState().queue[0]).toEqual(clip);
+    await usePlayerStore.persist.rehydrate();
+    const { currentId, queue, playing } = usePlayerStore.getState();
+    expect(currentId).toBe(clip.id);
+    expect(playing).toBe(false);
+    expect(queue[0]).toMatchObject({ artwork: null, filePath: clip.filePath });
+    expect(queue.slice(1)).toEqual([cloud, other]);
+  });
+
+  it("rewrites old queues without leaking signed URLs in file names, ids or paths", async () => {
+    const url = "https://t1.pawchive.pw/d/clip/video.mp4?e=1800000000&s=old-secret";
+    const clip = {
+      ...item("old", "video"), id: "patreon:1:2:" + url, url, filePath: url,
+      fileName: url.split("/").pop()!, localPath: "/Downloads/video.mp4", offlineOnly: true,
+    };
+    window.localStorage.setItem("pawchive-player", JSON.stringify({
+      version: 0, state: { queue: [item("played"), clip, item("next")], currentId: clip.id },
+    }));
+    await usePlayerStore.persist.rehydrate();
+    const { queue, currentId } = usePlayerStore.getState();
+    expect(window.localStorage.getItem("pawchive-player")).not.toContain("old-secret");
+    expect(queue).toHaveLength(2);
+    expect(currentId).toBe(queue[0].id);
+    expect(queue[0]).toMatchObject({
+      fileName: "video.mp4", localPath: clip.localPath, offlineOnly: true,
+      filePath: "https://t1.pawchive.pw/d/clip/video.mp4",
+    });
+    expect(JSON.stringify(queue)).not.toContain("old-secret");
+  });
+
   it("emits seek events and clamps to the duration", () => {
     const listener = vi.fn();
     window.addEventListener("pawchive:seek", listener);

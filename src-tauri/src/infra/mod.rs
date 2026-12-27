@@ -1,3 +1,4 @@
+pub(crate) mod archive_links;
 pub(crate) mod downloads;
 pub(crate) mod files;
 pub(crate) mod local_http;

@@ -2,6 +2,7 @@ use super::paths::remove_if_inside;
 use super::resume;
 use super::{fresh_resolved, ResolvedDownload, ResolvedSource};
 use crate::app::state::AppState;
+use crate::infra::archive_links;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{now_ts, DownloadRecord};
 use crate::shared::task::blocking;
@@ -448,6 +449,30 @@ pub(super) async fn fetch_with_retry(
     prior: Option<&resume::Partial>,
 ) -> AppResult<reqwest::Response> {
     let mut attempt = 0u32;
+    let key = archive_links::reference(&record.url);
+    let renew = |refresh| async move {
+        let origin = archive_links::Origin {
+            service: record.service.clone(),
+            creator: record.creator_id.clone(),
+            post: record.post_id.clone(),
+            kind: record.media_kind.clone(),
+        };
+        archive_links::renew(
+            state,
+            &archive_links::reference(&record.url),
+            &origin,
+            refresh,
+            Some(token),
+        )
+        .await
+        .map(|file| file.download_url)
+    };
+    let mut url = if archive_links::is_reference(&record.url) {
+        renew(false).await?
+    } else {
+        record.url.clone()
+    };
+    let mut refreshed = false;
     loop {
         // DDoS Guard on the file host rate-limits bursts. Space requests out and
         // retry 429/5xx responses instead of surfacing a failed download.
@@ -464,7 +489,7 @@ pub(super) async fn fetch_with_retry(
                 Duration::from_secs(120),
                 resume::request(state
                     .http
-                    .get(&record.url)
+                    .get(&url)
                     .header(reqwest::header::REFERER, "https://pawchive.pw/")
                     .header(reqwest::header::ACCEPT, "*/*")
                     // Mirror a normal media player's streaming request. Some CDNs
@@ -483,6 +508,17 @@ pub(super) async fn fetch_with_retry(
             || (prior.is_some() && status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE)
         {
             return Ok(response);
+        }
+        // A signed link can expire in the queue or during a long pause.
+        // Preserve the partial file's If-Range check on the renewed resource.
+        if !refreshed
+            && archive_links::is_reference(&key)
+            && matches!(status.as_u16(), 401 | 403 | 404 | 410)
+        {
+            drop(response);
+            refreshed = true;
+            url = renew(true).await?;
+            continue;
         }
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
             if attempt >= 5 {
