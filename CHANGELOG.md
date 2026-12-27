@@ -19,6 +19,10 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Resume a comic from its cover with the last page, zoom and position. Choosing a different thumbnail opens that page directly.
+- Match image preloading to reading speed, share pending requests across page turns and release distant pages during long sessions.
+- Reduce time and memory used to move between posts in large feeds.
+
 - Choose a playback engine per file in Automatic. Remember successful WebView fallbacks after a native video fails to show frames.
 - Reduce background playback checks and video redraws. Prepare the next cloud video when WebView has fully buffered the current one.
 
@@ -43,6 +47,8 @@ project follows [Semantic Versioning](https://semver.org/).
 - Reuse recent byte ranges during seeks and give playback more bandwidth when the buffer is low.
 
 ### Fixed
+
+- Prevent brief image and title mismatches on a page turn. Skip thumbnail links that would request the original twice or open a cloud sharing page.
 
 - Recover interrupted cloud playback after the connection returns. Pausing or changing the current video prevents an automatic restart of the old stream.
 - Reopen queued media, playlist previews and downloads after a temporary Pawchive link expires. Renew the matching attachment and keep the temporary signature out of saved links.

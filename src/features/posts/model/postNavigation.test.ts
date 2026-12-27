@@ -3,6 +3,7 @@ import type { PostSummary } from "../../../shared/types";
 import {
   activeFeedHasMore,
   clearPostFeeds,
+  comicWindow,
   neighborForPost,
   nextPostsInActiveFeed,
   postMayHaveImages,
@@ -22,6 +23,38 @@ function post(id: string): PostSummary {
 
 describe("filtered post navigation", () => {
   beforeEach(() => clearPostFeeds());
+
+  it("releases distant comic pages at whole-post boundaries in either direction", () => {
+    const groups = Array.from({ length: 1500 }, (_, i) => ({
+      service: "fanbox", creatorId: "a", postId: String(i),
+    }));
+    const pages = groups.flatMap(entry => Array.from({ length: 7 }, () => entry));
+    for (const index of [0, 94, 5000, pages.length - 1]) {
+      const { start, end } = comicWindow(pages, index);
+      expect(start).toBeLessThanOrEqual(index);
+      expect(end).toBeGreaterThan(index);
+      expect(end - start).toBeLessThan(300);
+      expect(start % 7).toBe(0);
+      expect(end % 7).toBe(0);
+      expect(pages.slice(start, end)[index - start]).toBe(pages[index]);
+    }
+    const singlePost = new Array(1000).fill(groups[0]);
+    expect(comicWindow(singlePost, 732)).toEqual({ start: 0, end: 1000 });
+  });
+
+  it("requests bounded windows in feed order and forgets positions after a filter change", () => {
+    const all = Array.from({ length: 100_001 }, (_, i) => post(String(i)));
+    const mid = { service: "patreon", creatorId: "creator", postId: "50000" };
+    rememberActivePostFeed(all, true);
+    expect(nextPostsInActiveFeed(mid, 8).length).toBe(8);
+    expect(previousPostsInActiveFeed(mid, 8).length).toBe(8);
+    expect(previousPostsInActiveFeed(mid, 2)).toEqual(all.slice(49998, 50000));
+    expect(nextPostsInActiveFeed(mid, 2)).toEqual(all.slice(50001, 50003));
+    expect(nextPostsInActiveFeed({ ...mid, postId: "100000" }, 8)).toEqual([]);
+    rememberActivePostFeed([all[50000], all[3]], false);
+    expect(nextPostsInActiveFeed(mid, 8)).toEqual([all[3]]);
+    expect(previousPostsInActiveFeed(mid, 8)).toEqual([]);
+  });
 
   it("skips posts hidden by the creator feed", () => {
     rememberPostFeed({

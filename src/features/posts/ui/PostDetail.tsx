@@ -1,3 +1,4 @@
+import { comicKey, resumeComicIndex } from "../../media/model/readingPosition";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -48,6 +49,8 @@ import { PostDiscussion } from "./PostDiscussion";
 import {
   activeFeedHasMore,
   neighborForPost,
+  type ComicAnchor,
+  comicWindow,
   nextPostsInActiveFeed,
   postMayHaveImages,
   previousPostsInActiveFeed,
@@ -61,8 +64,6 @@ import type { Attachment, PlaylistItemInput } from "../../../shared/types";
 // Sticky for the session: once comic mode is enabled it stays on while the
 // user moves between posts.
 let savedComicMode = false;
-
-type ComicAnchor = { service: string; creatorId: string; postId: string };
 
 export function PostDetailPage({
   service,
@@ -110,6 +111,7 @@ function PostDetailContent({
   const comicAutoEnable = useAppStore(
     (state) => state.settings.comicAutoEnable,
   );
+  const resumeReading = useAppStore(state => state.settings.resumePlayback);
   const previousRoute = useAppStore((state) => state.previousRoute);
   const enqueue = usePlayerStore((state) => state.enqueue);
   const { startDownload, downloadPost: startPostDownload } =
@@ -130,7 +132,6 @@ function PostDetailContent({
     comicRequest.current += 1;
     comicController.current?.abort();
   }, []);
-  const comicAnchor = useRef<ComicAnchor>({ service, creatorId, postId });
   const comicScanAnchor = useRef<ComicAnchor>({ service, creatorId, postId });
   const comicPreviousScanAnchor = useRef<ComicAnchor>({
     service,
@@ -403,9 +404,9 @@ function PostDetailContent({
     : null;
 
   const hasNextComicPost =
-    nextPostsInActiveFeed({ service, creatorId, postId }).length > 0;
+    nextPostsInActiveFeed({ service, creatorId, postId }, 1).length > 0;
   const hasPreviousComicPost =
-    previousPostsInActiveFeed({ service, creatorId, postId }).length > 0;
+    previousPostsInActiveFeed({ service, creatorId, postId }, 1).length > 0;
   const comicContext =
     Boolean(detail) &&
     (previousRoute?.name === "discover" ||
@@ -415,17 +416,19 @@ function PostDetailContent({
 
   const openImage = (index: number) => {
     const anchor = { service, creatorId, postId };
-    comicAnchor.current = anchor;
     comicScanAnchor.current = anchor;
     comicPreviousScanAnchor.current = anchor;
-    comicImageAnchors.current = images.map(() => anchor);
+    const pages = availableImages(images);
+    const selected = pages.indexOf(images[index]);
+    if (selected < 0) return;
+    comicImageAnchors.current = pages.map(() => anchor);
     comicPrefetchKey.current = null;
     setComicDirection("next");
-    if (autoComicModeForCreator(service, creatorId, comicAutoEnable)) {
-      setComicMode(true);
-    }
-    setViewerImages(images);
-    setViewerIndex(index);
+    const automatic = autoComicModeForCreator(service, creatorId, comicAutoEnable);
+    if (automatic) setComicMode(true);
+    const resume = !selected && resumeReading && comicContext && (comicMode || automatic);
+    setViewerImages(pages);
+    setViewerIndex(resume ? resumeComicIndex(comicKey(anchor), pages) : selected);
   };
 
   const changeViewerIndex = useCallback(
@@ -434,8 +437,6 @@ function PostDetailContent({
         setComicDirection(next > viewerIndex ? "next" : "previous");
       }
       setViewerIndex(next);
-      const anchor = comicImageAnchors.current[next];
-      if (anchor) comicAnchor.current = anchor;
     },
     [viewerIndex],
   );
@@ -445,7 +446,6 @@ function PostDetailContent({
     comicRequest.current += 1;
     comicBusy.current = false;
     const anchor = { service, creatorId, postId };
-    comicAnchor.current = anchor;
     comicScanAnchor.current = anchor;
     comicPreviousScanAnchor.current = anchor;
     comicImageAnchors.current = [];
@@ -460,20 +460,7 @@ function PostDetailContent({
   const loadNextComicPost = useCallback(async (advance = true, notify = true) => {
     if (advance) setComicDirection("next");
     if (comicBusy.current || !detail) return;
-    const candidates = nextPostsInActiveFeed(comicScanAnchor.current);
-    if (candidates.length === 0) {
-      if (notify) {
-        toast(
-          "info",
-          "End of loaded feed",
-          activeFeedHasMore()
-            ? "Scroll the feed to load more posts."
-            : "No later posts in this feed.",
-        );
-      }
-      return;
-    }
-    const batch = candidates.slice(0, 8);
+    const batch = nextPostsInActiveFeed(comicScanAnchor.current, 8);
     if (batch.length === 0) {
       if (notify) {
         toast(
@@ -528,7 +515,6 @@ function PostDetailContent({
             setViewerImages((current) => [...current, ...imagesToAppend]);
             if (advance) {
               setViewerIndex(startIndex);
-              comicAnchor.current = anchor;
               comicPrefetchKey.current = null;
             }
             return;
@@ -570,10 +556,8 @@ function PostDetailContent({
     async (advance = true, notify = true) => {
       if (advance) setComicDirection("previous");
       if (comicBusy.current || !detail) return;
-      const candidates = previousPostsInActiveFeed(
-        comicPreviousScanAnchor.current,
-      );
-      if (candidates.length === 0) {
+      const batch = previousPostsInActiveFeed(comicPreviousScanAnchor.current, 8);
+      if (batch.length === 0) {
         if (notify) {
           toast(
             "info",
@@ -583,7 +567,6 @@ function PostDetailContent({
         }
         return;
       }
-      const batch = candidates.slice(-8);
       const request = ++comicRequest.current;
       const controller = new AbortController();
       comicController.current = controller;
@@ -624,7 +607,6 @@ function PostDetailContent({
               comicPreviousScanAnchor.current = anchor;
               setViewerImages((current) => [...imagesToShow, ...current]);
               if (advance) {
-                comicAnchor.current = anchor;
                 comicPrefetchKey.current = null;
                 setViewerIndex(imagesToShow.length - 1);
               } else {
@@ -664,14 +646,26 @@ function PostDetailContent({
   );
 
   useEffect(() => {
-    if (!comicContext || !comicMode || comicPrefetchCount <= 0) return;
-    if (viewerIndex === null) return;
+    if (!comicContext || !comicMode || viewerIndex === null || comicBusy.current) return;
+    const pages = comicImageAnchors.current;
+    const { start, end } = comicWindow(pages, viewerIndex);
+    if (start > 0 || end < pages.length) {
+      if (start > 0) comicPreviousScanAnchor.current = pages[start];
+      if (end < pages.length) comicScanAnchor.current = pages[end - 1];
+      comicImageAnchors.current = pages.slice(start, end);
+      comicPrefetchKey.current = null;
+      setViewerImages(current => current.slice(start, end));
+      setViewerIndex(viewerIndex - start);
+      return;
+    }
+    if (comicPrefetchCount <= 0 || document.hidden || navigator.onLine === false ||
+        (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
     const key = `${comicDirection}:${viewerIndex}:${viewerImages.length}`;
     if (comicPrefetchKey.current === key) return;
     if (comicDirection === "previous") {
       if (viewerIndex > 1) return;
       if (
-        previousPostsInActiveFeed(comicPreviousScanAnchor.current).length === 0
+        previousPostsInActiveFeed(comicPreviousScanAnchor.current, 1).length === 0
       ) {
         return;
       }
@@ -680,7 +674,7 @@ function PostDetailContent({
       return;
     }
     if (viewerIndex < viewerImages.length - 2) return;
-    if (nextPostsInActiveFeed(comicScanAnchor.current).length === 0) return;
+    if (nextPostsInActiveFeed(comicScanAnchor.current, 1).length === 0) return;
     comicPrefetchKey.current = key;
     void loadNextComicPost(false, false);
   }, [
@@ -962,6 +956,8 @@ function PostDetailContent({
           index={viewerIndex}
           onIndexChange={changeViewerIndex}
           onClose={closeViewer}
+          readingPost={resumeReading && comicMode && comicContext && comicImageAnchors.current[viewerIndex]
+            ? comicKey(comicImageAnchors.current[viewerIndex]) : undefined}
           comicMode={comicMode && comicContext}
           onToggleComicMode={
             comicContext ? () => setComicMode(!comicMode) : undefined

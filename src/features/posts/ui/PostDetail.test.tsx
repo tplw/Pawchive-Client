@@ -316,6 +316,57 @@ describe("post detail", () => {
     ).toBeInTheDocument();
   });
 
+  it("resumes the last comic page and viewport from the cover but honors explicit selections", async () => {
+    const anchor = { service: "fanbox", creatorId: "7", postId: "99" };
+    const detail = await api.getPost(anchor);
+    const attachments = ["cover", "second", "last"].map((name) => ({
+      ...detail.attachments[0], name, path: "/aa/pages/" + name,
+      url: "https://file.pawchive.pw/data/" + name + "?s=sensitive",
+    }));
+    const posts = ["99", "100"].map(id => ({ id, service: "fanbox", user: "7" }) as PostSummary);
+    rememberPostFeed({ ...anchor, visible: posts, all: posts, hasMore: false });
+    useAppStore.setState({
+      previousRoute: { name: "discover" }, route: { name: "post", ...anchor },
+      settings: { ...DEFAULT_SETTINGS, comicAutoEnable: true, resumePlayback: true },
+    });
+    vi.stubGlobal("XMLHttpRequest", class {
+      open() { throw Error("use image element"); }
+      abort() {}
+    });
+    vi.mocked(api.getPost).mockResolvedValue({ ...detail, attachments });
+    const open = async (name: string) => {
+      fireEvent.click((await screen.findByText(name)).closest("button")!);
+      return screen.findByRole("dialog", { name: "Image viewer" });
+    };
+    let view = wrapper(<PostDetailPage {...anchor} />);
+    try {
+      const dialog = await open("cover");
+      fireEvent.keyDown(window, { key: "ArrowRight" });
+      const second = within(dialog).getByAltText("second");
+      fireEvent.load(second);
+      fireEvent.keyDown(window, { key: "+" });
+      fireEvent.wheel(dialog, { deltaY: 36, deltaX: -9 });
+      expect(second.style.transform).toBe("translate3d(9px, -36px, 0) scale(1.25)");
+      fireEvent.click(within(dialog).getByLabelText("Close viewer"));
+      view.unmount();
+      vi.mocked(api.getPost).mockResolvedValue({
+        ...detail, attachments: [attachments[0], attachments[2], attachments[1]],
+      });
+      view = wrapper(<PostDetailPage {...anchor} />);
+      const reopened = await open("cover");
+      expect(within(reopened).getByAltText("second").style.transform).toBe(second.style.transform);
+      expect(localStorage.getItem("pawchive-comic-positions")).not.toMatch(/sensitive|second|https|aa\/pages/);
+      fireEvent.click(within(reopened).getByLabelText("Close viewer"));
+      expect(within(await open("last")).getByAltText("last").style.transform).toContain("scale(1)");
+    } finally {
+      view.unmount();
+      vi.unstubAllGlobals();
+      clearPostFeeds();
+      localStorage.removeItem("pawchive-comic-positions");
+      act(() => useAppStore.setState({ settings: DEFAULT_SETTINGS, previousRoute: null }));
+    }
+  });
+
   it("starts comic mode from a per-creator override", async () => {
     saveCreatorFilter("fanbox", "7", {
       audioOnly: false,

@@ -1,3 +1,4 @@
+import { newRequestId } from "./lib/requestId";
 import { clearArtwork } from "./lib/artworkCache";
 import { invoke } from "@tauri-apps/api/core";
 import type {
@@ -59,13 +60,6 @@ function rememberLocalMediaUrl(path: string, pending: Promise<string>) {
 /** Drop cached loopback URLs after the media server rebinds on a new port. */
 export function clearLocalMediaUrlCache(): void {
   localMediaUrls.clear();
-}
-
-function newRequestId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 /**

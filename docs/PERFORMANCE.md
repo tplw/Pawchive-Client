@@ -318,6 +318,34 @@ The player relies on the system webview's media engine for the actual request.
 - With a long player queue, position changes should cause zero queue encodings.
   Move to the next track and verify that saved history starts at that track.
 
+## Checking long feeds and comic reading
+
+With Node 22.12 or later, run
+`node --expose-gc --experimental-strip-types scripts/benchmark-posts.mjs`.
+The fixture opens a feed of 100,001 posts, runs 500 navigation lookups
+and changes creators. Across three local runs, median lookup time fell
+from 764 ms to 3.2 ms. The old code copied 50 million post references.
+The bounded eight-post batches copy 8,000. Heap retained after switching
+feeds fell from 26.7 to 3.1 MiB. These are model measurements and exclude
+network and layout. The script checks the batch sizes, a 350 ms time
+budget and a 12 MiB history budget when explicit GC is available.
+
+For a real-browser test, make Playwright with WebKit and Chromium available
+to Node as an optional developer tool and run
+`node scripts/test-comic-viewer.mjs` with OpenSSL on the path. The fixture
+runs on loopback with a temporary in-memory certificate. It checks a slow
+transfer, rapid page changes and an original used as its own thumbnail.
+Each engine should request seven distinct images exactly once in both
+cacheable and no-store cases.
+
+The configured comic preload count is a ceiling. Two preloads can run
+at once. Slow reading or a slow network limits the window to one page.
+Hidden viewers and data saving disable speculative requests. Known images
+above 12 megapixels or 12 MiB on mobile and 24 megapixels or 24 MiB on
+desktop wait until opened and use the thumbnail as the blurred backdrop
+when possible. The reader releases distant whole posts after 128 pages
+in either direction. A single large post stays intact.
+
 ## Reproducing the cloud playback checks
 
 From `src-tauri`, run `cargo test --lib benchmark_cloud -- --ignored --nocapture`.

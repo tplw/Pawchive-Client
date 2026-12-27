@@ -79,6 +79,36 @@ describe("image viewer source", () => {
     localMediaUrl.mockRestore();
   });
 
+  it.each([image.url, "https://drive.google.com/file/d/preview"])(
+    "does not issue a second request through a placeholder pointing to %s", thumbnailUrl => {
+      const get = vi.fn();
+      vi.stubGlobal("XMLHttpRequest", class {
+        open = get;
+        send() {}
+        abort() {}
+      });
+      const { result } = renderHook(() =>
+        useImageViewerSource({ image: { ...image, thumbnailUrl }, cacheMedia: false }));
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(result.current.displaySrc).toBeNull();
+    },
+  );
+
+  it("never renders the previous page under the next image name", () => {
+    markImagePrefetched(image.url);
+    const next = { ...image, url: image.url + "?page=2" };
+    markImagePrefetched(next.url);
+    const frames: (string | null)[] = [];
+    const view = renderHook((page: Attachment) => {
+      const result = useImageViewerSource({ image: page, cacheMedia: false });
+      if (page === next) frames.push(result.displaySrc);
+      return result;
+    }, { initialProps: image });
+    view.rerender(next);
+    expect(frames).not.toContain(image.url);
+    expect(view.result.current.displaySrc).toBe(next.url);
+  });
+
   it("opens a prefetched image at full resolution without the thumbnail", () => {
     markImagePrefetched(image.url);
     const fetchMock = vi.fn();

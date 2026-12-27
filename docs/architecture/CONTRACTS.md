@@ -252,6 +252,11 @@ these previews too.
   Items before the current item are dropped when saving and hydrating.
   Storage version 1 migrates signed Pawchive media URLs to the reference
   below and updates the selected id when it contains the old URL.
+- `localStorage["pawchive-comic-positions"]` stores up to 64 recent reading
+  positions with numeric post and page tags, zoom, and viewport-relative pan.
+  The tags are lookup hints only. They contain no URL, title or raw path.
+  Opening a cover in comic mode can resume when resume playback is enabled.
+  Explicit non-cover selections take priority and unavailable pages are skipped.
 - `localStorage["pawchive-engine-hint:<engine>:<provider>:<kind>:<format>"]`
   stores a seven-day WebView preference as a numeric expiry in milliseconds.
   Components are known labels only. File identities stay in a bounded

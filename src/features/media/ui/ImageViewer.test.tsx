@@ -209,8 +209,8 @@ describe("image viewer comic mode", () => {
       );
     });
 
-    expect(api.cacheMedia).toHaveBeenCalledWith("https://example.com/two.jpg");
-    expect(api.cacheMedia).toHaveBeenCalledWith("https://example.com/three.jpg");
+    expect(api.cacheMedia).toHaveBeenCalledWith("https://example.com/two.jpg", expect.any(String));
+    expect(api.cacheMedia).toHaveBeenCalledWith("https://example.com/three.jpg", expect.any(String));
   });
 
   it("advances to the next post when the last image is reached", () => {

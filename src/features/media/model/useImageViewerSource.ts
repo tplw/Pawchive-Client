@@ -1,15 +1,17 @@
+import { newRequestId } from "../../../shared/lib/requestId";
 import { useMediaLease } from "../../../shared/lib/useMediaLease";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Attachment } from "../../../shared/types";
 import { api } from "../../../shared/api";
 import { withProviderPassword } from "../../../shared/lib/providerPasswords";
-import { isMegaFileUrl, needsArchiveRefresh, needsImageResolution, providerForUrl } from "./providers";
+import { isMegaFileUrl, needsImageResolution, providerForUrl } from "./providers";
 import {
   cachedImagePrefetched,
   forgetCachedImage,
   isImagePrefetched,
-  pendingCachedImagePrefetch,
+  takeImagePrefetch,
+  forgetImagePrefetched,
 } from "./imagePrefetch";
 
 async function resolveImage(url: string, signal: AbortSignal) {
@@ -31,15 +33,25 @@ export function useImageViewerSource({
   cacheMedia: boolean;
   offlineOnly?: boolean;
 }) {
-  const [displaySrc, setDisplaySrc] = useState<string | null>(null);
-  useMediaLease(displaySrc);
   const [progress, setProgress] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const triedDirect = useRef(false);
   const waitingForOriginal = useRef(false);
   const imageUrl = offlineOnly ? undefined : image?.url;
-  const thumbnailUrl = offlineOnly || needsArchiveRefresh(image?.thumbnailUrl) ? undefined : image?.thumbnailUrl;
+  const thumbnailUrl = !offlineOnly && image?.thumbnailUrl && image.thumbnailUrl !== imageUrl &&
+    !needsImageResolution(image.thumbnailUrl) ? image.thumbnailUrl : undefined;
   const localPath = image?.localPath;
+  // A page switch renders before the old request is cleaned up. Never
+  // present that image or its transfer progress under the new page name.
+  const key = localPath || imageUrl;
+  const [source, setSource] = useState<{ key?: string; src: string | null }>();
+  const setDisplaySrc = useCallback((src: string | null) => setSource({ key, src }), [key]);
+  const current = source && source.key === key;
+  const ready = !current && !localPath && imageUrl
+    ? cacheMedia ? cachedImagePrefetched(imageUrl) : isImagePrefetched(imageUrl) ? imageUrl : null
+    : null;
+  const displaySrc = current ? source.src : ready ?? thumbnailUrl ?? null;
+  useMediaLease(displaySrc);
 
   useEffect(() => {
     if (imageUrl && displaySrc) {
@@ -73,7 +85,12 @@ export function useImageViewerSource({
         });
       return () => controller.abort();
     }
-    if (!imageUrl) return;
+    if (!imageUrl) {
+      setDisplaySrc(null);
+      setFailed(true);
+      setProgress(null);
+      return;
+    }
     // A completed media-cache prefetch already has a loopback URL. Use it
     // directly so enabling "cache viewed media" does not reintroduce the
     // thumbnail and fetch animation.
@@ -173,37 +190,36 @@ export function useImageViewerSource({
 
     let unlisten: (() => void) | undefined;
     let cacheRequestId: string | null = null;
-    if (
+    const pending = takeImagePrefetch(imageUrl, cacheMedia);
+    if (pending && !cacheMedia) {
+      void pending.promise.then(
+        src => display(src, true),
+        () => { if (!cancelled) void loadFromNetwork(); },
+      );
+    } else if (
       cacheMedia &&
       imageUrl.startsWith("https://") &&
       !isMegaFileUrl(imageUrl) && providerForUrl(imageUrl) !== "proton"
     ) {
-      const pending = pendingCachedImagePrefetch(imageUrl);
-      const requestId = pending ? undefined : (
-        typeof crypto !== "undefined" && "randomUUID" in crypto
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(36).slice(2)}`
-      );
-      cacheRequestId = requestId ?? null;
+      const requestId = pending ? pending.requestId : newRequestId();
+      if (!pending && requestId) cacheRequestId = requestId;
       void listen<{
         requestId?: string | null;
         url: string;
         downloaded: number;
         total?: number | null;
       }>("media-cache://progress", ({payload}) => {
-        if (pending ? payload.url !== imageUrl || payload.requestId != null : payload.requestId !== requestId) return;
+        if (requestId ? payload.requestId !== requestId : payload.url !== imageUrl || payload.requestId != null) return;
         report(payload.downloaded, payload.total);
       }).then((fn) => {
         if (cancelled) fn();
         else unlisten = fn;
       }).catch(() => undefined);
-      // A comic prefetch belongs to the reader, so only cancel requests
-      // started here when the current page changes.
-      void (pending ?? api.cacheMedia(imageUrl, requestId))
+      void (pending?.promise ?? api.cacheMedia(imageUrl, requestId))
         .then(url => display(url, true))
         .catch(() => {
           if (!cancelled) void loadFromNetwork(true);
-        });
+        }).finally(() => { cacheRequestId = null; });
     } else {
       void loadFromNetwork();
     }
@@ -213,6 +229,7 @@ export function useImageViewerSource({
       controller.abort();
       window.clearTimeout(fetching);
       window.clearTimeout(hide);
+      pending?.release();
       transfer?.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       unlisten?.();
@@ -220,13 +237,14 @@ export function useImageViewerSource({
         void api.cancelRequest(cacheRequestId).catch(() => undefined);
       }
     };
-  }, [cacheMedia, imageUrl, localPath, thumbnailUrl]);
+  }, [cacheMedia, imageUrl, localPath, thumbnailUrl, setDisplaySrc]);
 
   const handleImageError = useCallback(() => {
     if (waitingForOriginal.current && displaySrc === thumbnailUrl) {
       setDisplaySrc(null);
       return;
     }
+    if (imageUrl && imageUrl === displaySrc) forgetImagePrefetched(imageUrl);
     if (imageUrl && !needsImageResolution(imageUrl) && displaySrc !== imageUrl && !triedDirect.current) {
       triedDirect.current = true;
       setDisplaySrc(imageUrl);
@@ -238,12 +256,12 @@ export function useImageViewerSource({
       return;
     }
     setFailed(true);
-  }, [displaySrc, imageUrl, thumbnailUrl]);
+  }, [displaySrc, imageUrl, thumbnailUrl, setDisplaySrc]);
 
   return {
-    displaySrc,
-    progress,
-    failed,
+    displaySrc, thumbnailUrl,
+    progress: current ? progress : null,
+    failed: Boolean(current && failed),
     handleImageError,
   };
 }

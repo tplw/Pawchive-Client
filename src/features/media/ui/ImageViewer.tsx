@@ -1,3 +1,4 @@
+import { useReadingPosition } from "../model/readingPosition";
 import {
   BookOpen,
   ChevronLeft,
@@ -9,7 +10,6 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api } from "../../../shared/api";
 import { cn } from "../../../shared/lib/format";
 import { useFullscreen } from "../../../shared/lib/useFullscreen";
 import { useIsLandscape } from "../../../shared/lib/orientation";
@@ -17,15 +17,9 @@ import { isMobile } from "../../../shared/lib/platform";
 import { useAppStore } from "../../../app/store";
 import type { Attachment } from "../../../shared/types";
 import { IconButton, lockBodyScroll, unlockBodyScroll } from "../../../shared/ui";
-import { needsArchiveRefresh, needsMediaResolution } from "../model/providers";
-import {
-  cachedImagePrefetched,
-  forgetImagePrefetched,
-  isImagePrefetched,
-  markImagePrefetched,
-  pendingCachedImagePrefetch,
-  trackCachedImagePrefetch,
-} from "../model/imagePrefetch";
+import { cachedImagePrefetched, isImagePrefetched, markImagePrefetched } from "../model/imagePrefetch";
+import { oversizedImage, useComicPrefetch } from "../model/useComicPrefetch";
+import { rememberDimensions } from "../model/metadata";
 import { useImageViewerSource } from "../model/useImageViewerSource";
 import { useImageViewerGestures } from "../model/useImageViewerGestures";
 import { useImageViewerKeyboard } from "../model/useImageViewerKeyboard";
@@ -36,6 +30,7 @@ export function ImageViewer({
   index,
   onIndexChange,
   onClose,
+  readingPost,
   offlineOnly = false,
   comicMode = false,
   onToggleComicMode,
@@ -50,6 +45,7 @@ export function ImageViewer({
   index: number;
   onIndexChange: (index: number) => void;
   onClose: () => void;
+  readingPost?: number;
   offlineOnly?: boolean;
   comicMode?: boolean;
   onToggleComicMode?: () => void;
@@ -60,15 +56,13 @@ export function ImageViewer({
   prefetchCount?: number;
   prefetchDirection?: "next" | "previous";
 }) {
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
   const { fullscreen, releaseFullscreen, toggleFullscreen } = useFullscreen();
   const close = useCallback(() => {
     releaseFullscreen();
     onClose();
   }, [releaseFullscreen, onClose]);
   const [controlsVisible, setControlsVisible] = useState(true);
-  const [imageLoaded, setImageLoaded] = useState(false);
+  const [loaded, setLoaded] = useState<{ src: string; image: Attachment } | null>(null);
   const [showLoading, setShowLoading] = useState(false);
   const isLandscape = useIsLandscape();
   const cacheMedia = useAppStore((state) => state.settings.cacheMedia);
@@ -78,13 +72,19 @@ export function ImageViewer({
   const previousFocus = useRef<HTMLElement | null>(null);
   const image = images[index];
   const autoHideControls = isLandscape && (isMobile || fullscreen);
-  const { displaySrc, progress, failed, handleImageError } =
+  const { displaySrc, thumbnailUrl, progress, failed, handleImageError } =
     useImageViewerSource({ image, cacheMedia, offlineOnly });
+  const imageLoaded = loaded?.image === image && loaded?.src === displaySrc;
+  const { zoom, setZoom, pan, setPan } = useReadingPosition(
+    readingPost, image, imageLoaded && !failed && displaySrc !== thumbnailUrl,
+  );
 
   useLayoutEffect(() => {
     const element = imageRef.current;
-    setImageLoaded(Boolean(element?.complete && element.naturalWidth > 0));
-  }, [displaySrc, index]);
+    if (image && displaySrc && element?.complete && element.naturalWidth > 0) {
+      setLoaded({ src: displaySrc, image });
+    }
+  }, [displaySrc, image]);
 
   const transferLabel = progress === null ? null : progress === 0 ? "Fetching image…" : `${progress}%`;
   const waitingForImage = !failed && !imageLoaded;
@@ -170,55 +170,7 @@ export function ImageViewer({
   });
   useImageViewerWheel({ rootRef, zoom, setZoom, setPan });
 
-  useEffect(() => {
-    if (!comicMode || prefetchCount <= 0) return;
-    const targets =
-      prefetchDirection === "previous"
-        ? images.slice(Math.max(0, index - prefetchCount), index).reverse()
-        : images.slice(index + 1, index + 1 + prefetchCount);
-    for (const target of targets) {
-      if (
-        target.localPath ||
-        (!cacheMedia && needsArchiveRefresh(target.url)) ||
-        !target.url.startsWith("https://") ||
-        needsMediaResolution(target.url)
-      ) {
-        continue;
-      }
-      if (cacheMedia) {
-        if (
-          cachedImagePrefetched(target.url) ||
-          pendingCachedImagePrefetch(target.url)
-        ) {
-          continue;
-        }
-        trackCachedImagePrefetch(target.url, api.cacheMedia(target.url));
-        continue;
-      }
-      if (isImagePrefetched(target.url)) continue;
-      const preload = new Image();
-      preload.decoding = "async";
-      preload.onload = () => markImagePrefetched(target.url);
-      preload.onerror = () => forgetImagePrefetched(target.url);
-      preload.src = target.url;
-    }
-  }, [
-    cacheMedia,
-    comicMode,
-    images,
-    index,
-    prefetchCount,
-    prefetchDirection,
-  ]);
-
-  useEffect(() => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  }, [image?.url, image?.localPath]);
-
-  useEffect(() => {
-    if (zoom <= 1) setPan({ x: 0, y: 0 });
-  }, [zoom]);
+  useComicPrefetch(images, index, comicMode && !offlineOnly ? prefetchCount : 0, prefetchDirection, cacheMedia);
 
   useEffect(() => {
     if (previousAutoHide.current && !autoHideControls) {
@@ -251,6 +203,7 @@ export function ImageViewer({
   }, []);
 
   if (!image) return null;
+  const backdrop = oversizedImage(image.localPath || image.url) ? thumbnailUrl : displaySrc;
 
   return createPortal(
     <div
@@ -267,10 +220,11 @@ export function ImageViewer({
       onTouchEnd={gestures.onTouchEnd}
       onTouchCancel={gestures.onTouchCancel}
     >
-      {displaySrc && !failed ? (
+      {backdrop && !failed ? (
         <img
-          key={`backdrop:${displaySrc}`}
-          src={displaySrc}
+          key={`backdrop:${backdrop}`}
+          src={backdrop}
+          decoding="async"
           alt=""
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-2xl"
@@ -290,9 +244,13 @@ export function ImageViewer({
               transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
             }}
             draggable={false}
-            onLoad={() => {
+            decoding="async"
+            onLoad={({ currentTarget }) => {
+              if (displaySrc !== thumbnailUrl) {
+                rememberDimensions(image.localPath || image.url, currentTarget.naturalWidth, currentTarget.naturalHeight);
+              }
               if (displaySrc === image.url) markImagePrefetched(image.url);
-              setImageLoaded(true);
+              setLoaded({ src: displaySrc, image });
             }}
             onError={handleImageError}
           />
