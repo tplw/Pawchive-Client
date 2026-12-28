@@ -83,6 +83,33 @@ loading separately on device.
 
 ## SQLite and media benchmarks
 
+### Download history and startup
+
+From `src-tauri`, run `cargo test --lib benchmark_download_history -- --ignored --nocapture`.
+It builds a temporary library with 100,001 download records and the same
+number of progress rows. It times the upgrade from schema 13, then reports
+seven-run medians. These debug-build measurements on the test Mac cover
+SQLite and Rust row mapping. They exclude file verification and rendering.
+
+| Operation | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| Reopen database, load settings and prune progress | 8.26 | 0.85 |
+| Newest, first page | 50.88 | 0.42 |
+| Newest, offset 80,000 | 156.37 | 4.31 |
+| Oldest, four active transfers | 110.87 | 0.14 |
+| Newest, failed transfers | 56.28 | 0.49 |
+| Name, first page | 307.73 | 0.42 |
+| Largest, first page | 78.93 | 0.43 |
+
+Migration 0014 cost 322 ms and 4 MiB once on this fixture. It aligns
+the sort indexes with the row ID used to break ties. The common case
+counts outstanding transfers separately and derives completed downloads
+from the total. Blocking creators still requires checking visibility for
+each row. The query-plan test checks for unnecessary temporary sorts and
+the existing tests guard the completed-file lookups used by playback.
+
+### Creator directory and playback
+
 From `src-tauri`, run the manual benchmarks separately.
 
 ```bash

@@ -19,6 +19,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Open, filter and sort large download histories faster. Skip scanning every saved playback position on startup.
+
 - Resume interrupted transfers when the original download drive returns, even after restarting Pawchive. Leave manually paused and cancelled transfers alone.
 - Check available storage before a large download. If only one copy will fit, new transfers can write directly to the destination.
 
