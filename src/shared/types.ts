@@ -436,7 +436,9 @@ export interface DownloadPage {
 }
 
 export interface DownloadRecord {
-  fileHealth?: "missing" | "incomplete" | "disconnected" | "inaccessible";
+  fileHealth?: "missing" | "incomplete" | "disconnected" | "inaccessible" | "changed";
+  needsVerification?: boolean;
+  duplicate?: boolean;
   id: string;
   url: string;
   filePath: string;

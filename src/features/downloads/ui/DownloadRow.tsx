@@ -37,6 +37,7 @@ const HEALTH_MESSAGE = {
   disconnected: "Downloads folder unavailable. Reconnect the drive or restore the folder, then check again.",
   missing: "File missing. Restore it or locate the original inside your downloads folder.",
   inaccessible: "File unavailable. Check the downloads folder and access permissions.",
+  changed: "File content differs from the original download. The existing file has been kept.",
   incomplete: "File is empty or its size differs from the completed download.",
 };
 
@@ -240,7 +241,7 @@ export const DownloadRow = memo(function DownloadRow({
             <p className="mt-0.5 truncate text-[10px] text-muted">
               {record.creatorName ? `${record.creatorName} · ` : ""}
               {hideSourceTags ? null : `${serviceLabel(record.service)} · `}
-              {record.fileName}
+              {record.fileName}{record.duplicate && !issue ? " · Duplicate copy" : ""}
             </p>
             <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[9px] text-dim">
               <span className="uppercase tracking-[0.12em]">
@@ -351,7 +352,7 @@ export const DownloadRow = memo(function DownloadRow({
               Locate file
             </Button>
           )}
-          {!offline && (issue === "missing" || issue === "incomplete") && (
+          {!offline && (issue === "missing" || issue === "incomplete" || issue === "changed") && (
             <Button size="sm" variant="secondary" disabled={repair.isPending} onClick={() => repair.mutate("download")}>
               Download again
             </Button>

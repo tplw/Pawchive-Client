@@ -16,7 +16,8 @@
 
 mod stream;
 
-pub use stream::{download_resolved_to_path, download_to_path, ProtonStream};
+pub(crate) use stream::download_resolved_to_path;
+pub use stream::{download_to_path, ProtonStream};
 
 use crate::infra::provider_passwords::ProviderPasswords;
 use crate::shared::error::{AppError, AppResult};

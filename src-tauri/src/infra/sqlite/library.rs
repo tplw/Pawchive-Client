@@ -120,6 +120,7 @@ impl Db {
                  LEFT JOIN downloads d ON d.rowid = (
                     SELECT x.rowid FROM downloads x
                     WHERE x.url = i.media_url AND x.status = 'completed'
+                    AND NOT EXISTS (SELECT 1 FROM download_integrity f WHERE f.download_id=x.id AND f.changed=1)
                     ORDER BY x.created_at DESC LIMIT 1)
                  WHERE i.playlist_id = ?1
                  ORDER BY i.position ASC, i.added_at ASC, i.id ASC",
@@ -190,6 +191,7 @@ impl Db {
                         i.added_at,
                         (SELECT d.file_path FROM downloads d
                          WHERE d.url = i.media_url AND d.status = 'completed'
+                         AND NOT EXISTS (SELECT 1 FROM download_integrity f WHERE f.download_id=d.id AND f.changed=1)
                          ORDER BY d.created_at DESC LIMIT 1)
                  FROM playlist_items i
                  WHERE i.playlist_id = ?1 AND i.media_path = ?2",

@@ -215,6 +215,7 @@ impl Db {
             let sql = download_query(
                 "WHERE d.service = ?1 AND d.creator_id = ?2 AND d.post_id = ?3
                    AND d.status = 'completed'
+                   AND NOT EXISTS (SELECT 1 FROM download_integrity f WHERE f.download_id=d.id AND f.changed=1)
                  ORDER BY d.created_at DESC",
             );
             let mut stmt = conn.prepare(&sql)?;

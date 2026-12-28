@@ -334,6 +334,18 @@ Changing any shape requires an explicit migration.
 - Loopback media URLs support HTTP Range, HEAD, ETag and provider headers.
 - Cache directory: `app_data/media-cache`; hashed filenames, atomic `.part-*`
   writes, size pruning.
+- Migration 0012 records a local SHA-256 digest in `download_integrity` in
+  the same transaction as completion. Requeueing or deleting a download
+  clears the baseline. A failed recheck preserves the original digest.
+  Digests and file metadata stamps are private to the local database.
+- History and offline rows may include `duplicate`, `needsVerification`
+  and `fileHealth: "changed"`. `verify_downloads` takes up to eight `ids`
+  and an optional `requestId`. It checks one file at a time and returns
+  whether the current page should be refreshed. Only the current page or
+  open offline group requests checks. Leaving or hiding it cancels them.
+  Older downloads acquire their first baseline on inspection. Future checks
+  run when file metadata changes. A mismatch disables local playback and
+  the existing repair actions remain available. Never delete a duplicate.
 - `list_downloads(offline: true)` returns completed records without remote
   thumbnail lookups. The offline view groups creator and post identifiers,
   looks up creator details in SQLite and uses local images and video frames.

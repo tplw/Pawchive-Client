@@ -74,7 +74,12 @@ static void sample(void *ctx, int status, double time, double dur, double buffer
             sampleGaps++;
             // A delayed timer can span normal playback, e.g. during heap
             // inspection. Only count missing media time as a stall.
-            if (now - lastAdvance - (time - lastTime) > 1) stalls++;
+            double missing = now - lastAdvance - (time - lastTime);
+            if (missing > 1) stalls++;
+            if (soak) fprintf(stderr,
+                "gap wall=%.3f elapsed=%.3f interval=%.3f media_delta=%.3f position=%.3f buffer=%.3f status=%d stalls=%d\n",
+                NSDate.date.timeIntervalSince1970, now - began, now - lastAdvance,
+                time - lastTime, time, buffered, status, stalls);
         }
     }
     lastAdvance = now;

@@ -2,6 +2,7 @@ mod archive;
 mod backup;
 mod creators;
 mod downloads;
+mod integrity;
 mod library;
 mod progress;
 
@@ -26,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0009_creator_date_order.sql"),
     include_str!("../../../migrations/0010_creator_search.sql"),
     include_str!("../../../migrations/0011_archive_references.sql"),
+    include_str!("../../../migrations/0012_download_integrity.sql"),
 ];
 
 /// Preserve the raw corrupt settings row before the app falls back to defaults.

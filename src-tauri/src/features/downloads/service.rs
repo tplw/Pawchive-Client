@@ -119,6 +119,32 @@ impl DownloadService {
         crate::infra::downloads::clear_all(&self.state).await
     }
 
+    pub(crate) async fn verify(
+        &self,
+        ids: Vec<String>,
+        request_id: Option<String>,
+    ) -> AppResult<bool> {
+        if ids.len() > 8 || ids.iter().any(|id| id.len() > 128) {
+            return Err(AppError::Validation(
+                "Expected at most eight download IDs".into(),
+            ));
+        }
+        self.state
+            .cancellable(request_id, async {
+                let mut updated = false;
+                for id in ids {
+                    // An inaccessible file should not prevent checking the rest.
+                    match crate::infra::downloads::integrity::verify(&self.state, &id).await {
+                        Ok(verified) => updated |= verified,
+                        Err(AppError::Io(_) | AppError::NotFound) => continue,
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok(updated)
+            })
+            .await
+    }
+
     pub(crate) async fn repair(
         &self,
         app: &AppHandle,
@@ -214,9 +240,17 @@ fn inspect_rows(
     root: &Path,
     rows: Vec<DownloadRecord>,
 ) -> AppResult<Vec<DownloadRow>> {
+    let ids = rows
+        .iter()
+        .filter(|row| row.status == "completed")
+        .map(|row| row.id.as_str())
+        .collect::<Vec<_>>();
+    let proofs = db.download_proofs(&ids)?;
     rows.into_iter()
         .map(|mut record| {
             let mut file_health = None;
+            let mut needs_verification = false;
+            let mut duplicate = false;
             if record.status == "completed" {
                 let previous = Path::new(&record.file_path);
                 match checked_download(root, previous, record.expected_bytes()) {
@@ -231,11 +265,89 @@ fn inspect_rows(
                     Ok(_) => (),
                     Err(health) => file_health = Some(health),
                 }
+                if file_health.is_none() {
+                    if let Some(proof) = proofs.get(&record.id) {
+                        if proof.changed {
+                            file_health = Some(FileHealth::Changed);
+                        }
+                        if let Ok(metadata) = std::fs::metadata(&record.file_path) {
+                            needs_verification =
+                                crate::infra::downloads::integrity::stamp(&metadata) != proof.stamp;
+                            duplicate = !needs_verification && proof.duplicate;
+                        }
+                    } else {
+                        needs_verification = true;
+                    }
+                }
             }
             Ok(DownloadRow {
                 record,
                 file_health,
+                needs_verification,
+                duplicate,
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infra::downloads::integrity::stamp;
+    use crate::infra::sqlite::Db;
+
+    #[test]
+    fn displayed_rows_request_only_needed_checks_and_hide_changed_duplicates() {
+        let db = Db::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        for id in ["a", "b", "c"] {
+            let path = root.path().join(id);
+            std::fs::write(&path, b"123").unwrap();
+            let record = DownloadRecord {
+                id: id.into(),
+                file_path: path.to_string_lossy().to_string(),
+                status: "queued".into(),
+                downloaded_bytes: 3,
+                ..Default::default()
+            };
+            db.insert_download(&record).unwrap();
+            if id == "c" {
+                db.update_download(id, 3, None, "completed", None).unwrap();
+            } else {
+                db.complete_download(&record, &[1; 32], &stamp(&path.metadata().unwrap()))
+                    .unwrap();
+            }
+        }
+        let check = |id: &str| {
+            inspect_rows(
+                &db,
+                root.path(),
+                vec![db.get_download(id).unwrap().unwrap()],
+            )
+            .unwrap()
+            .pop()
+            .unwrap()
+        };
+        let first = check("a");
+        assert!(first.duplicate);
+        assert!(!first.needs_verification);
+        assert!(check("c").needs_verification);
+        let file = root.path().join("a");
+        std::fs::write(&file, b"ABC").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+            .unwrap();
+        assert!(check("a").needs_verification);
+        db.record_inspection(&first.record, &[2; 32], &stamp(&file.metadata().unwrap()))
+            .unwrap();
+        let changed = check("a");
+        assert_eq!(changed.file_health, Some(FileHealth::Changed));
+        assert!(!changed.duplicate && !changed.needs_verification && !check("b").duplicate);
+        let serialized = serde_json::to_value(&changed).unwrap();
+        assert_eq!(serialized["fileHealth"], "changed");
+        assert!(serialized.get("sha256").is_none());
+    }
 }

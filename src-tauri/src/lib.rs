@@ -232,6 +232,7 @@ pub fn run() {
             commands::clear_all_downloads,
             commands::list_downloads,
             commands::download_history,
+            commands::verify_downloads,
             commands::repair_download,
             commands::open_downloads_folder,
             commands::login,

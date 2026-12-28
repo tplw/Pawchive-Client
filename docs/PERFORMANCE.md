@@ -431,6 +431,20 @@ and the remote range reader. On macOS, sample both printed process ids
 with `ps -o pid,etime,rss,%cpu -p <pid>` and
 `leaks --forkCorpse --quiet --noContent <pid>`. Check for continuous media
 time as well as elapsed time, especially if the computer went to sleep.
+Each gap over one second reports wall time, elapsed time, the interval and
+media time advanced. Only intervals that lost over one second of media
+time count as a stall.
+
+### Download checks
+
+`cargo test --lib download` exercises the checksum and history paths.
+`npm test -- src/features/downloads` covers cancellation and repair.
+First-time checks of older downloads are limited to displayed files and
+run in batches of at most eight. Opening an unchanged, previously verified
+file only needs a metadata check. This detects content edits that change
+the file stamp. It cannot detect preexisting damage in legacy files or
+changes that leave all monitored metadata unaltered. Files with identical
+saved checksums can have different names, creators or download paths.
 
 ### Windows and Linux native playback checks
 

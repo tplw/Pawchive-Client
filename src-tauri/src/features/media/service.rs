@@ -59,6 +59,25 @@ impl MediaService {
         Self { state }
     }
 
+    pub(crate) async fn local_url(&self, path: String) -> AppResult<String> {
+        let state = self.state.clone();
+        crate::shared::task::blocking(move || {
+            let root = state.download_dir().canonicalize().map_err(|error| {
+                AppError::Io(format!("could not read download folder: {error}"))
+            })?;
+            // Resolve stale mobile container paths before serving the file.
+            let file =
+                crate::infra::downloads::local_media_file(&root, std::path::Path::new(&path))?;
+            if state.db.download_changed(&path, &file.to_string_lossy())? {
+                return Err(AppError::Io(
+                    "The downloaded file differs from the original".into(),
+                ));
+            }
+            Ok(state.media_server.url_for(&file))
+        })
+        .await
+    }
+
     pub(crate) fn set_active_media(&self, urls: &[String]) -> AppResult<()> {
         if urls.len() > 8 {
             return Err(AppError::Validation("too many active media views".into()));

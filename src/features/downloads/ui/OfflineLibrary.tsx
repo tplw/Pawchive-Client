@@ -1,3 +1,4 @@
+import { useDownloadVerification } from "../model/useDownloadVerification";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAppStore } from "../../../app/store";
@@ -70,6 +71,8 @@ export function OfflineLibrary({ onClose }: { onClose: () => void }) {
     return { entries: list, matches };
   }, [downloads.data, blocked, filter, grouping, mediaFilter, sort]);
 
+  useDownloadVerification(grouping === "none" ? matches.slice(0, count) : []);
+
   function openImage(record: DownloadRecord, files = matches) {
     const images = files.filter(file => !file.fileHealth && file.mediaKind === "image");
     setViewer({
@@ -141,6 +144,7 @@ export function OfflineLibrary({ onClose }: { onClose: () => void }) {
 function OfflineGroup({ files, onOpenImage }: { files: DownloadRecord[]; onOpenImage: (file: DownloadRecord) => void }) {
   const [count, setCount] = useState(PAGE);
   const first = files[0];
+  useDownloadVerification(files.slice(0, count));
   const creator = useQuery({
     queryKey: queryKeys.creator(first.service, first.creatorId),
     queryFn: () => api.getCreator(first.service, first.creatorId),

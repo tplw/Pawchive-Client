@@ -669,6 +669,17 @@ pub async fn download_history(
 }
 
 #[tauri::command]
+pub async fn verify_downloads(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    request_id: Option<String>,
+) -> AppResult<bool> {
+    DownloadService::new(st(&state))
+        .verify(ids, request_id)
+        .await
+}
+
+#[tauri::command]
 pub async fn repair_download(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -996,18 +1007,8 @@ pub async fn get_media_size(
 }
 
 #[tauri::command]
-pub fn local_media_url(state: State<'_, AppState>, path: String) -> AppResult<String> {
-    let st = st(&state);
-    let root = st
-        .download_dir()
-        .canonicalize()
-        .map_err(|error| AppError::Io(format!("could not read download folder: {error}")))?;
-    // The iOS app container can move between installs, so a path saved in the
-    // player queue can be stale even though the file still exists under the
-    // current root. Resolve through the relocation fallback instead of
-    // failing the playback outright.
-    let file = crate::infra::downloads::local_media_file(&root, std::path::Path::new(&path))?;
-    Ok(st.media_server.url_for(&file))
+pub async fn local_media_url(state: State<'_, AppState>, path: String) -> AppResult<String> {
+    MediaService::new(st(&state)).local_url(path).await
 }
 
 #[tauri::command]

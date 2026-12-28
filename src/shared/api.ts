@@ -380,6 +380,12 @@ export const api = {
   clearAllDownloads: () => call<number>("clear_all_downloads"),
   downloadHistory: (filter: DownloadFilter) =>
     call<DownloadPage>("download_history", { filter }),
+  verifyDownloads: (ids: string[], signal: AbortSignal) =>
+    cancellable(signal, async requestId => {
+      const updated = await call<boolean>("verify_downloads", { ids, requestId });
+      if (updated) clearLocalMediaUrlCache();
+      return updated;
+    }),
   repairDownload: (id: string, path: string | null) =>
     call<DownloadRecord>("repair_download", { id, path }),
   listDownloads: (offline = false, activeOnly = false) =>

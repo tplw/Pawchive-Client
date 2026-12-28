@@ -248,17 +248,18 @@ where
         },
         None => resolver.resolve(raw_url).await?,
     };
-    download_resolved_to_path(resolver, file, path, max_bytes, token, progress).await
+    download_resolved_to_path(resolver, file, path, max_bytes, token, None, progress).await
 }
 
 /// Continue a MEGA download with metadata that was already resolved while the
 /// file was queued.
-pub async fn download_resolved_to_path<F>(
+pub(crate) async fn download_resolved_to_path<F>(
     resolver: &MegaResolver,
     file: MegaFile,
     path: &Path,
     max_bytes: u64,
     token: Option<&CancellationToken>,
+    mut meter: Option<&mut crate::infra::transfer::DownloadMeter>,
     mut progress: F,
 ) -> AppResult<(MegaFile, u64)>
 where
@@ -305,6 +306,9 @@ where
             .write_all(&chunk)
             .await
             .map_err(|error| AppError::Io(format!("could not write MEGA download: {error}")))?;
+        if let Some(meter) = meter.as_deref_mut() {
+            meter.written(&chunk).await;
+        }
         progress(downloaded, Some(file.size));
     }
     output

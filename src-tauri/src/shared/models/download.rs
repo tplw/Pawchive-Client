@@ -90,6 +90,7 @@ pub struct DownloadFilter {
 pub enum FileHealth {
     Missing,
     Incomplete,
+    Changed,
     Disconnected,
     Inaccessible,
 }
@@ -101,6 +102,10 @@ pub struct DownloadRow {
     pub record: DownloadRecord,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_health: Option<FileHealth>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_verification: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub duplicate: bool,
 }
 
 #[derive(Serialize)]

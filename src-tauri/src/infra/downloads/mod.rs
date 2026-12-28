@@ -2,6 +2,7 @@ mod background;
 #[cfg(target_os = "ios")]
 pub(crate) use background::resume_background;
 mod gate;
+pub(crate) mod integrity;
 pub(crate) use gate::DownloadGate;
 mod paths;
 mod planner;
@@ -218,6 +219,17 @@ pub(crate) async fn retry_or_repair(
     replacement: Option<String>,
 ) -> AppResult<DownloadRecord> {
     use crate::shared::models::FileHealth;
+    let replacement = if let (true, Some(path)) = (repair, replacement) {
+        let db = state.db.clone();
+        let record_id = id.to_string();
+        let before = blocking(move || db.get_download(&record_id))
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let checked = integrity::check_replacement(state, &before, Path::new(&path)).await?;
+        Some((path, before.file_path, checked))
+    } else {
+        None
+    };
     let _change = QUEUE_CHANGES.lock().await;
     let db = Arc::clone(&state.db);
     let record_id = id.to_string();
@@ -239,10 +251,14 @@ pub(crate) async fn retry_or_repair(
             let expected = original.expected_bytes();
             let recorded = Path::new(&original.file_path);
             let health = checked_download(&download_root, recorded, expected);
-            if let Some(selected) = replacement {
+            let proofs = db.download_proofs(&[&original.id])?;
+            let proof = proofs.get(&original.id);
+            if let Some((selected,previous,(digest,version))) = replacement {
                 let selected = PathBuf::from(selected);
                 let root = download_root.canonicalize()?;
-                if selected.file_name() != recorded.file_name() ||
+                if previous != original.file_path || proof.is_some_and(|p| p.digest != digest) ||
+                    integrity::stamp(&selected.metadata()?) != version ||
+                    selected.file_name() != recorded.file_name() ||
                     !selected.starts_with(&download_root) ||
                     paths::inspect_download(&root, &selected, expected).is_err() {
                     return Err(AppError::Validation("Choose a matching file with the original name and size inside your downloads folder".into()));
@@ -251,9 +267,15 @@ pub(crate) async fn retry_or_repair(
                 if !db.relink_download(&original.id, &original.file_path, &path)? {
                     return Err(AppError::Validation("File is already linked or the download changed".into()));
                 }
+                let mut linked = original;
+                linked.file_path = path.clone();
+                db.record_inspection(&linked, &digest, &version)?;
                 return Ok(Some(path));
             }
-            if !matches!(health, Err(FileHealth::Missing | FileHealth::Incomplete)) {
+            let damaged = proof.is_some_and(|p| p.changed && health.as_ref().is_ok_and(|path| {
+                path.metadata().is_ok_and(|m| integrity::stamp(&m) == p.stamp)
+            }));
+            if !damaged && !matches!(health, Err(FileHealth::Missing | FileHealth::Incomplete)) {
                 return Err(AppError::Validation("Check the download again before replacing it".into()));
             }
             Ok(None)
@@ -563,6 +585,93 @@ mod tests {
             post_media_cache: Arc::new(Default::default()),
             account: Arc::new(RwLock::new(None)),
         }
+    }
+
+    #[tokio::test]
+    async fn checks_the_full_resumed_file_and_detects_same_length_damage() {
+        use crate::infra::downloads::integrity::{copy_verified, stamp, verify};
+        use crate::infra::transfer::DownloadMeter;
+        use crate::shared::models::DownloadRecord;
+        use sha2::{Digest, Sha256};
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = download_state(PawchiveConfig::default());
+        state.default_download_dir = dir.path().to_path_buf();
+        let path = dir.path().join("file.bin");
+        let staged = [vec![3u8; 1_048_576], vec![4; 88]].concat();
+        let row = DownloadRecord {
+            id: "full".into(),
+            status: "downloading".into(),
+            file_path: path.to_string_lossy().to_string(),
+            file_name: "file.bin".into(),
+            downloaded_bytes: staged.len() as i64,
+            total_bytes: Some(staged.len() as i64),
+            service: "test".into(),
+            creator_id: "author".into(),
+            post_id: "post".into(),
+            ..Default::default()
+        };
+        state.db.insert_download(&row).unwrap();
+        let mut file = tokio::fs::File::create_new(&path).await.unwrap();
+        let mut meter = DownloadMeter::new(state.media_server.priority());
+        let bytes = copy_verified(&mut staged.as_slice(), &mut file, &mut meter)
+            .await
+            .unwrap();
+        file.sync_all().await.unwrap();
+        drop(file);
+        let digest = meter.finish(bytes).unwrap();
+        let expected: [u8; 32] = Sha256::digest(&staged).into();
+        assert_eq!(digest, expected);
+        state
+            .db
+            .complete_download(&row, &digest, &stamp(&path.metadata().unwrap()))
+            .unwrap();
+        let row = state.db.get_download(&row.id).unwrap().unwrap();
+        assert_eq!(row.status, "completed");
+        assert!(!verify(&state, &row.id).await.unwrap());
+        let mut damaged = staged.clone();
+        damaged[1] = 8;
+        std::fs::write(&path, &damaged).unwrap();
+        let set_time = |seconds| {
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+                .unwrap()
+        };
+        set_time(1_700_000_000);
+        assert!(verify(&state, &row.id).await.unwrap());
+        assert!(state.db.download_proofs(&["full"]).unwrap()["full"].changed);
+        assert!(state
+            .db
+            .downloads_for_post("test", "author", "post")
+            .unwrap()
+            .is_empty());
+        assert!(
+            crate::features::media::service::MediaService::new(state.clone())
+                .local_url(row.file_path.clone())
+                .await
+                .is_err()
+        );
+        assert!(super::integrity::check_replacement(&state, &row, &path)
+            .await
+            .is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), damaged);
+        std::fs::write(&path, &staged).unwrap();
+        set_time(1_700_000_100);
+        assert!(verify(&state, &row.id).await.unwrap());
+        assert!(!state.db.download_proofs(&["full"]).unwrap()["full"].changed);
+        super::integrity::check_replacement(&state, &row, &path)
+            .await
+            .unwrap();
+        assert_eq!(
+            state
+                .db
+                .downloads_for_post("test", "author", "post")
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[tokio::test]

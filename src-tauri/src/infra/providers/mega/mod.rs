@@ -13,7 +13,8 @@ pub use links::{
 };
 pub use password::{is_protected_link, password_key};
 pub use resolver::MegaResolver;
-pub use stream::{download_resolved_to_path, download_to_path, MegaStream};
+pub(crate) use stream::download_resolved_to_path;
+pub use stream::{download_to_path, MegaStream};
 
 #[cfg(test)]
 mod tests {

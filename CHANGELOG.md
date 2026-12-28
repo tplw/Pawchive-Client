@@ -19,6 +19,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Verify downloaded content against its saved checksum, flag matching copies across posts, and keep damaged originals intact during repair.
+- Give active playback priority while saving MEGA and Proton files or checking older downloads.
+
 - Resume a comic from its cover with the last page, zoom and position. Choosing a different thumbnail opens that page directly.
 - Match image preloading to reading speed, share pending requests across page turns and release distant pages during long sessions.
 - Reduce time and memory used to move between posts in large feeds.

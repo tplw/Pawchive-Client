@@ -3,6 +3,7 @@ use super::resume;
 use super::{fresh_resolved, ResolvedDownload, ResolvedSource};
 use crate::app::state::AppState;
 use crate::infra::archive_links;
+use crate::infra::transfer::DownloadMeter;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{now_ts, DownloadRecord};
 use crate::shared::task::blocking;
@@ -48,13 +49,23 @@ pub(super) async fn run(
     let record_id = record.id.clone();
     use super::background::DownloadOutcome;
     let outcome = match result {
-        Ok(()) if !token.is_cancelled() => {
+        Ok(meter) if !token.is_cancelled() => {
             let db = Arc::clone(&state.db);
-            let id = record.id.clone();
-            let downloaded = record.downloaded_bytes;
-            let total = record.total_bytes;
-            match blocking(move || db.update_download(&id, downloaded, total, "completed", None))
-                .await
+            let finished = record.clone();
+            match blocking(move || {
+                let expected = finished
+                    .expected_bytes()
+                    .unwrap_or(finished.downloaded_bytes);
+                let digest = meter.finish(expected as u64)?;
+                let metadata = std::fs::symlink_metadata(&finished.file_path)?;
+                if !metadata.is_file() || metadata.len() != expected as u64 {
+                    return Err(AppError::Io(
+                        "Downloaded file changed before completion".into(),
+                    ));
+                }
+                db.complete_download(&finished, &digest, &super::integrity::stamp(&metadata))
+            })
+            .await
             {
                 Ok(()) => {
                     record.status = "completed".into();
@@ -76,7 +87,7 @@ pub(super) async fn run(
                 }
             }
         }
-        Ok(()) | Err(AppError::Cancelled) => {
+        Ok(_) | Err(AppError::Cancelled) => {
             remove_active_file(&state, &root, &record).await;
             let db = Arc::clone(&state.db);
             let id = record.id.clone();
@@ -139,7 +150,7 @@ async fn download_file(
     record: &mut DownloadRecord,
     token: &CancellationToken,
     resolved: Option<ResolvedDownload>,
-) -> AppResult<()> {
+) -> AppResult<DownloadMeter> {
     // Progress events carry the whole record, so keep the in-memory status in
     // sync with the DB row before the first event is emitted.
     record.status = "downloading".into();
@@ -243,7 +254,7 @@ async fn save_download_response(
     known_total: Option<i64>,
     prior: Option<resume::Partial>,
     token: &CancellationToken,
-) -> AppResult<()> {
+) -> AppResult<DownloadMeter> {
     let offset = prior.as_ref().map_or(0, |p| p.offset);
     let status = response.status();
     if crate::infra::media::is_html_content_type(response.headers()) {
@@ -298,6 +309,7 @@ async fn save_download_response(
         Some((file, path)) => (file, Some(path)),
         None => (tokio::fs::File::create(&record.file_path).await?, None),
     };
+    let mut meter = DownloadMeter::new(state.media_server.priority());
     let mut file = BufWriter::with_capacity(1024 * 1024, file);
     let downloaded = {
         let total = record.total_bytes.map(|value| value as u64);
@@ -305,6 +317,9 @@ async fn save_download_response(
             state,
             app,
             record: &mut *record,
+            // A staged file can include a verified prefix from a previous
+            // attempt. Hash it during the existing copy to its final path.
+            meter: part.is_none().then_some(&mut meter),
             last_emit: Instant::now(),
         };
         let mut response = response;
@@ -317,7 +332,7 @@ async fn save_download_response(
             total,
             "file",
             Some(&mut progress),
-            Some(priority.as_ref()),
+            part.is_some().then_some(priority.as_ref()),
         )
         .await;
         if result.is_err() && part.is_some() {
@@ -357,8 +372,8 @@ async fn save_download_response(
             return Err(AppError::Io("Reserved download path changed".into()));
         }
         let copied = tokio::select! {
-            _=token.cancelled()=>return Err(AppError::Cancelled),
-            result=tokio::io::copy(&mut source,&mut target)=>result?,
+            _ = token.cancelled()=>return Err(AppError::Cancelled),
+            result = super::integrity::copy_verified(&mut source, &mut target, &mut meter) => result?,
         };
         target.flush().await?;
         if copied != downloaded {
@@ -367,7 +382,7 @@ async fn save_download_response(
         drop(source);
         resume::discard(&state.app_data_dir, &record.id).await;
     }
-    Ok(())
+    Ok(meter)
 }
 
 async fn download_mega_file(
@@ -376,7 +391,7 @@ async fn download_mega_file(
     record: &mut DownloadRecord,
     token: &CancellationToken,
     file: crate::infra::providers::mega::MegaFile,
-) -> AppResult<()> {
+) -> AppResult<DownloadMeter> {
     record.total_bytes = Some(file.size as i64);
     {
         let db = Arc::clone(&state.db);
@@ -385,6 +400,7 @@ async fn download_mega_file(
         blocking(move || db.update_download(&id, 0, total, "downloading", None)).await?;
     }
     let path = PathBuf::from(&record.file_path);
+    let mut meter = DownloadMeter::new(state.media_server.priority());
     let mut last_emit = Instant::now();
     let (_, downloaded) = crate::infra::providers::mega::download_resolved_to_path(
         &state.mega,
@@ -392,6 +408,7 @@ async fn download_mega_file(
         &path,
         u64::MAX,
         Some(token),
+        Some(&mut meter),
         |downloaded, _total| {
             record.downloaded_bytes = downloaded as i64;
             if last_emit.elapsed() >= Duration::from_millis(220) {
@@ -405,7 +422,7 @@ async fn download_mega_file(
     )
     .await?;
     record.downloaded_bytes = downloaded as i64;
-    Ok(())
+    Ok(meter)
 }
 
 async fn download_proton_file(
@@ -414,7 +431,7 @@ async fn download_proton_file(
     record: &mut DownloadRecord,
     token: &CancellationToken,
     file: crate::infra::providers::proton::ProtonFile,
-) -> AppResult<()> {
+) -> AppResult<DownloadMeter> {
     record.total_bytes = Some(file.size as i64);
     {
         let db = Arc::clone(&state.db);
@@ -423,12 +440,14 @@ async fn download_proton_file(
         blocking(move || db.update_download(&id, 0, total, "downloading", None)).await?;
     }
     let path = PathBuf::from(&record.file_path);
+    let mut meter = DownloadMeter::new(state.media_server.priority());
     let mut last_emit = Instant::now();
     let (_, downloaded) = crate::infra::providers::proton::download_resolved_to_path(
         file,
         &path,
         u64::MAX,
         Some(token),
+        Some(&mut meter),
         |downloaded, _total| {
             record.downloaded_bytes = downloaded as i64;
             if last_emit.elapsed() >= Duration::from_millis(220) {
@@ -439,7 +458,7 @@ async fn download_proton_file(
     )
     .await?;
     record.downloaded_bytes = downloaded as i64;
-    Ok(())
+    Ok(meter)
 }
 
 pub(super) async fn fetch_with_retry(

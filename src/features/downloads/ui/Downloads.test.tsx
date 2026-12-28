@@ -22,6 +22,7 @@ vi.mock("../../../shared/api", () => ({
     listDownloads: vi.fn(),
     downloadHistory: vi.fn(),
     repairDownload: vi.fn(),
+    verifyDownloads: vi.fn(),
     getCreator: vi.fn(),
     localMediaUrl: vi.fn(),
     setActiveMedia: vi.fn().mockResolvedValue(undefined),
@@ -168,6 +169,35 @@ describe("downloads page", () => {
     await screen.findByText("Audio 80");
     expect(screen.queryByText("Audio 0")).toBeNull();
     expect(api.downloadHistory).toHaveBeenCalledWith(expect.objectContaining({ offset: 80 }));
+  });
+
+  it("verifies changed downloads and offers repair without playing or deleting damaged bytes", async () => {
+    vi.mocked(api.listDownloads).mockResolvedValue([
+      record({ status: "completed", needsVerification: true }),
+      record({ id: "unchanged", status: "completed", title: "Unchanged", duplicate: true }),
+    ]);
+    vi.mocked(api.verifyDownloads).mockImplementationOnce(async () => {
+      vi.mocked(api.listDownloads).mockResolvedValue([record({ status: "completed", fileHealth: "changed" })]);
+      return true;
+    });
+    wrapper(<DownloadsPage />);
+    expect(await screen.findByText(/Duplicate copy/)).toBeInTheDocument();
+    await waitFor(() => expect(api.verifyDownloads).toHaveBeenCalledWith(["a"], expect.any(AbortSignal)));
+    await screen.findByText(/differs from the original download/);
+    expect(screen.queryByLabelText("Play")).toBeNull();
+    expect(api.repairDownload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Download again" }));
+    await waitFor(() => expect(api.repairDownload).toHaveBeenCalledWith("a", null));
+  });
+
+  it("cancels an integrity scan when leaving Downloads", async () => {
+    vi.mocked(api.listDownloads).mockResolvedValue([record({ status: "completed", needsVerification: true })]);
+    const scan = vi.mocked(api.verifyDownloads).mockImplementationOnce(() => new Promise(() => {}));
+    const view = wrapper(<DownloadsPage />);
+    await waitFor(() => expect(scan).toHaveBeenCalledTimes(1));
+    const signal = scan.mock.calls[0][1];
+    view.unmount();
+    expect(signal.aborted).toBe(true);
   });
 
   it("offers a new copy for a truncated file without deleting the original", async () => {

@@ -5,6 +5,7 @@ use crate::infra::transcode::TranscodeProgress;
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::DownloadRecord;
 use crate::shared::task::blocking;
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -18,6 +19,43 @@ pub(crate) enum TransferOutcome {
     Limit(u64),
 }
 
+/// Account for bytes only after their write succeeds. Direct, decrypted
+/// and staged downloads all use the same digest and playback backoff.
+pub(crate) struct DownloadMeter {
+    digest: Sha256,
+    written: u64,
+    since_yield: u64,
+    priority: Arc<PlaybackPriority>,
+}
+
+impl DownloadMeter {
+    pub fn new(priority: Arc<PlaybackPriority>) -> Self {
+        Self {
+            digest: Sha256::new(),
+            written: 0,
+            since_yield: 0,
+            priority,
+        }
+    }
+
+    pub async fn written(&mut self, bytes: &[u8]) {
+        self.digest.update(bytes);
+        self.written += bytes.len() as u64;
+        self.since_yield += bytes.len() as u64;
+        while self.since_yield >= BACKGROUND_YIELD_BYTES {
+            self.since_yield -= BACKGROUND_YIELD_BYTES;
+            self.priority.background_yield().await;
+        }
+    }
+
+    pub fn finish(self, expected: u64) -> AppResult<[u8; 32]> {
+        if self.written == 0 || self.written != expected {
+            return Err(AppError::Io("Incomplete download".into()));
+        }
+        Ok(self.digest.finalize().into())
+    }
+}
+
 /// Progress policy for the shared copy loop. Each caller keeps its own
 /// throttling and event shape without owning the read/write loop.
 pub(crate) enum TransferProgress<'a> {
@@ -25,6 +63,7 @@ pub(crate) enum TransferProgress<'a> {
         state: &'a AppState,
         app: &'a AppHandle,
         record: &'a mut DownloadRecord,
+        meter: Option<&'a mut DownloadMeter>,
         last_emit: Instant,
     },
     Cache {
@@ -41,14 +80,18 @@ pub(crate) enum TransferProgress<'a> {
 }
 
 impl TransferProgress<'_> {
-    async fn report(&mut self, downloaded: u64, total: Option<u64>) {
+    async fn report(&mut self, downloaded: u64, total: Option<u64>, bytes: &[u8]) {
         match self {
             Self::Download {
                 state,
                 app,
                 record,
+                meter,
                 last_emit,
             } => {
+                if let Some(meter) = meter {
+                    meter.written(bytes).await;
+                }
                 record.downloaded_bytes = downloaded as i64;
                 if last_emit.elapsed() < Duration::from_millis(220) {
                     return;
@@ -209,7 +252,7 @@ pub(crate) async fn copy_suffix(
             .await
             .map_err(|error| AppError::Io(format!("could not write {write_error}: {error}")))?;
         if let Some(progress) = progress.as_deref_mut() {
-            progress.report(downloaded, total).await;
+            progress.report(downloaded, total, &chunk).await;
         }
         since_yield = since_yield.saturating_add(chunk.len() as u64);
         if since_yield >= BACKGROUND_YIELD_BYTES {
@@ -376,5 +419,30 @@ mod tests {
             result,
             Err(crate::shared::error::AppError::Cancelled)
         ));
+    }
+}
+
+#[cfg(test)]
+mod digest_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    #[tokio::test]
+    async fn download_meter_tracks_only_written_bytes_and_yields_to_playback() {
+        let priority = Arc::new(PlaybackPriority::new());
+        let mut meter = DownloadMeter::new(priority.clone());
+        meter.written(b"first").await;
+        let _lease = priority.begin();
+        let payload = vec![7; BACKGROUND_YIELD_BYTES as usize];
+        let started = Instant::now();
+        meter.written(&payload).await;
+        assert!(started.elapsed() >= crate::infra::streaming::BACKGROUND_YIELD);
+        let expected: [u8; 32] = Sha256::new()
+            .chain_update(b"first")
+            .chain_update(&payload)
+            .finalize()
+            .into();
+        assert_eq!(meter.finish((payload.len() + 5) as u64).unwrap(), expected);
+        assert!(DownloadMeter::new(priority.clone()).finish(5).is_err());
     }
 }

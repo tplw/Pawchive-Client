@@ -1,3 +1,4 @@
+import { useDownloadVerification } from "../model/useDownloadVerification";
 import { useDownloadReconciliation } from "../model/useDownloadReconciliation";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -89,6 +90,7 @@ export function DownloadsPage() {
   const counts = downloads.data?.counts ?? {};
   const total = downloads.data?.total ?? 0;
   const visibleItems = downloads.data?.items ?? [];
+  useDownloadVerification(offline || downloads.isPlaceholderData ? [] : visibleItems);
 
   // The last entry on a page can disappear when completed or removed.
   useEffect(() => {
