@@ -435,6 +435,15 @@ Each gap over one second reports wall time, elapsed time, the interval and
 media time advanced. Only intervals that lost over one second of media
 time count as a stall.
 
+An eight-hour run on the test Mac used a generated, muted 320×180 H.264
+file at 12 fps. AVPlayer reached 28,800 seconds and the session released.
+One 2.9-second sample gap occurred during a system sleep/wake transition
+with the file fully buffered. Four `leaks` samples from each process
+reported zero leaked bytes. Peak sampled resident memory was 59 MiB for
+the decoder and 74 MiB for the server. These are probe measurements and
+exclude the React interface. A separate live HLS run played for 6,288
+seconds with no reported stalls and released its session.
+
 ### Download checks
 
 `cargo test --lib download` exercises the checksum and history paths.
@@ -462,8 +471,8 @@ silent H.264 test pattern. The test opens the player twice, moves the video
 into and out of the floating window, pauses, seeks to six seconds and
 back to zero, resumes, seeks near the end and checks cleanup. Windows
 also checks the actual decoder rate after changing speed while paused.
-Linux counts WebView redraws while paused and checks that each seek
-triggers a repaint.
+Linux checks the window pixels for the test pattern and a WebKit overlay,
+counts redraws while paused and checks that each seek triggers a repaint.
 
 ```sh
 ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -t 12 \
@@ -474,7 +483,26 @@ cc -Isrc-tauri/native scripts/test-desktop-player.c -o /tmp/pawchive-probe \
 /tmp/pawchive-probe file:///tmp/pawchive-probe.mp4
 ```
 
-Linux can also run the probe under `xvfb-run -a`. For Windows, put the
+Linux can also run the probe under `xvfb-run -a`. Use the default WebKit
+renderer for this direct GStreamer test.
+
+To test the full app, install the test tools Xvfb, xauth, xdotool,
+dbus-run-session and Python GI with the GTK 3 and AT-SPI bindings.
+The script opens a private display and a temporary profile. It checks
+the decoder, moving frames, the surrounding page, pause, expansion,
+Escape and resume. Repeat with an MP4 muxed without `+faststart` to
+cover an end-of-file index.
+
+```sh
+npm run build
+(cd src-tauri && cargo build --locked --features custom-protocol)
+app=src-tauri/target/debug/pawchive-client
+python3 scripts/test-linux-player.py "$app" /tmp/pawchive-probe.mp4
+WEBKIT_DISABLE_DMABUF_RENDERER=1 python3 scripts/test-linux-player.py "$app" /tmp/pawchive-probe.mp4
+WEBKIT_DISABLE_COMPOSITING_MODE=1 python3 scripts/test-linux-player.py "$app" /tmp/pawchive-probe.mp4
+```
+
+For Windows, put the
 test clip in a temporary directory and compile with a Windows C compiler.
 For example, with Zig and the clip in `C:\Temp`, run these commands from
 the repository root in PowerShell.

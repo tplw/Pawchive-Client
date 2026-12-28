@@ -10,6 +10,29 @@
 #include <stdio.h>
 
 #ifndef _WIN32
+// A running clock and a decoded pixbuf are insufficient. Inspect the
+// actual composited window for the test pattern and a WebKit overlay.
+static int visible_frame(GtkWidget *host) {
+    GdkPixbuf *screen = gdk_pixbuf_get_from_window(gtk_widget_get_window(host), 0, 0, 320, 180);
+    if (!screen) return 0;
+    if (gdk_pixbuf_get_width(screen) < 320 || gdk_pixbuf_get_height(screen) < 180) {
+        g_object_unref(screen);
+        return 0;
+    }
+    int channels = gdk_pixbuf_get_n_channels(screen), stride = gdk_pixbuf_get_rowstride(screen);
+    const guchar *pixels = gdk_pixbuf_get_pixels(screen);
+    unsigned colored = 0;
+    for (int y=35; y<170; y+=5) for (int x=10; x<310; x+=5) {
+        const guchar *pixel = pixels + y * stride + x * channels;
+        if (MAX(MAX(pixel[0],pixel[1]),pixel[2]) - MIN(MIN(pixel[0],pixel[1]),pixel[2]) > 100)
+            colored++;
+    }
+    const guchar *label = pixels + 10 * stride + 10 * channels;
+    int overlay = label[0] > 240 && label[1] > 240 && label[2] > 240;
+    printf("colored pixels=%u overlay=%d\n", colored, overlay);
+    g_object_unref(screen);
+    return colored > 300 && overlay;
+}
 static unsigned draws;
 static gboolean count_draws(GtkWidget *widget, cairo_t *cr, gpointer data) {
     (void)widget;
@@ -70,6 +93,9 @@ static int run_test(void *host, const char *source, uint64_t id) {
         switch (step) {
             case 0:
                 if (out[1] < 0.5) continue;
+#ifndef _WIN32
+                if (!visible_frame(host)) return 13;
+#endif
                 controls[7] = 1;
                 break;
             case 1:
@@ -143,12 +169,20 @@ int main(int argc, char **argv) {
     gtk_init(&argc, &argv);
     GtkWidget *host = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     GtkWidget *wk = webkit_web_view_new();
-    GdkRGBA transparent = {0};
-    webkit_web_view_set_background_color(WEBKIT_WEB_VIEW(wk), &transparent);
     gtk_container_add(GTK_CONTAINER(host), wk);
     gtk_window_set_default_size(GTK_WINDOW(host), 320, 180);
     g_signal_connect(wk, "draw", G_CALLBACK(count_draws), NULL);
     gtk_widget_show_all(host);
+    webkit_web_view_load_html(WEBKIT_WEB_VIEW(wk),
+        "<html><body style='margin:0;background:#181818'>"
+        "<div style='position:fixed;inset:0 0 auto;height:24px;background:white'></div></body></html>", NULL);
+    for (int i = 0; i < 50 && webkit_web_view_is_loading(WEBKIT_WEB_VIEW(wk)); ++i) pump();
+    pump();
+    // Match Tauri: an opaque first page, then a cutout under the controls.
+    GdkRGBA transparent = {0};
+    webkit_web_view_set_background_color(WEBKIT_WEB_VIEW(wk), &transparent);
+    webkit_web_view_evaluate_javascript(WEBKIT_WEB_VIEW(wk),
+        "document.body.style.background='transparent'", -1, NULL, NULL, NULL, NULL, NULL);
 #endif
     int result = 0;
     for (int cycle = 1; cycle <= 2; ++cycle) {

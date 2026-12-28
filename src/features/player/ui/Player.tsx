@@ -286,16 +286,6 @@ export function Player() {
     retry();
   }, [itemId, pendingSeek, retry, useNative]);
   useEffect(() => { recover.current = refreshSource; }, [refreshSource]);
-  const stream = useStreamHealth({
-    connection,
-    id: itemId, source, video: videoRef, native: useNative, waiting: buffering,
-    diagnostics: settings.playbackStats && expanded, retry: refreshSource,
-    stop: message => {
-      setPlaying(false);
-      setLoading(false);
-      setError(message);
-    },
-  });
   useEffect(() => {
     if (!autoHideControls || !controlsVisible || showQueue || buffering) return;
     const timer = window.setTimeout(() => setControlsVisible(false), 4000);
@@ -345,6 +335,16 @@ export function Player() {
     });
   }, [itemId, source, setPlaying, useNative, connection]);
 
+  const stream = useStreamHealth({
+    connection,
+    id: itemId, source, video: videoRef, native: useNative, waiting: buffering,
+    diagnostics: settings.playbackStats && expanded, play: requestPlayback, retry: refreshSource,
+    stop: message => {
+      setPlaying(false);
+      setLoading(false);
+      setError(message);
+    },
+  });
   useEffect(() => {
     if (playing && !useNative) requestPlayback();
     else {
@@ -573,7 +573,8 @@ export function Player() {
         if (loadedItemRef.current === item.id) setPlaying(true);
       }}
       onPause={() => {
-        if (useNative || connection?.pending) return;
+        // A pause queued before a rapid resume no longer describes the element.
+        if (useNative || connection?.pending || !videoRef.current?.paused) return;
         if (loadedItemRef.current !== item.id) return;
         setPlaying(false);
         saveProgress();

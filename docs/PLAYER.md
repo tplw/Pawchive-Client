@@ -12,6 +12,14 @@ video surface uses the gdkpixbufsink plugin from GStreamer Good.
 It redraws on decoded frames and geometry changes, including a single
 new frame after a paused seek. Idle playback needs no redraw timer.
 
+On Linux with `WEBKIT_DISABLE_DMABUF_RENDERER=1` or
+`WEBKIT_DISABLE_COMPOSITING_MODE=1`, WebKit can hide native video behind
+the page. Automatic sends video to WebView in these configurations.
+Explicit Native reports a surface failure before starting video. Audio
+can still use GStreamer. If WebView freezes with at least two seconds
+buffered and the user still wants playback, Pawchive can restart the
+Linux decoder once on the same source without seeking or reloading.
+
 Automatic normally tries the platform decoder first. On Apple devices with
 VP9 WebM support in WebKit, WebM videos start in WebView. When native
 video produces no frames and the same source plays in WebView for at
@@ -309,10 +317,11 @@ With autoplay enabled, the player can warm the next provider's metadata
 during the last 20 seconds if at least five seconds (or the rest of the
 item) are buffered. Pausing, seeking, hiding the app or changing items
 cancels pending work. The check skips offline items, downloads, direct
-URLs and browsers reporting data saver mode. WebView uses the existing
-size lookup. Native playback resolves the next provider without a password
-prompt and requests up to 512 KiB from eligible remote streams. It can
-reuse the resulting URL for 25 seconds. No second player is started.
+URLs and browsers reporting data saver mode. WebView uses a size lookup
+until the current item is fully buffered. Both engines can then resolve
+eligible streams without a password prompt and request up to 512 KiB.
+Native playback can do so earlier with five seconds of headroom. The
+next item can reuse that URL for 25 seconds. No second player is started.
 
 The HTTP proxy keeps up to eight recent blocks of up to 512 KiB each.
 For 30 seconds, a seek on the same registration can reuse a contained

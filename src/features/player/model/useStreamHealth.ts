@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../../../shared/api";
+import { isLinux } from "../../../shared/lib/platform";
 import { usePlayerStore } from "./store";
 
 export function providerHealth(code: number) {
@@ -54,6 +55,7 @@ type Options = {
   waiting: boolean;
   diagnostics: boolean;
   connection?: PlaybackConnection;
+  play: () => void;
   retry: () => void;
   stop: (message: string) => void;
 };
@@ -76,6 +78,7 @@ export function useStreamHealth(options: Options) {
     const loopback = source?.startsWith("http://127.0.0.1:");
     let active = true;
     let polling = false;
+    let restartedDecoder = false;
     let issue = 0;
     let sample: { bytes: number; at: number } | undefined;
     let rate: number | undefined;
@@ -126,6 +129,18 @@ export function useStreamHealth(options: Options) {
       const stalled = state.playing && idle >= 2000;
       // A network outage must not spend either the retry or the watchdog.
       if (connection && navigator.onLine === false && !blocked()) return;
+      // WebKitGTK can stall at HAVE_CURRENT_DATA even after the entire
+      // MP4 has arrived. Restart decoding once without dropping the source
+      // or changing the deadline for the normal network recovery.
+      if (isLinux && !native && stalled && !restartedDecoder && !blocked() &&
+          !connection?.pending && element?.currentSrc === source && !element.paused &&
+          !element.seeking && !element.error && time > 0 &&
+          element.readyState === HTMLMediaElement.HAVE_CURRENT_DATA &&
+          contiguousEnd(element) - time >= 2 * state.speed) {
+        restartedDecoder = true;
+        element.pause();
+        actions.current.play();
+      }
       if (
         loopback &&
         state.playing &&

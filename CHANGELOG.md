@@ -54,6 +54,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Prevent black video with Linux software rendering overrides in Automatic. Recover a frozen, buffered WebView video without resetting the play position.
+- Ignore a delayed pause event after playback has already resumed.
+
 - Keep completed staging files through drive disconnects. Protect files that replace a download reservation and leave symlinks untouched during cleanup.
 
 - Prevent brief image and title mismatches on a page turn. Skip thumbnail links that would request the original twice or open a cloud sharing page.

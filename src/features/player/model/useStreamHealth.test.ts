@@ -4,6 +4,8 @@ import { api } from "../../../shared/api";
 import { usePlayerStore } from "./store";
 import { PlaybackConnection, providerHealth, useStreamHealth } from "./useStreamHealth";
 
+vi.mock("../../../shared/lib/platform", () => ({ isLinux: true }));
+
 vi.mock("../../../shared/api", () => ({
   api: { reportMediaBuffer: vi.fn().mockResolvedValue(undefined), streamStats: vi.fn() },
 }));
@@ -19,6 +21,7 @@ function mount(remote = false) {
     diagnostics: true,
     playing: true,
     retry: vi.fn(),
+    play: vi.fn(),
     stop: vi.fn(),
   };
   const view = renderHook(() => useStreamHealth(options));
@@ -41,6 +44,48 @@ describe("stream recovery", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
+
+  it("restarts a frozen Linux decoder once without dropping the buffered file", async () => {
+    const view = mount();
+    const video = view.video.current;
+    video.currentTime = 0.17;
+    Object.defineProperties(video, {
+      currentSrc: { value: view.source },
+      readyState: { value: HTMLMediaElement.HAVE_CURRENT_DATA },
+      paused: { value: false },
+      buffered: { value: { length: 1, start: () => 0, end: () => 12 } },
+    });
+    await advance(2000);
+    expect(video.pause).not.toHaveBeenCalled();
+    await advance(1000);
+    expect(video.pause).toHaveBeenCalledOnce();
+    expect(view.play).toHaveBeenCalledOnce();
+    expect(video.currentTime).toBe(0.17);
+    await advance(15000);
+    expect(view.play).toHaveBeenCalledOnce();
+    expect(view.retry).not.toHaveBeenCalled();
+    await advance(3000);
+    expect(view.retry).toHaveBeenCalledOnce();
+  });
+
+  it.each(["paused", "seeking", "new-source", "not-buffered", "playing", "offline"] as const)(
+    "leaves the Linux decoder alone when %s", async reason => {
+      const view = mount(true);
+      const video = view.video.current;
+      video.currentTime = 0.17;
+      Object.defineProperties(video, {
+        currentSrc: { value: reason === "new-source" ? "other" : view.source },
+        readyState: { value: reason === "playing" ? 4 : 2 },
+        paused: { value: reason === "paused" },
+        seeking: { value: reason === "seeking" },
+        buffered: { value: { length: 1, start: () => 0, end: () => reason === "not-buffered" ? 0.2 : 12 } },
+      });
+      if (reason === "offline") view.connection!.pending = true;
+      await advance(5000);
+      expect(video.pause).not.toHaveBeenCalled();
+      expect(view.play).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps downloads throttled during a stall, refreshes once and stops a repeat stall", async () => {
     const view = mount();

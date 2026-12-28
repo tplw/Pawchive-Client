@@ -622,6 +622,19 @@ describe("player", () => {
     }
   });
 
+  it("ignores a queued pause event after WebView has already resumed", async () => {
+    const view = render(<Player />);
+    const video = view.container.querySelector("video")!;
+    await waitFor(() => expect(video.src).toBe(item.url));
+    fireEvent.loadedMetadata(video);
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+    fireEvent.pause(video);
+    expect(usePlayerStore.getState().playing).toBe(true);
+    Object.defineProperty(video, "paused", { value: true });
+    fireEvent.pause(video);
+    expect(usePlayerStore.getState().playing).toBe(false);
+  });
+
   it("keeps a confirmed WebView rewind ahead of an older file-path resume point", async () => {
     const view = render(<Player />);
     const video = view.container.querySelector("video")!;

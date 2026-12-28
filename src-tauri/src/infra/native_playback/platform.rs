@@ -83,6 +83,26 @@ pub(crate) async fn play(
         };
         let (c, reply) = next.ok_or_else(disconnected)?;
         let [x, y, w, h] = c.rect;
+        // With either WebKitGTK software override, a decoded frame can
+        // remain behind an opaque page even as GStreamer's clock advances.
+        // Let Automatic use WebView before playback or progress starts.
+        #[cfg(target_os = "linux")]
+        if initial.is_some()
+            && w > 0.
+            && [
+                "WEBKIT_DISABLE_DMABUF_RENDERER",
+                "WEBKIT_DISABLE_COMPOSITING_MODE",
+            ]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| value == "1"))
+        {
+            return Ok(PlaybackResult {
+                reason: "failed",
+                failure: Some("surface"),
+                position,
+                duration: 0.,
+            });
+        }
         let seek = c
             .seek
             .or(initial.as_ref().map(|_| position))
