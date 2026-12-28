@@ -94,7 +94,18 @@ describe("settings", () => {
     ));
   });
 
-  it("persists the selected playback engine", async () => {
+  it("starts in Automatic and saves an explicit WebView selection", async () => {
+    wrapper(<SettingsPage />);
+    const engine = screen.getByLabelText("Playback engine");
+    expect(engine).toHaveValue("automatic");
+    fireEvent.change(engine, { target: { value: "webView" } });
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ playbackEngine: "webView" }),
+    ));
+  });
+
+  it("preserves the saved playback engine until the user changes it", async () => {
+    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, playbackEngine: "webView" } });
     wrapper(<SettingsPage />);
     const engine = screen.getByLabelText("Playback engine");
     expect(engine).toHaveValue("webView");

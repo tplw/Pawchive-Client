@@ -29,7 +29,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hideAiPosts: false,
   postCardSize: isMobile ? "small" : "medium",
   autoplayNext: true,
-  playbackEngine: "webView",
+  playbackEngine: "automatic",
   playbackStats: false,
   resumePlayback: true,
   reduceMotion: false,

@@ -35,9 +35,9 @@ pub enum FilteredPostDisplay {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum PlaybackEngine {
+    #[default]
     Automatic,
     Native,
-    #[default]
     WebView,
 }
 
@@ -252,6 +252,29 @@ impl AppSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_is_the_default_without_overriding_a_saved_engine() {
+        assert_eq!(
+            AppSettings::default().playback_engine,
+            PlaybackEngine::Automatic
+        );
+        let old: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.playback_engine, PlaybackEngine::Automatic);
+        for engine in [
+            PlaybackEngine::WebView,
+            PlaybackEngine::Native,
+            PlaybackEngine::Automatic,
+        ] {
+            let settings = AppSettings {
+                playback_engine: engine,
+                ..Default::default()
+            };
+            let raw = serde_json::to_string(&settings).unwrap();
+            let restored: AppSettings = serde_json::from_str(&raw).unwrap();
+            assert_eq!(restored.playback_engine, engine);
+        }
+    }
 
     #[test]
     fn drive_info_fetch_defaults_off_and_round_trips_camel_case() {

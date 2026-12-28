@@ -218,9 +218,9 @@ keystore copies and the recovery password in separate, backed-up locations.
 - Transcoding is desktop-only and is hidden on Android.
 - Local playback uses the loopback media server with HTTP range support, so
   downloaded audio/video plays offline and can seek.
-- Codec support depends on the installed Android System WebView. MP4/H.264,
-  WebM/VP8-9, MP3, AAC, FLAC and Opus are typically available; MKV/AVI are not
-  guaranteed.
+- Automatic chooses between Android MediaPlayer and the system WebView.
+  Codec support varies by device. MP4/H.264, WebM/VP8-9, MP3, AAC, FLAC
+  and Opus are typically available. MKV/AVI support varies.
 - A network security config permits cleartext only for the Tauri asset host and
   the loopback media server (`127.0.0.1`, `localhost`, `tauri.localhost`,
   `ipc.localhost`). Remote archive and media requests still use HTTPS. Debug
@@ -238,7 +238,7 @@ keystore copies and the recovery password in separate, backed-up locations.
 - Local release APKs need signing before installation.
 - App-specific downloads are removed when the app is uninstalled and are not
   exposed through the system Files app on all devices.
-- Watch progress is saved when the app is backgrounded. Experimental native
+- Watch progress is saved when the app is backgrounded. Native
   playback uses Android MediaPlayer with a TextureView. On Android 8 and
   later, supported devices can put the same activity into picture-in-picture.
   WebView playback requires a compatible WebView API for this feature.

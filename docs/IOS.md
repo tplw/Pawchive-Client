@@ -124,9 +124,9 @@ version, IPA URL and file size live in
 
 - Browsing, search, creator profiles and post detail.
 - Playlists, queue, favorites and settings.
-- WKWebView playback by default. The experimental AVPlayer engine supports
-  picture-in-picture on compatible devices through AVKit and the audio
-  background mode.
+- Automatic chooses between AVPlayer and WKWebView for each file.
+  AVPlayer supports picture-in-picture on compatible devices through
+  AVKit and the audio background mode.
 - Image viewer and fullscreen overlay with swipe navigation.
 - Optional Pawchive login and favorite sync from Settings (the Account page and
   Account tab have been removed). Favorite creators can sync automatically on

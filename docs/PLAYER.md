@@ -1,11 +1,11 @@
 # Player Engine Evaluation
 
-Pawchive uses the system WebView by default and offers an experimental
-native engine. Both use the same player interface.
+Pawchive defaults to Automatic for new profiles and preserves saved
+engine choices. Native playback and WebView share the same controls.
 
 ## Choosing a playback engine
 
-Choose **Settings → Player → Playback engine**. WebView is the default.
+Choose **Settings → Player → Playback engine** to change engines.
 Native (Experimental) uses AVPlayer on macOS and iOS, MediaPlayer on
 Android, Media Foundation on Windows and GStreamer on Linux. The Linux
 video surface uses the gdkpixbufsink plugin from GStreamer Good.

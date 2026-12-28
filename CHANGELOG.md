@@ -19,6 +19,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Start new profiles in Automatic playback mode. Keep the playback engine already saved on each device.
+
 - Open, filter and sort large download histories faster. Skip scanning every saved playback position on startup.
 
 - Resume interrupted transfers when the original download drive returns, even after restarting Pawchive. Leave manually paused and cancelled transfers alone.

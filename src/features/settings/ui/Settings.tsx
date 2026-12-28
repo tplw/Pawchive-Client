@@ -28,7 +28,7 @@ import {
   type ChangeEvent,
   type ReactNode,
 } from "react";
-import { SPEEDS, serviceLabel } from "../../../shared/lib/constants";
+import { DEFAULT_SETTINGS, SPEEDS, serviceLabel } from "../../../shared/lib/constants";
 import { removeBlockedCreator } from "../../../shared/lib/blockedCreators";
 import { queryKeys } from "../../../shared/query/keys";
 import {
@@ -516,7 +516,7 @@ export function SettingsPage() {
             <label className="flex items-center justify-between gap-3 py-1.5 text-xs font-medium text-ink">
               Playback engine
               <select
-                value={settings.playbackEngine ?? "webView"}
+                value={settings.playbackEngine ?? DEFAULT_SETTINGS.playbackEngine}
                 onChange={(event) => void saveSettings({ playbackEngine: event.target.value as PlaybackEngine })}
                 className="h-8 rounded-lg border border-line bg-base px-2 text-xs text-ink outline-none focus:border-accent/70"
               >
