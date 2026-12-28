@@ -39,6 +39,10 @@ project follows [Semantic Versioning](https://semver.org/).
 - Apply cache size changes immediately, release unused preloads and stop pending segment or conversion requests when cancelled.
 - Fix Apple Silicon release linking, black video with Linux software rendering, paused seeks on Windows and stale buffer indicators after seeking on Android.
 
+### Security
+
+- Update the HTML sanitizer used for archive content and the D-Bus library used on Linux.
+
 ## 1.1.0 - 2026-12-19
 
 ### Added

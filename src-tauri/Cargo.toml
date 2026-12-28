@@ -38,7 +38,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 thiserror = "2.0.21"
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 url = "2.5.9"
-ammonia = "4.2.5"
+ammonia = "4.2.8"
 jiff = "0.2.38"
 semver = "1.0"
 regex = "1.13.2"
