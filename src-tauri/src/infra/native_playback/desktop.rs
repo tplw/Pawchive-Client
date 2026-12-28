@@ -27,7 +27,7 @@ pub(super) async fn update(id: u64, source: Option<String>, args: [f64; 9]) -> O
     app.run_on_main_thread(move || {
         #[cfg(windows)]
         let host = match app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
-            Some(handle) => handle.0 as *mut c_void,
+            Some(handle) => handle.0,
             None => return,
         };
         #[cfg(not(windows))]
