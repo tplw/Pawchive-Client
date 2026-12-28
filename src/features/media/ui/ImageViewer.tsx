@@ -12,6 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import { cn } from "../../../shared/lib/format";
 import { useFullscreen } from "../../../shared/lib/useFullscreen";
+import { useStatusBarHidden } from "../../../shared/lib/useStatusBarHidden";
 import { useIsLandscape } from "../../../shared/lib/orientation";
 import { isMobile } from "../../../shared/lib/platform";
 import { useAppStore } from "../../../app/store";
@@ -72,7 +73,8 @@ export function ImageViewer({
   const previousFocus = useRef<HTMLElement | null>(null);
   const image = images[index];
   const autoHideControls = isLandscape && (isMobile || fullscreen);
-  const { displaySrc, thumbnailUrl, progress, failed, handleImageError } =
+  useStatusBarHidden(Boolean(image) && isLandscape);
+  const { displaySrc, thumbnailUrl, progress, failed, fetched, handleImageError } =
     useImageViewerSource({ image, cacheMedia, offlineOnly });
   const imageLoaded = loaded?.image === image && loaded?.src === displaySrc;
   const { zoom, setZoom, pan, setPan } = useReadingPosition(
@@ -87,14 +89,14 @@ export function ImageViewer({
   }, [displaySrc, image]);
 
   const transferLabel = progress === null ? null : progress === 0 ? "Fetching image…" : `${progress}%`;
-  const waitingForImage = !failed && !imageLoaded;
+  const waitingForImage = !failed && !imageLoaded && !fetched;
   useLayoutEffect(() => {
     setShowLoading(false);
     if (!waitingForImage) return;
     // Mobile decoders can spend several frames on a large, already fetched
     // page. Keep a longer fallback in case the browser evicted the bytes.
-    const fetched = image?.url && (isImagePrefetched(image.url) || cachedImagePrefetched(image.url));
-    const timer = window.setTimeout(() => setShowLoading(true), fetched ? 1200 : 180);
+    const recentlyFetched = image?.url && (isImagePrefetched(image.url) || cachedImagePrefetched(image.url));
+    const timer = window.setTimeout(() => setShowLoading(true), recentlyFetched ? 1200 : 180);
     return () => window.clearTimeout(timer);
   }, [image?.url, image?.localPath, index, waitingForImage]);
 
@@ -203,7 +205,7 @@ export function ImageViewer({
   }, []);
 
   if (!image) return null;
-  const backdrop = oversizedImage(image.localPath || image.url) ? thumbnailUrl : displaySrc;
+  const backdrop = isMobile || oversizedImage(image.localPath || image.url) ? thumbnailUrl : displaySrc;
 
   return createPortal(
     <div

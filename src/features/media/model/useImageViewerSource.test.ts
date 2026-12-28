@@ -74,6 +74,7 @@ describe("image viewer source", () => {
     await waitFor(() =>
       expect(result.current.displaySrc).toBe("http://127.0.0.1/media/local"),
     );
+    expect(result.current.fetched).toBe(true);
     expect(localMediaUrl).toHaveBeenCalledWith(localImage.localPath);
     expect(fetchMock).not.toHaveBeenCalled();
     localMediaUrl.mockRestore();
@@ -216,6 +217,43 @@ describe("image viewer source", () => {
       expect(result.current.progress).toBe(100);
       unmount();
       expect(release).toHaveBeenCalledWith("blob:full");
+    } finally {
+      create.mockRestore();
+      release.mockRestore();
+    }
+  });
+
+  it("reuses recently fetched originals on revisits and releases them when closing", () => {
+    const requests: XMLHttpRequest[] = [];
+    const release = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const create = vi.spyOn(URL, "createObjectURL")
+      .mockReturnValueOnce("blob:first").mockReturnValueOnce("blob:second");
+    vi.stubGlobal("XMLHttpRequest", class {
+      constructor() { requests.push(this as unknown as XMLHttpRequest); }
+      open() {}
+      send() {}
+      abort() {}
+      status = 200;
+      response = new Blob(["abc"]);
+    });
+    try {
+      const second = { ...image, url: image.url + "?second" };
+      const view = renderHook((page: Attachment) => useImageViewerSource({ image: page, cacheMedia: false }), {
+        initialProps: image,
+      });
+      act(() => requests[0].onload?.(new ProgressEvent("load")));
+      expect(view.result.current.fetched).toBe(true);
+      view.rerender(second);
+      act(() => requests[1].onload?.(new ProgressEvent("load")));
+      view.rerender(image);
+      expect(view.result.current.displaySrc).toBe("blob:first");
+      expect(view.result.current.fetched).toBe(true);
+      expect(view.result.current.progress).toBeNull();
+      expect(requests).toHaveLength(2);
+      expect(release).not.toHaveBeenCalledWith("blob:first");
+      view.unmount();
+      expect(release).toHaveBeenCalledWith("blob:first");
+      expect(release).toHaveBeenCalledWith("blob:second");
     } finally {
       create.mockRestore();
       release.mockRestore();

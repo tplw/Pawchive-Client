@@ -35,6 +35,7 @@ project follows [Semantic Versioning](https://semver.org/).
 - Recover interrupted streams when connectivity returns. Respect pauses and queue changes, renew temporary Pawchive links and avoid combining different versions of a file.
 - Check external media availability before offering playback. Skip unresolved entries and stop the previous item if the new source fails.
 - Keep Pawchive in fullscreen when minimizing a video or closing an image. Keep cached comic pages navigable without flashing a loading spinner or the wrong title.
+- Reuse recently fetched images across page turns and revisits, avoid loading spinners after a completed transfer, and hide the iOS status bar in landscape image viewing.
 - Keep creator placeholders black and remove white avatar outlines during loading.
 - Protect completed transfers and replacement files after a crash or drive disconnect. Match local copies by their full path.
 - Apply cache size changes immediately, release unused preloads and stop pending segment or conversion requests when cancelled.

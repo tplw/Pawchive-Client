@@ -44,14 +44,25 @@ export function useImageViewerSource({
   // A page switch renders before the old request is cleaned up. Never
   // present that image or its transfer progress under the new page name.
   const key = localPath || imageUrl;
-  const [source, setSource] = useState<{ key?: string; src: string | null }>();
-  const setDisplaySrc = useCallback((src: string | null) => setSource({ key, src }), [key]);
+  const blobs = useRef(new Map<string, { src: string; size: number }>());
+  const [source, setSource] = useState<{ key?: string; src: string | null; fetched: boolean }>();
+  const setDisplaySrc = useCallback((src: string | null, fetched = false) => setSource({ key, src, fetched }), [key]);
   const current = source && source.key === key;
-  const ready = !current && !localPath && imageUrl
-    ? cacheMedia ? cachedImagePrefetched(imageUrl) : isImagePrefetched(imageUrl) ? imageUrl : null
+  const cached = !current && !localPath && imageUrl
+    ? blobs.current.get(imageUrl)?.src ?? (cacheMedia ? cachedImagePrefetched(imageUrl) : null)
     : null;
+  const ready = cached ?? (!current && !localPath && imageUrl && !cacheMedia && isImagePrefetched(imageUrl) ? imageUrl : null);
   const displaySrc = current ? source.src : ready ?? thumbnailUrl ?? null;
+  const fetched = current ? source.fetched : Boolean(cached);
   useMediaLease(displaySrc);
+
+  useEffect(() => {
+    const retained = blobs.current;
+    return () => {
+      for (const { src } of retained.values()) URL.revokeObjectURL(src);
+      retained.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (imageUrl && displaySrc) {
@@ -65,18 +76,20 @@ export function useImageViewerSource({
     if (localPath) {
       const controller = new AbortController();
       const { signal } = controller;
+      let local = true;
       setProgress(null);
       setDisplaySrc(thumbnailUrl ?? null);
       setFailed(false);
       void api
         .localMediaUrl(localPath)
         .catch(() => {
+          local = false;
           if (signal.aborted || !imageUrl) return null;
           return needsImageResolution(imageUrl) ? resolveImage(imageUrl, signal) : imageUrl;
         })
         .then((url) => {
           if (!signal.aborted) {
-            setDisplaySrc(url);
+            setDisplaySrc(url, local && Boolean(url));
             setFailed(!url);
           }
         })
@@ -91,6 +104,15 @@ export function useImageViewerSource({
       setProgress(null);
       return;
     }
+    const retained = blobs.current.get(imageUrl);
+    if (retained) {
+      blobs.current.delete(imageUrl);
+      blobs.current.set(imageUrl, retained);
+      setProgress(null);
+      setDisplaySrc(retained.src, true);
+      setFailed(false);
+      return;
+    }
     // A completed media-cache prefetch already has a loopback URL. Use it
     // directly so enabling "cache viewed media" does not reintroduce the
     // thumbnail and fetch animation.
@@ -98,7 +120,7 @@ export function useImageViewerSource({
       const cached = cachedImagePrefetched(imageUrl);
       if (cached) {
         setProgress(null);
-        setDisplaySrc(cached);
+        setDisplaySrc(cached, true);
         setFailed(false);
         return;
       }
@@ -107,9 +129,10 @@ export function useImageViewerSource({
     // full URL directly so the thumbnail and the fetch progress never flash.
     if (!cacheMedia && isImagePrefetched(imageUrl)) {
       setProgress(null);
-      setDisplaySrc(imageUrl);
+      const pending = takeImagePrefetch(imageUrl, false);
+      setDisplaySrc(imageUrl, Boolean(pending));
       setFailed(false);
-      return;
+      return () => pending?.release();
     }
     let cancelled = false;
     const controller = new AbortController();
@@ -140,7 +163,7 @@ export function useImageViewerSource({
       waitingForOriginal.current = false;
       setFailed(false);
       window.clearTimeout(fetching);
-      setDisplaySrc(src);
+      setDisplaySrc(src, completed);
       if (completed && reported) {
         setProgress(100);
         hide = window.setTimeout(() => setProgress(null), 250);
@@ -174,13 +197,32 @@ export function useImageViewerSource({
         xhr.onprogress = event => report(event.loaded, event.total);
         xhr.onerror = () => display(src, false);
         xhr.onload = () => {
-          if (cancelled) return;
+          if (cancelled || finished) return;
           if (xhr.status < 200 || xhr.status >= 300 || !xhr.response?.size) {
             display(src, false);
             return;
           }
           objectUrl = URL.createObjectURL(xhr.response);
-          display(objectUrl, true);
+          const size = xhr.response.size;
+          // Keep a small, bounded set of recent originals for page turns and
+          // revisits, even when persistent media caching is disabled.
+          const limit = 32 * 1024 * 1024;
+          if (size <= limit) {
+            const retained = blobs.current;
+            retained.set(imageUrl, { src: objectUrl, size });
+            let total = [...retained.values()].reduce((sum, item) => sum + item.size, 0);
+            while (retained.size > 3 || total > limit) {
+              const oldest = retained.keys().next().value!;
+              const item = retained.get(oldest)!;
+              URL.revokeObjectURL(item.src);
+              retained.delete(oldest);
+              total -= item.size;
+            }
+            display(objectUrl, true);
+            objectUrl = undefined;
+          } else {
+            display(objectUrl, true);
+          }
         };
         xhr.send();
       } catch {
@@ -245,6 +287,10 @@ export function useImageViewerSource({
       return;
     }
     if (imageUrl && imageUrl === displaySrc) forgetImagePrefetched(imageUrl);
+    if (imageUrl && blobs.current.get(imageUrl)?.src === displaySrc) {
+      URL.revokeObjectURL(displaySrc);
+      blobs.current.delete(imageUrl);
+    }
     if (imageUrl && !needsImageResolution(imageUrl) && displaySrc !== imageUrl && !triedDirect.current) {
       triedDirect.current = true;
       setDisplaySrc(imageUrl);
@@ -259,7 +305,7 @@ export function useImageViewerSource({
   }, [displaySrc, imageUrl, thumbnailUrl, setDisplaySrc]);
 
   return {
-    displaySrc, thumbnailUrl,
+    displaySrc, thumbnailUrl, fetched,
     progress: current ? progress : null,
     failed: Boolean(current && failed),
     handleImageError,

@@ -9,9 +9,9 @@ import { useNextMetadata } from "../model/useNextMetadata";
 import { useMediaLease } from "../../../shared/lib/useMediaLease";
 import { Lock, Unlock, Music2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../../../shared/api";
 import { useIsLandscape } from "../../../shared/lib/orientation";
-import { isIos, isMobile, supportsNativePlayback } from "../../../shared/lib/platform";
+import { useStatusBarHidden } from "../../../shared/lib/useStatusBarHidden";
+import { isMobile, supportsNativePlayback } from "../../../shared/lib/platform";
 import { navigate } from "../../../shared/lib/router";
 import { useAppStore } from "../../../app/store";
 import {
@@ -222,20 +222,7 @@ export function Player() {
   });
   const autoHideControls =
     expanded && !isAudio && (fullscreen || (isMobile && isLandscape));
-  const hideStatusBar =
-    isIos && expanded && !isAudio && (isLandscape || fullscreen);
-
-  useEffect(() => {
-    if (!isIos) return;
-    void api.setStatusBarHidden(hideStatusBar).catch(() => undefined);
-  }, [hideStatusBar]);
-
-  useEffect(() => {
-    if (!isIos) return;
-    return () => {
-      void api.setStatusBarHidden(false).catch(() => undefined);
-    };
-  }, []);
+  useStatusBarHidden(expanded && !isAudio && (isLandscape || fullscreen));
 
   useEffect(() => {
     if (!expanded) return;

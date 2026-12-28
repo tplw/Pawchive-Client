@@ -1,12 +1,19 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../../app/store";
 import { api } from "../../../shared/api";
+import { useStatusBarHidden } from "../../../shared/lib/useStatusBarHidden";
 import { DEFAULT_SETTINGS } from "../../../shared/lib/constants";
 import type { Attachment } from "../../../shared/types";
-import { clearImagePrefetchCache } from "../model/imagePrefetch";
+import { clearImagePrefetchCache, markCachedImagePrefetched, takeImagePrefetch } from "../model/imagePrefetch";
 import { rememberDimensions, rememberSize } from "../model/metadata";
 import { ImageViewer } from "./ImageViewer";
+
+vi.mock("../../../shared/lib/platform", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../../shared/lib/platform")>(),
+  isMobile: true,
+  isIos: true,
+}));
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 
@@ -43,6 +50,7 @@ describe("comic image requests", () => {
     vi.stubGlobal("Image", Preload);
     vi.stubGlobal("XMLHttpRequest", Transfer);
     vi.spyOn(api, "setActiveMedia").mockResolvedValue(undefined);
+    vi.spyOn(api, "setStatusBarHidden").mockResolvedValue(undefined);
     useAppStore.setState({ settings: DEFAULT_SETTINGS });
   });
   afterEach(() => {
@@ -51,6 +59,34 @@ describe("comic image requests", () => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it("hides the iOS status bar in landscape and restores it on rotation and close", () => {
+    const matchMedia = vi.spyOn(window, "matchMedia");
+    const portrait = window.matchMedia("(orientation: landscape)");
+    matchMedia.mockReturnValue(portrait);
+    const view = render(<ImageViewer {...viewer} index={0} />);
+    const rotate = (matches: boolean) => {
+      matchMedia.mockReturnValue({ ...portrait, matches });
+      act(() => window.dispatchEvent(new Event("resize")));
+    };
+    rotate(true);
+    expect(api.setStatusBarHidden).toHaveBeenLastCalledWith(true);
+    rotate(false);
+    expect(api.setStatusBarHidden).toHaveBeenLastCalledWith(false);
+    rotate(true);
+    view.unmount();
+    expect(api.setStatusBarHidden).toHaveBeenLastCalledWith(false);
+  });
+
+  it("keeps the status bar hidden while another immersive view is open", () => {
+    const player = renderHook(() => useStatusBarHidden(true));
+    const reader = renderHook(() => useStatusBarHidden(true));
+    expect(api.setStatusBarHidden).toHaveBeenCalledExactlyOnceWith(true);
+    reader.unmount();
+    expect(api.setStatusBarHidden).toHaveBeenCalledTimes(1);
+    player.unmount();
+    expect(api.setStatusBarHidden).toHaveBeenLastCalledWith(false);
   });
 
   it("joins a pending browser image and keeps overlapping pages in flight once", async () => {
@@ -67,6 +103,46 @@ describe("comic image requests", () => {
     await act(async () => {});
     expect(pending.has(images[2].url)).toBe(false);
     expect(pending.has(images[3].url)).toBe(false);
+  });
+
+  it.each([false, true])("does not show a loading overlay for cached images (comic mode %s)", async (comicMode) => {
+    vi.useFakeTimers();
+    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, cacheMedia: true } });
+    const cached = "http://127.0.0.1:1/media/cached.jpg";
+    markCachedImagePrefetched(images[1].url, cached);
+    vi.spyOn(api, "cacheMedia").mockResolvedValue(cached);
+    const view = render(<ImageViewer {...viewer} comicMode={comicMode} index={0} />);
+    await act(async () => {});
+    view.rerender(<ImageViewer {...viewer} comicMode={comicMode} index={1} />);
+    act(() => vi.advanceTimersByTime(1500));
+    expect(screen.queryByText("Loading page…")).toBeNull();
+    expect(screen.getByAltText("b")).toHaveAttribute("src", "http://127.0.0.1:1/media/cached.jpg");
+  });
+
+  it("keeps a completed browser preload alive while its page is displayed", async () => {
+    const view = render(<ImageViewer {...viewer} index={0} />);
+    await act(async () => pending.get(images[1].url)!.onload?.());
+    view.rerender(<ImageViewer {...viewer} index={1} />);
+    await act(async () => {});
+    const retained = takeImagePrefetch(images[1].url, false);
+    expect(retained).not.toBeNull();
+    retained?.release();
+    expect(screen.getByAltText("b")).toHaveAttribute("src", images[1].url);
+    view.unmount();
+    await act(async () => {});
+    expect(takeImagePrefetch(images[1].url, false)).toBeNull();
+  });
+
+  it("does not show a spinner when a pending prefetch finishes before decoding", async () => {
+    vi.useFakeTimers();
+    const view = render(<ImageViewer {...viewer} index={0} />);
+    const b = pending.get(images[1].url)!;
+    view.rerender(<ImageViewer {...viewer} index={1} />);
+    act(() => vi.advanceTimersByTime(200));
+    await act(async () => b.onload?.());
+    act(() => vi.advanceTimersByTime(1500));
+    expect(screen.queryByText("Loading page…")).toBeNull();
+    expect(screen.queryByText("100%")).toBeNull();
   });
 
   it("avoids duplicate speculative work, huge images, restricted pages and offline requests", () => {
