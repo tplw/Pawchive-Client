@@ -41,6 +41,8 @@ targets:
         buildPhase: resources
         type: folder
       - path: LaunchScreen.storyboard
+      - path: ../../PrivacyInfo.xcprivacy
+        buildPhase: resources
     info:
       path: pawchive-client_iOS/Info.plist
       properties:

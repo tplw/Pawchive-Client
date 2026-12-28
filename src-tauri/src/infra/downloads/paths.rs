@@ -2,13 +2,21 @@ use crate::shared::error::{AppError, AppResult};
 use std::path::{Path, PathBuf};
 
 pub(super) async fn remove_if_inside(root: &Path, path: &Path) {
-    let Ok(root) = root.canonicalize() else {
+    // Inspect without following the last component. A replaced symlink
+    // must never turn cleanup into deletion of a different download.
+    if !tokio::fs::symlink_metadata(path)
+        .await
+        .is_ok_and(|meta| meta.is_file())
+    {
+        return;
+    }
+    let (Ok(root), Ok(resolved)) = (
+        tokio::fs::canonicalize(root).await,
+        tokio::fs::canonicalize(path).await,
+    ) else {
         return;
     };
-    let Ok(path) = path.canonicalize() else {
-        return;
-    };
-    if path.starts_with(&root) {
+    if resolved.starts_with(root) {
         let _ = tokio::fs::remove_file(path).await;
     }
 }
@@ -358,6 +366,19 @@ mod tests {
 mod health_tests {
     use super::*;
     use std::fs;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cleaning_a_replaced_download_never_unlinks_a_symlink_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let saved = tmp.path().join("other.mp4");
+        let reserved = tmp.path().join("queued.mp4");
+        fs::write(&saved, b"existing file").unwrap();
+        std::os::unix::fs::symlink(&saved, &reserved).unwrap();
+        remove_if_inside(tmp.path(), &reserved).await;
+        assert_eq!(fs::read(&saved).unwrap(), b"existing file");
+        assert!(fs::symlink_metadata(&reserved).unwrap().is_symlink());
+    }
 
     #[test]
     fn disconnected_downloads_recover_without_claiming_partial_files() {

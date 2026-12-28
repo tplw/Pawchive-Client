@@ -61,7 +61,7 @@ impl DownloadMeter {
 pub(crate) enum TransferProgress<'a> {
     Download {
         state: &'a AppState,
-        app: &'a AppHandle,
+        notify: &'a (dyn Fn(&DownloadRecord) + Sync),
         record: &'a mut DownloadRecord,
         meter: Option<&'a mut DownloadMeter>,
         last_emit: Instant,
@@ -84,7 +84,7 @@ impl TransferProgress<'_> {
         match self {
             Self::Download {
                 state,
-                app,
+                notify,
                 record,
                 meter,
                 last_emit,
@@ -105,7 +105,7 @@ impl TransferProgress<'_> {
                     .await
                     .is_ok()
                 {
-                    let _ = app.emit("download://progress", record.clone());
+                    notify(record);
                 }
             }
             Self::Cache {

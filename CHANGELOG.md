@@ -19,6 +19,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Resume interrupted transfers when the original download drive returns, even after restarting Pawchive. Leave manually paused and cancelled transfers alone.
+- Check available storage before a large download. If only one copy will fit, new transfers can write directly to the destination.
+
 - Verify downloaded content against its saved checksum, flag matching copies across posts, and keep damaged originals intact during repair.
 - Give active playback priority while saving MEGA and Proton files or checking older downloads.
 
@@ -50,6 +53,8 @@ project follows [Semantic Versioning](https://semver.org/).
 - Reuse recent byte ranges during seeks and give playback more bandwidth when the buffer is low.
 
 ### Fixed
+
+- Keep completed staging files through drive disconnects. Protect files that replace a download reservation and leave symlinks untouched during cleanup.
 
 - Prevent brief image and title mismatches on a page turn. Skip thumbnail links that would request the original twice or open a cloud sharing page.
 

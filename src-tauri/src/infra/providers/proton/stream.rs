@@ -71,7 +71,7 @@ pub(crate) async fn download_resolved_to_path<F>(
     path: &Path,
     max_bytes: u64,
     token: Option<&CancellationToken>,
-    mut meter: Option<&mut crate::infra::transfer::DownloadMeter>,
+    reserved: Option<(tokio::fs::File, &mut crate::infra::transfer::DownloadMeter)>,
     mut progress: F,
 ) -> AppResult<(ProtonFile, u64)>
 where
@@ -83,9 +83,10 @@ where
             "the Proton Drive file exceeds the size limit".into(),
         ));
     }
-    let output = tokio::fs::File::create(path)
-        .await
-        .map_err(|error| AppError::Io(format!("could not create Proton Drive file: {error}")))?;
+    let (output, mut meter) = match reserved {
+        Some((file, meter)) => (file, Some(meter)),
+        None => (tokio::fs::File::create(path).await?, None),
+    };
     let mut output = BufWriter::with_capacity(1024 * 1024, output);
     progress(0, Some(file.size));
 

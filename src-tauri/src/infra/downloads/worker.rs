@@ -1,6 +1,6 @@
 use super::paths::remove_if_inside;
 use super::resume;
-use super::{fresh_resolved, ResolvedDownload, ResolvedSource};
+use super::{fresh_resolved, Destination, ResolvedDownload, ResolvedSource};
 use crate::app::state::AppState;
 use crate::infra::archive_links;
 use crate::infra::transfer::DownloadMeter;
@@ -31,21 +31,23 @@ fn remove_worker_token(state: &AppState, id: &str, token: &Arc<CancellationToken
 pub(super) async fn run(
     state: AppState,
     app: AppHandle,
-    root: PathBuf,
+    mut destination: Destination,
     mut record: DownloadRecord,
     token: Arc<CancellationToken>,
     resolved: Option<ResolvedDownload>,
 ) {
-    let slot = state.download_gate.acquire(&record.id, &token).await;
-    let result = if slot.is_some() {
-        tokio::select! {
-            _ = token.cancelled() => Err(AppError::Cancelled),
-            _ = tokio::time::sleep(Duration::from_millis(350)) =>
-                download_file(&state, &app, &mut record, &token, resolved).await,
-        }
-    } else {
-        Err(AppError::Cancelled)
+    let notify = |row: &DownloadRecord| {
+        let _ = app.emit("download://progress", row);
     };
+    let result = run_transfer(
+        &state,
+        &notify,
+        &mut destination,
+        &mut record,
+        &token,
+        resolved,
+    )
+    .await;
     let record_id = record.id.clone();
     use super::background::DownloadOutcome;
     let outcome = match result {
@@ -88,7 +90,9 @@ pub(super) async fn run(
             }
         }
         Ok(_) | Err(AppError::Cancelled) => {
-            remove_active_file(&state, &root, &record).await;
+            if destination.can_cleanup(Path::new(&record.file_path)).await {
+                remove_active_file(&state, &destination.root, &record).await;
+            }
             let db = Arc::clone(&state.db);
             let id = record.id.clone();
             let total = record.total_bytes;
@@ -100,9 +104,7 @@ pub(super) async fn run(
             if status == "cancelled" {
                 resume::discard(&state.app_data_dir, &id).await;
             }
-            let kept = resume::load(&state.app_data_dir, &id)
-                .await
-                .map_or(0, |p| p.offset as i64);
+            let kept = resume::retained_bytes(&state.app_data_dir, &id).await;
             if blocking(move || db.update_download(&id, kept, total, status, None))
                 .await
                 .is_ok()
@@ -115,7 +117,9 @@ pub(super) async fn run(
             DownloadOutcome::Cancelled
         }
         Err(error) => {
-            remove_active_file(&state, &root, &record).await;
+            if destination.can_cleanup(Path::new(&record.file_path)).await {
+                remove_active_file(&state, &destination.root, &record).await;
+            }
             finish_error(&state, &app, &record, &error.to_string()).await;
             DownloadOutcome::Failed
         }
@@ -144,17 +148,94 @@ pub(super) async fn remove_active_file(state: &AppState, root: &Path, record: &D
     }
 }
 
+pub(super) async fn run_transfer(
+    state: &AppState,
+    notify: &(dyn Fn(&DownloadRecord) + Sync),
+    destination: &mut Destination,
+    record: &mut DownloadRecord,
+    token: &CancellationToken,
+    mut resolved: Option<ResolvedDownload>,
+) -> AppResult<DownloadMeter> {
+    let mut restoring = record.error.as_deref() == Some(super::WAITING);
+    loop {
+        let Some(slot) = state.download_gate.acquire(&record.id, token).await else {
+            return Err(AppError::Cancelled);
+        };
+        if !restoring && destination.connected().await {
+            tokio::select! {
+                _ = token.cancelled() => return Err(AppError::Cancelled),
+                _ = tokio::time::sleep(Duration::from_millis(350)) => {}
+            }
+            let watch = destination.clone();
+            let result = tokio::select! {
+                result = download_file(state,notify,record,token,resolved.take(),destination) => result,
+                _ = watch.disconnected(), if watch.binding.is_some() => Err(AppError::Io("Download drive disconnected".into())),
+            };
+            if result.is_ok()
+                || matches!(result, Err(AppError::Cancelled))
+                || destination.connected().await
+            {
+                return result;
+            }
+        }
+        // Leave the queue slot available to other jobs while the drive is
+        // gone. The worker token remains live for Pause, Cancel and Clear.
+        drop(slot);
+        destination.opened = false;
+        if token.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        if !restoring {
+            record.status = "queued".into();
+            record.error = Some(super::WAITING.into());
+            record.downloaded_bytes = resume::retained_bytes(&state.app_data_dir, &record.id).await;
+            record.updated_at = now_ts();
+            let db = state.db.clone();
+            let queued = record.clone();
+            let drive = destination.clone();
+            blocking(move || db.wait_for_drive(&queued, &drive)).await?;
+            notify(record);
+        }
+        destination.wait(token, || state.download_dir()).await?;
+        if token.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        destination.prepare_retry(state, record).await?;
+        record.error = None;
+        record.downloaded_bytes = resume::retained_bytes(&state.app_data_dir, &record.id).await;
+        record.updated_at = now_ts();
+        notify(record);
+        // A provider URL may have expired during the wait.
+        resolved = None;
+        restoring = false;
+        state.download_gate.register(&record.id);
+    }
+}
+
 async fn download_file(
     state: &AppState,
-    app: &AppHandle,
+    notify: &(dyn Fn(&DownloadRecord) + Sync),
     record: &mut DownloadRecord,
     token: &CancellationToken,
     resolved: Option<ResolvedDownload>,
+    destination: &mut Destination,
 ) -> AppResult<DownloadMeter> {
     // Progress events carry the whole record, so keep the in-memory status in
     // sync with the DB row before the first event is emitted.
     record.status = "downloading".into();
     record.updated_at = now_ts();
+    if let Some((part, size)) = resume::ready(&state.app_data_dir, &record.id).await {
+        record.total_bytes = Some(size as i64);
+        record.downloaded_bytes = size as i64;
+        let db = state.db.clone();
+        let id = record.id.clone();
+        blocking(move || {
+            db.update_download(&id, size as i64, Some(size as i64), "downloading", None)
+        })
+        .await?;
+        notify(record);
+        return publish_stage(state, record, destination, &part, size, token).await;
+    }
     let resolved = fresh_resolved(resolved);
     let mut prior = resume::load(&state.app_data_dir, &record.id).await;
     match crate::infra::providers::resolution_kind(&record.url) {
@@ -166,7 +247,7 @@ async fn download_file(
                     file = state.mega.resolve(&record.url) => file?,
                 },
             };
-            return download_mega_file(state, app, record, token, file).await;
+            return download_mega_file(state, notify, record, token, file, destination).await;
         }
         crate::infra::providers::ResolutionKind::Proton => {
             let file = match resolved {
@@ -176,7 +257,7 @@ async fn download_file(
                     file = state.proton.resolve(&record.url) => file?,
                 },
             };
-            return download_proton_file(state, app, record, token, file).await;
+            return download_proton_file(state, notify, record, token, file, destination).await;
         }
         crate::infra::providers::ResolutionKind::Remote => {
             // Provider metadata resolution can take seconds. Let a cancel
@@ -224,12 +305,13 @@ async fn download_file(
                 }
                 return save_download_response(
                     state,
-                    app,
+                    notify,
                     record,
                     response,
                     Some(media.size as i64),
                     prior,
                     token,
+                    destination,
                 )
                 .await;
             }
@@ -243,17 +325,29 @@ async fn download_file(
             response = fetch_with_retry(state, record, token, None).await?;
         }
     }
-    save_download_response(state, app, record, response, None, prior, token).await
+    save_download_response(
+        state,
+        notify,
+        record,
+        response,
+        None,
+        prior,
+        token,
+        destination,
+    )
+    .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn save_download_response(
     state: &AppState,
-    app: &AppHandle,
+    notify: &(dyn Fn(&DownloadRecord) + Sync),
     record: &mut DownloadRecord,
     response: reqwest::Response,
     known_total: Option<i64>,
     prior: Option<resume::Partial>,
     token: &CancellationToken,
+    destination: &mut Destination,
 ) -> AppResult<DownloadMeter> {
     let offset = prior.as_ref().map_or(0, |p| p.offset);
     let status = response.status();
@@ -297,17 +391,30 @@ async fn save_download_response(
         blocking(move || db.update_download(&id, offset as i64, total, "downloading", None))
             .await?;
     }
-    let staged = resume::open(
-        &state.app_data_dir,
-        &record.id,
-        &response,
-        record.total_bytes,
-        prior,
+    let can_stage = super::storage::preflight(
+        Path::new(&record.file_path),
+        Some(&state.app_data_dir),
+        record.total_bytes.map(|n| n as u64),
+        offset,
     )
     .await?;
+    let staged = if can_stage {
+        resume::open(
+            &state.app_data_dir,
+            &record.id,
+            &response,
+            record.total_bytes,
+            prior,
+        )
+        .await?
+    } else {
+        // Only a fresh request may bypass staging. Never discard a
+        // resumable prefix merely because storage is temporarily low.
+        None
+    };
     let (file, part) = match staged {
         Some((file, path)) => (file, Some(path)),
-        None => (tokio::fs::File::create(&record.file_path).await?, None),
+        None => (destination.open(Path::new(&record.file_path)).await?, None),
     };
     let mut meter = DownloadMeter::new(state.media_server.priority());
     let mut file = BufWriter::with_capacity(1024 * 1024, file);
@@ -315,7 +422,7 @@ async fn save_download_response(
         let total = record.total_bytes.map(|value| value as u64);
         let mut progress = crate::infra::transfer::TransferProgress::Download {
             state,
-            app,
+            notify,
             record: &mut *record,
             // A staged file can include a verified prefix from a previous
             // attempt. Hash it during the existing copy to its final path.
@@ -361,37 +468,53 @@ async fn save_download_response(
             ));
         }
     }
-    drop(file);
     if let Some(part) = part {
-        let mut source = tokio::fs::File::open(&part).await?;
-        let mut target = tokio::fs::OpenOptions::new()
-            .write(true)
-            .open(&record.file_path)
-            .await?;
-        if target.metadata().await?.len() != 0 {
-            return Err(AppError::Io("Reserved download path changed".into()));
-        }
-        let copied = tokio::select! {
-            _ = token.cancelled()=>return Err(AppError::Cancelled),
-            result = super::integrity::copy_verified(&mut source, &mut target, &mut meter) => result?,
-        };
-        target.flush().await?;
-        if copied != downloaded {
-            return Err(AppError::Io("Incomplete local download copy".into()));
-        }
-        drop(source);
+        file.get_ref().sync_data().await?;
+        drop(file);
+        resume::mark_ready(&part, downloaded).await?;
+        return publish_stage(state, record, destination, &part, downloaded, token).await;
+    }
+    if !can_stage {
         resume::discard(&state.app_data_dir, &record.id).await;
     }
     Ok(meter)
 }
 
+async fn publish_stage(
+    state: &AppState,
+    record: &DownloadRecord,
+    destination: &mut Destination,
+    part: &Path,
+    size: u64,
+    token: &CancellationToken,
+) -> AppResult<DownloadMeter> {
+    super::storage::preflight(Path::new(&record.file_path), None, Some(size), 0).await?;
+    let mut source = tokio::fs::File::open(part).await?;
+    let mut target = destination.open(Path::new(&record.file_path)).await?;
+    let mut meter = DownloadMeter::new(state.media_server.priority());
+    let copied = tokio::select! {
+        _ = token.cancelled() => return Err(AppError::Cancelled),
+        result = super::integrity::copy_verified(&mut source, &mut target, &mut meter) => result?,
+    };
+    target.flush().await?;
+    target.sync_data().await?;
+    if copied != size || !destination.owns(Path::new(&record.file_path)).await {
+        return Err(AppError::Io("Incomplete local download copy".into()));
+    }
+    drop(source);
+    resume::discard(&state.app_data_dir, &record.id).await;
+    Ok(meter)
+}
+
 async fn download_mega_file(
     state: &AppState,
-    app: &AppHandle,
+    notify: &(dyn Fn(&DownloadRecord) + Sync),
     record: &mut DownloadRecord,
     token: &CancellationToken,
     file: crate::infra::providers::mega::MegaFile,
+    destination: &mut Destination,
 ) -> AppResult<DownloadMeter> {
+    super::storage::preflight(Path::new(&record.file_path), None, Some(file.size), 0).await?;
     record.total_bytes = Some(file.size as i64);
     {
         let db = Arc::clone(&state.db);
@@ -408,7 +531,7 @@ async fn download_mega_file(
         &path,
         u64::MAX,
         Some(token),
-        Some(&mut meter),
+        Some((destination.open(&path).await?, &mut meter)),
         |downloaded, _total| {
             record.downloaded_bytes = downloaded as i64;
             if last_emit.elapsed() >= Duration::from_millis(220) {
@@ -416,7 +539,7 @@ async fn download_mega_file(
                 // Keep progress events on the UI path. The final completion
                 // write persists the authoritative byte count; doing a
                 // synchronous SQLite write here would block the async worker.
-                let _ = app.emit("download://progress", record.clone());
+                notify(record);
             }
         },
     )
@@ -427,11 +550,13 @@ async fn download_mega_file(
 
 async fn download_proton_file(
     state: &AppState,
-    app: &AppHandle,
+    notify: &(dyn Fn(&DownloadRecord) + Sync),
     record: &mut DownloadRecord,
     token: &CancellationToken,
     file: crate::infra::providers::proton::ProtonFile,
+    destination: &mut Destination,
 ) -> AppResult<DownloadMeter> {
+    super::storage::preflight(Path::new(&record.file_path), None, Some(file.size), 0).await?;
     record.total_bytes = Some(file.size as i64);
     {
         let db = Arc::clone(&state.db);
@@ -447,12 +572,12 @@ async fn download_proton_file(
         &path,
         u64::MAX,
         Some(token),
-        Some(&mut meter),
+        Some((destination.open(&path).await?, &mut meter)),
         |downloaded, _total| {
             record.downloaded_bytes = downloaded as i64;
             if last_emit.elapsed() >= Duration::from_millis(220) {
                 last_emit = Instant::now();
-                let _ = app.emit("download://progress", record.clone());
+                notify(record);
             }
         },
     )
@@ -562,9 +687,7 @@ pub(super) async fn fetch_with_retry(
 }
 
 async fn finish_error(state: &AppState, app: &AppHandle, record: &DownloadRecord, message: &str) {
-    let kept = resume::load(&state.app_data_dir, &record.id)
-        .await
-        .map_or(0, |p| p.offset as i64);
+    let kept = resume::retained_bytes(&state.app_data_dir, &record.id).await;
     {
         let db = Arc::clone(&state.db);
         let id = record.id.clone();

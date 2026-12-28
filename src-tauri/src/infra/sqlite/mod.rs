@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0010_creator_search.sql"),
     include_str!("../../../migrations/0011_archive_references.sql"),
     include_str!("../../../migrations/0012_download_integrity.sql"),
+    include_str!("../../../migrations/0013_drive_waits.sql"),
 ];
 
 /// Preserve the raw corrupt settings row before the app falls back to defaults.

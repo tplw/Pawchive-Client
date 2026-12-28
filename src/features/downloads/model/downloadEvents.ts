@@ -29,10 +29,16 @@ export function reconcileActive(history: DownloadRecord[], snapshot: DownloadRec
     const update = active.get(row.id);
     if (!update) return null;
     active.delete(row.id);
-    if (update.updatedAt < row.updatedAt || update.downloadedBytes < row.downloadedBytes ||
-        (row.status === "downloading" && update.status === "queued")) continue;
+    if (update.updatedAt < row.updatedAt) continue;
+    // A disconnected drive moves an active transfer back to queued. The
+    // validated prefix can be shorter than the last in-memory byte count.
+    const driveTransition = (update.status === "queued" && update.error) ||
+      (row.status === "queued" && row.error && !update.error);
+    if (!driveTransition && (update.downloadedBytes < row.downloadedBytes ||
+        (row.status === "downloading" && update.status === "queued"))) continue;
     if (update.downloadedBytes === row.downloadedBytes && update.status === row.status &&
-        update.totalBytes === row.totalBytes) continue;
+        update.totalBytes === row.totalBytes && update.error === row.error &&
+        update.filePath === row.filePath) continue;
     if (next === history) next = history.slice();
     next[index] = { ...update, thumbnailUrl: update.thumbnailUrl ?? row.thumbnailUrl };
   }

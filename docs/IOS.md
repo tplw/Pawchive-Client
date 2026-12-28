@@ -234,3 +234,11 @@ data. If `tauri ios init` regenerates the Podfile and `pod install` complains
 about a missing `pawchive-client_macOS` target, remove that macOS target block
 from `src-tauri/gen/apple/Podfile` (the Xcode project only contains the iOS
 target) and run `pod install` again.
+
+### Storage checks
+
+Both Apple bundles include `src-tauri/PrivacyInfo.xcprivacy`. The storage
+check only needs to determine whether the current transfer fits. File
+timestamps help decide which downloads need verification. Keep the resource
+entry in the generated Xcode project and `project.yml` when regenerating
+the app. The declarations follow [Apple’s API reason list](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons).

@@ -155,7 +155,13 @@ pub fn run() {
             // Remove abandoned partial downloads and enforce the cache limit
             // even if the app previously exited without finishing a cleanup.
             let cleanup_state = app.state::<AppState>().inner().clone();
+            let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                if let Err(error) =
+                    crate::infra::downloads::restore_drive_waits(&cleanup_state, &handle).await
+                {
+                    tracing::warn!(%error, "could not restore disconnected downloads");
+                }
                 crate::infra::media_cache::cleanup_stale(&cache_dir).await;
                 crate::infra::media_cache::prune_cache(
                     &cache_dir,

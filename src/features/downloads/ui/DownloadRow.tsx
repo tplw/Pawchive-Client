@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useState } from "react";
 import { api } from "../../../shared/api";
 import { serviceLabel } from "../../../shared/lib/constants";
 import { cn, formatBytes, formatRelative } from "../../../shared/lib/format";
@@ -68,6 +68,7 @@ export const DownloadRow = memo(function DownloadRow({
   record: DownloadRecord;
 }) {
   const queryClient = useQueryClient();
+  const descriptionId = useId();
   const toast = useAppStore((state) => state.toast);
   const reportError = useAppStore((state) => state.reportError);
   const hideSourceTags = useAppStore((state) => state.settings.hideSourceTags);
@@ -190,6 +191,7 @@ export const DownloadRow = memo(function DownloadRow({
           type="button"
           disabled={!canOpen}
           onClick={open}
+          aria-describedby={record.duplicate && !issue ? descriptionId : undefined}
           aria-label={
             canOpen
               ? record.mediaKind === "image"
@@ -238,10 +240,13 @@ export const DownloadRow = memo(function DownloadRow({
                 {record.title || record.fileName}
               </p>
             </div>
-            <p className="mt-0.5 truncate text-[10px] text-muted">
-              {record.creatorName ? `${record.creatorName} · ` : ""}
-              {hideSourceTags ? null : `${serviceLabel(record.service)} · `}
-              {record.fileName}{record.duplicate && !issue ? " · Duplicate copy" : ""}
+            <p id={descriptionId} className="mt-0.5 truncate text-[10px] text-muted">
+              {[
+                record.creatorName,
+                !hideSourceTags && record.service && serviceLabel(record.service),
+                record.fileName,
+                record.duplicate && !issue && "Duplicate copy",
+              ].filter(Boolean).join(" · ")}
             </p>
             <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[9px] text-dim">
               <span className="uppercase tracking-[0.12em]">

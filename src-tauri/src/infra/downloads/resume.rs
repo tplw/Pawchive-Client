@@ -21,9 +21,51 @@ fn path(root: &Path, id: &str) -> Option<PathBuf> {
 
 pub(super) async fn discard(root: &Path, id: &str) {
     if let Some(path) = path(root, id) {
+        let _ = fs::remove_file(path.with_extension("ready")).await;
         let _ = fs::remove_file(path.with_extension("json")).await;
         let _ = fs::remove_file(path).await;
     }
+}
+
+/// Length alone cannot distinguish a verified response from a broken
+/// connection. Mark only after the body, its length and flush succeeded.
+pub(super) async fn mark_ready(path: &Path, length: u64) -> AppResult<()> {
+    use tokio::io::AsyncWriteExt;
+    let metadata = fs::symlink_metadata(path).await?;
+    if !metadata.is_file() || metadata.len() != length || length == 0 {
+        return Err(AppError::Io("Incomplete staged download".into()));
+    }
+    let mut marker = fs::File::create_new(path.with_extension("ready")).await?;
+    marker
+        .write_all(super::integrity::stamp(&metadata).as_bytes())
+        .await?;
+    marker.flush().await?;
+    Ok(())
+}
+
+pub(super) async fn ready(root: &Path, id: &str) -> Option<(PathBuf, u64)> {
+    let path = path(root, id)?;
+    let marker = path.with_extension("ready");
+    let info = fs::symlink_metadata(&marker).await.ok()?;
+    if !info.is_file() || info.len() > 256 {
+        return None;
+    }
+    let metadata = fs::symlink_metadata(&path).await.ok()?;
+    if !metadata.is_file()
+        || metadata.len() == 0
+        || metadata.len() > i64::MAX as u64
+        || fs::read_to_string(marker).await.ok()? != super::integrity::stamp(&metadata)
+    {
+        return None;
+    }
+    Some((path, metadata.len()))
+}
+
+pub(super) async fn retained_bytes(root: &Path, id: &str) -> i64 {
+    if let Some((_, size)) = ready(root, id).await {
+        return size as i64;
+    }
+    load(root, id).await.map_or(0, |part| part.offset as i64)
 }
 
 fn validator(headers: &header::HeaderMap) -> Option<&str> {

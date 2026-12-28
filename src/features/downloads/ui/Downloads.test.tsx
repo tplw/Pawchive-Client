@@ -171,6 +171,16 @@ describe("downloads page", () => {
     expect(api.downloadHistory).toHaveBeenCalledWith(expect.objectContaining({ offset: 80 }));
   });
 
+  it("makes the duplicate note available to screen readers without a leading separator", async () => {
+    vi.mocked(api.listDownloads).mockResolvedValue([
+      record({ status: "completed", title: "Original", fileName: "original.mp4", creatorName: "", service: "", duplicate: true }),
+    ]);
+    wrapper(<DownloadsPage />);
+    const button = await screen.findByRole("button", { name: "Play Original" });
+    expect(button).toHaveAccessibleDescription("original.mp4 · Duplicate copy");
+    expect(screen.getByText("original.mp4 · Duplicate copy")).toBeInTheDocument();
+  });
+
   it("verifies changed downloads and offers repair without playing or deleting damaged bytes", async () => {
     vi.mocked(api.listDownloads).mockResolvedValue([
       record({ status: "completed", needsVerification: true }),

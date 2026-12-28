@@ -1,5 +1,6 @@
 use super::{map_download, Db};
 use crate::infra::archive_links;
+use crate::infra::downloads::{Destination, WAITING};
 use crate::shared::error::AppResult;
 use crate::shared::models::{now_ts, BlockedCreator, DownloadFilter, DownloadRecord};
 use rusqlite::{params, OptionalExtension};
@@ -299,7 +300,8 @@ impl Db {
             // caller can also remove the interrupted partial files.
             let paths = {
                 let mut statement = conn.prepare(
-                    "SELECT file_path FROM downloads WHERE status IN ('queued', 'downloading')",
+                    "SELECT file_path FROM downloads WHERE status IN ('queued', 'downloading')
+                   AND id NOT IN (SELECT download_id FROM download_drive_waits)",
                 )?;
                 let rows = statement
                     .query_map([], |row| row.get::<_, String>(0))?
@@ -308,10 +310,99 @@ impl Db {
             };
             conn.execute(
                 "UPDATE downloads SET status = 'failed', error = 'Interrupted by app restart',
-                 updated_at = ?1 WHERE status IN ('queued', 'downloading')",
+                 updated_at = ?1 WHERE status IN ('queued', 'downloading')
+                   AND id NOT IN (SELECT download_id FROM download_drive_waits)",
                 params![now_ts()],
             )?;
             Ok(paths)
+        })
+    }
+
+    pub(crate) fn wait_for_drive(
+        &self,
+        row: &DownloadRecord,
+        drive: &Destination,
+    ) -> AppResult<()> {
+        let Some(binding) = &drive.binding else {
+            return Err(crate::shared::error::AppError::Cancelled);
+        };
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let changed = tx.execute(
+                "UPDATE downloads SET status='queued', error=?3, downloaded_bytes=?4,
+                    total_bytes=?5, updated_at=?6
+                 WHERE id=?1 AND file_path=?2 AND status IN ('queued','downloading')",
+                params![
+                    row.id,
+                    row.file_path,
+                    WAITING,
+                    row.downloaded_bytes,
+                    row.total_bytes,
+                    now_ts()
+                ],
+            )?;
+            if changed != 1 {
+                return Err(crate::shared::error::AppError::Cancelled);
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO download_drive_waits(download_id,root,binding,file_key)
+                 VALUES(?1,?2,?3,?4)",
+                params![
+                    row.id,
+                    drive.root.to_string_lossy(),
+                    binding,
+                    drive.file_key
+                ],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn retarget_waiting_download(
+        &self,
+        previous: &str,
+        record: &DownloadRecord,
+        key: &str,
+    ) -> AppResult<()> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let rows = tx.execute(
+                "UPDATE downloads SET file_path=?3, file_name=?4
+                 WHERE id=?1 AND file_path=?2 AND status='queued'",
+                params![record.id, previous, record.file_path, record.file_name],
+            )?;
+            let waits = tx.execute(
+                "UPDATE download_drive_waits SET file_key=?2 WHERE download_id=?1",
+                params![record.id, key],
+            )?;
+            if rows != 1 || waits != 1 {
+                return Err(crate::shared::error::AppError::Cancelled);
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn drive_waits(&self) -> AppResult<Vec<(DownloadRecord, Destination)>> {
+        self.with_conn(|conn| {
+            let mut statement = conn.prepare(&format!(
+                "SELECT {DOWNLOAD_COLUMNS},w.root,w.binding,w.file_key
+                 FROM download_drive_waits w JOIN downloads d ON d.id=w.download_id
+                 WHERE d.status='queued' ORDER BY d.created_at,d.rowid"
+            ))?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    map_download(row)?,
+                    Destination {
+                        root: std::path::PathBuf::from(row.get::<_, String>(18)?),
+                        binding: Some(row.get(19)?),
+                        file_key: row.get(20)?,
+                        opened: false,
+                    },
+                ))
+            })?;
+            Ok(rows.collect::<Result<_, _>>()?)
         })
     }
 

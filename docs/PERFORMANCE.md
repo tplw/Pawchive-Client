@@ -446,6 +446,15 @@ the file stamp. It cannot detect preexisting damage in legacy files or
 changes that leave all monitored metadata unaltered. Files with identical
 saved checksums can have different names, creators or download paths.
 
+The drive-reconnect test runs a local HTTP server, detaches a temporary
+destination after 1,600 KiB and returns the directory with a replacement
+file. It asserts that another worker can acquire the free slot, the request
+uses the exact missing suffix and the new file has the expected digest.
+Run `cargo test --lib downloads::drive_tests` from `src-tauri`. The second
+test verifies that an already completed stage needs no repeat GET.
+`cargo test --lib downloads::storage` also simulates 50 GiB transfers across
+shared and separate volumes without allocating the large files.
+
 ### Windows and Linux native playback checks
 
 Run `scripts/test-desktop-player.c` in a desktop session with a 12-second

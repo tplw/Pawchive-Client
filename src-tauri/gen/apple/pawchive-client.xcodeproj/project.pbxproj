@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		5EFF2B07AFFA91A18DE7C74F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = DD333A8D3F5913FC5BA24578 /* PrivacyInfo.xcprivacy */; };
 		D118835993174F97BE5A7D94 /* CoreMedia.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BBEA824445F04503AA410BB6 /* CoreMedia.framework */; };
 		C883EC7440254F75917B4EA8 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5C3BC2B8FA034FBAB19A1ECD /* AVFoundation.framework */; };
 		3A73141E90DD49D19A05475F /* AVKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BF110D6E674442C6991576A7 /* AVKit.framework */; };
@@ -26,6 +27,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		DD333A8D3F5913FC5BA24578 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		BBEA824445F04503AA410BB6 /* CoreMedia.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMedia.framework; path = System/Library/Frameworks/CoreMedia.framework; sourceTree = SDKROOT; };
 		5C3BC2B8FA034FBAB19A1ECD /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
 		BF110D6E674442C6991576A7 /* AVKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVKit.framework; path = System/Library/Frameworks/AVKit.framework; sourceTree = SDKROOT; };
@@ -93,6 +95,15 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		270F86DD3871E3F03A5CD9F1 /* src-tauri */ = {
+			isa = PBXGroup;
+			children = (
+				DD333A8D3F5913FC5BA24578 /* PrivacyInfo.xcprivacy */,
+			);
+			name = "src-tauri";
+			path = ../..;
+			sourceTree = "<group>";
+		};
 		0A8896ED8F55F2CFEADC8CB1 /* Externals */ = {
 			isa = PBXGroup;
 			children = (
@@ -217,6 +228,7 @@
 				A7F280C0B000332D0FC681F3 /* pawchive-client_iOS */,
 				4C7DE425FF40EF588E99F83D /* Sources */,
 				1167F42D8E3CE18F533AE450 /* src */,
+				270F86DD3871E3F03A5CD9F1 /* src-tauri */,
 				BC7F139EC6032A075972D943 /* Frameworks */,
 				0BCFA018907F9AD1067ADA80 /* Products */,
 				9FB0E75691B19B633EBB5B39 /* Pods */,
@@ -282,6 +294,7 @@
 			files = (
 				7353F91BFA06573D202D4765 /* Assets.xcassets in Resources */,
 				8AB59BE8835E7B0E45229713 /* LaunchScreen.storyboard in Resources */,
+				5EFF2B07AFFA91A18DE7C74F /* PrivacyInfo.xcprivacy in Resources */,
 				A2A3CD341D116474A6923F89 /* assets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

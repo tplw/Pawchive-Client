@@ -29,15 +29,16 @@ Downloads: `pause_download`, `prioritize_download`, `download_concurrency`,
 `arm_download_wake`, `start_download`, `download_post`, `download_playlist`,
 `download_creator_posts`, `cancel_download`, `delete_download`, `retry_download`,
 `clear_completed_downloads`, `clear_all_downloads`, `list_downloads`,
+`download_history`, `verify_downloads`, `repair_download`,
 `open_downloads_folder`, `request_notification_permission`.
 
 `download_history` takes a filter with `search`, `media`, `status`, `sort`
 and `offset`. It returns up to 80 `items` with `total` and status `counts`.
 Both list and history rows may include `fileHealth` with `missing`,
-`incomplete`, `disconnected` or `inaccessible`. `repair_download` takes
+`incomplete`, `changed`, `disconnected` or `inaccessible`. `repair_download` takes
 an `id` and a nullable `path`. A selected path must match the record
-inside Downloads. Null requests a fresh download of a missing or
-incomplete file. The result is a download record.
+inside Downloads, including its original checksum when known. Null requests
+a fresh download of a missing, incomplete or changed file. The result is a download record.
 
 Account: `login`, `get_account_state`, `logout`, `sync_account_favorites`.
 
@@ -358,9 +359,22 @@ Changing any shape requires an explicit migration.
   to resume. Bulk retry includes failed items only. For HTTP responses with
   a strong ETag and known length, private `download-parts` files survive a
   pause, interruption or failure. Resume requires an exact suffix and the
-  original validator and size. Other transfers restart. Staging and publishing
-  can temporarily require space for two copies. Cancel, delete and clear
-  discard the relevant staged bytes. Completed files survive a list clear.
+  original validator and size. Other transfers restart. A complete, flushed
+  stage gets a local marker so retrying publication needs no network request.
+  Storage checks count the remaining stage and the complete destination on
+  their respective volumes. If only a single copy fits, a fresh download can
+  bypass staging. A validated partial is never discarded for lack of space.
+  Cancel, delete and clear discard the relevant staged bytes. Completed files
+  survive a list clear.
+- Migration 0013 tracks disconnected desktop destinations separately from
+  manual pauses. A worker waiting for a known drive releases its queue slot,
+  emits the existing progress event with status `queued` and an explanatory
+  `error`, and checks every five seconds. Only the same configured folder on
+  the same recognized volume can resume. If the file reservation has been
+  replaced, create a new one without overwriting the other file. Unknown
+  filesystems without a reliable identity may require manual retry.
+  Startup restores these waits. Pause and Cancel remove the wait marker.
+  Transfers on the default app storage retain the normal interruption policy.
 - Mobile background downloads: while the download map is non-empty, Android
   runs a `dataSync` foreground service with a quiet notification and iOS holds
   a `UIApplication` background task. Both release their resources on timeout

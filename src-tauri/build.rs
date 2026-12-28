@@ -1,5 +1,9 @@
 fn main() {
     tauri_build::build();
+    println!("cargo:rerun-if-changed=native/Storage.c");
+    cc::Build::new()
+        .file("native/Storage.c")
+        .compile("pawchive_storage");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if os == "windows" {
         println!("cargo:rerun-if-changed=native/WindowsPlayback.c");

@@ -54,3 +54,13 @@ it("requests a history refresh only when active membership changes", () => {
   expect(next?.[0]).toBe(history[0]);
   expect(next?.[1].downloadedBytes).toBe(75);
 });
+
+it("recognizes a drive wait and restart even after missing the native events", () => {
+  const current = [{ ...record("a", 60), updatedAt: 5 }];
+  const waiting: DownloadRecord = { ...record("a", 40), status: "queued", updatedAt: 7, error: "Waiting for drive" };
+  expect(reconcileActive(current, [waiting])).toEqual([waiting]);
+  expect(reconcileActive(current, [{ ...waiting, updatedAt: 4 }])).toBe(current);
+  const restarted = { ...record("a", 0), updatedAt: 8, fileName: "a-1" };
+  expect(reconcileActive([waiting], [restarted])).toEqual([restarted]);
+  expect(reconcileActive(current, [{ ...waiting, error: null }])).toBe(current);
+});

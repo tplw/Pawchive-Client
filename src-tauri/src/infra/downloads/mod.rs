@@ -1,12 +1,17 @@
 mod background;
+mod destination;
+#[cfg(test)]
+mod drive_tests;
 #[cfg(target_os = "ios")]
 pub(crate) use background::resume_background;
+pub(crate) use destination::{Destination, WAITING};
 mod gate;
 pub(crate) mod integrity;
 pub(crate) use gate::DownloadGate;
 mod paths;
 mod planner;
 mod resume;
+mod storage;
 #[cfg(desktop)]
 pub(crate) mod wake;
 mod worker;
@@ -71,7 +76,7 @@ fn spawn_download(
     state: &AppState,
     app: &AppHandle,
     record: &DownloadRecord,
-    root: PathBuf,
+    destination: Destination,
     resolved: Option<ResolvedDownload>,
 ) {
     let token = Arc::new(CancellationToken::new());
@@ -84,8 +89,51 @@ fn spawn_download(
     let task_app = app.clone();
     let task_record = record.clone();
     tauri::async_runtime::spawn(async move {
-        run(task_state, task_app, root, task_record, token, resolved).await;
+        run(
+            task_state,
+            task_app,
+            destination,
+            task_record,
+            token,
+            resolved,
+        )
+        .await;
     });
+}
+
+/// Restore only explicit drive waits. Ordinary interrupted downloads retain
+/// their previous recovery policy and a manual pause never registers here.
+pub(crate) async fn restore_drive_waits(state: &AppState, app: &AppHandle) -> AppResult<()> {
+    let _change = QUEUE_CHANGES.lock().await;
+    let db = state.db.clone();
+    let rows = blocking(move || db.drive_waits()).await?;
+    for (record, dest) in rows {
+        if state.download_dir() != dest.root
+            || dest.root == state.default_download_dir
+            || !Path::new(&record.file_path).starts_with(&dest.root)
+            || crate::infra::media::validate_media_url(&state.cfg, &record.url).is_err()
+            || crate::features::posts::filters::is_creator_blocked(
+                &record.service,
+                &record.creator_id,
+                &state.settings(),
+            )
+        {
+            let db = state.db.clone();
+            blocking(move || {
+                db.update_download(
+                    &record.id,
+                    record.downloaded_bytes,
+                    record.total_bytes,
+                    "failed",
+                    Some("Download settings changed. Review this transfer before retrying."),
+                )
+            })
+            .await?;
+            continue;
+        }
+        spawn_download(state, app, &record, dest, None);
+    }
+    Ok(())
 }
 
 /// Start a single media download and return the queued record immediately.
@@ -156,6 +204,7 @@ pub async fn enqueue(
     };
     let file_name = safe_filename(&proposed);
     let (file_name, file_path) = reserve_unique_path(&dir, &file_name).await?;
+    let destination = Destination::capture(&root, &state.default_download_dir, &file_path).await?;
     let id = uuid::Uuid::new_v4().to_string();
     let now = now_ts();
     let record = DownloadRecord {
@@ -185,7 +234,7 @@ pub async fn enqueue(
         return Err(error);
     }
 
-    spawn_download(state, app, &record, root, resolved);
+    spawn_download(state, app, &record, destination, resolved);
     Ok(record)
 }
 
@@ -305,6 +354,7 @@ pub(crate) async fn retry_or_repair(
     // belong to another download, so reserve a fresh name without unlinking.
     let (file_name, file_path) =
         reserve_unique_path(&dir, &safe_filename(&record.file_name)).await?;
+    let destination = Destination::capture(&root, &state.default_download_dir, &file_path).await?;
 
     record.url = url.to_string();
     record.file_name = file_name;
@@ -328,7 +378,7 @@ pub(crate) async fn retry_or_repair(
         }
     }
 
-    spawn_download(state, app, &record, root, None);
+    spawn_download(state, app, &record, destination, None);
     Ok(record)
 }
 
@@ -364,7 +414,9 @@ pub async fn cancel(state: &AppState, id: &str) -> AppResult<()> {
         if record.status != "queued" && record.status != "downloading" {
             return Ok(());
         }
-        remove_if_inside(&state.download_dir(), Path::new(&record.file_path)).await;
+        if record.error.as_deref() != Some(WAITING) {
+            remove_if_inside(&state.download_dir(), Path::new(&record.file_path)).await;
+        }
         let db = Arc::clone(&state.db);
         let record_id = id.to_string();
         let total = record.total_bytes;
@@ -419,7 +471,9 @@ pub async fn clear_all(state: &AppState) -> AppResult<u64> {
     // clear. Only incomplete leftovers are removed so they cannot be orphaned.
     for record in records.iter().filter(|record| record.status != "completed") {
         resume::discard(&state.app_data_dir, &record.id).await;
-        if matches!(record.status.as_str(), "queued" | "downloading") {
+        if record.error.as_deref() != Some(WAITING)
+            && matches!(record.status.as_str(), "queued" | "downloading")
+        {
             remove_if_inside(&state.download_dir(), Path::new(&record.file_path)).await;
         }
     }
@@ -561,7 +615,7 @@ mod tests {
         assert!(fresh_resolved(Some(stale)).is_none());
     }
 
-    fn download_state(cfg: PawchiveConfig) -> AppState {
+    pub(super) fn download_state(cfg: PawchiveConfig) -> AppState {
         AppState {
             db: Arc::new(Db::open_in_memory().unwrap()),
             api: ApiClient::new(cfg.clone(), NetworkSettings::default()).unwrap(),
