@@ -185,6 +185,10 @@ latest build first.
 Tags use `vX.Y.Z` or `vX.Y.Z.W` and must match `package.json`. Check the
 [release checklist](../AGENTS.md#release-checklist) before tagging.
 
+Run `python3 scripts/check-versions.py` with Python 3.11 or newer after
+changing a version or regenerating mobile projects. CI runs the same
+read-only check on the tracked files. Verify the tag is unused separately.
+
 - Keep the full version in `package.json`, both root entries in
   `package-lock.json`, Rust's `APP_VERSION`, Tauri's `bundle.iOS.bundleVersion`,
   both iOS plists and the generated iOS `project.yml`.

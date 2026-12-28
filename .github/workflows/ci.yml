@@ -16,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check app identifiers and versions across platforms
+        run: python3 scripts/check-versions.py
       - uses: actions/setup-node@v4
         with:
           node-version: 22
