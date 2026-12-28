@@ -474,6 +474,52 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_from_1_1_0_keeps_the_library_and_resume_position_on_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pawchive.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..8] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(
+                r#"PRAGMA user_version=8;
+                INSERT INTO settings VALUES('app','{"volume":0.4,"autoplayNext":false}');
+                INSERT INTO playback_progress VALUES('/clip.mp4',42.5,120,100);
+                INSERT INTO playlists(id,name,created_at,updated_at) VALUES(1,'Saved',1,1);
+                INSERT INTO playlist_items(playlist_id,media_path,media_url,added_at,media_kind)
+                    VALUES(1,'/clip.mp4','https://file.pawchive.pw/data/clip.mp4',1,'video');
+                INSERT INTO downloads(id,url,file_path,file_name,status,created_at,updated_at)
+                    VALUES('d','https://file.pawchive.pw/data/clip.mp4',
+                           '/Downloads/clip.mp4','clip.mp4','completed',1,1);"#,
+            )
+            .unwrap();
+        }
+        for _ in 0..2 {
+            let db = Db::open(&path).unwrap();
+            let settings = db.load_settings().unwrap();
+            assert_eq!(settings.volume, 0.4);
+            assert!(!settings.autoplay_next);
+            assert_eq!(
+                db.get_progress("/clip.mp4").unwrap().unwrap().position,
+                42.5
+            );
+            let items = db.list_playlist_items(1).unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].local_path.as_deref(), Some("/Downloads/clip.mp4"));
+            db.with_conn(|conn| {
+                let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+                assert_eq!(version, MIGRATIONS.len() as i64);
+                let result: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+                assert_eq!(result, "ok");
+                assert!(!conn.prepare("PRAGMA foreign_key_check")?.exists([])?);
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
     fn directory_upgrade_preserves_rows_and_uses_date_indexes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("old.sqlite3");
