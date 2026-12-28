@@ -375,6 +375,12 @@ Changing any shape requires an explicit migration.
   filesystems without a reliable identity may require manual retry.
   Startup restores these waits. Pause and Cancel remove the wait marker.
   Transfers on the default app storage retain the normal interruption policy.
+- Migration 0015 stores the destination identity while a transfer is active.
+  Startup snapshots the identity and marks interrupted rows failed in a
+  single transaction. Cleanup may remove a matching empty reservation or a
+  matching file shorter than a known total that was being written. It leaves
+  replacements, complete files and unverified legacy paths alone. Windows
+  checks the volume serial and file index as well as creation time.
 - Mobile background downloads: while the download map is non-empty, Android
   runs a `dataSync` foreground service with a quiet notification and iOS holds
   a `UIApplication` background task. Both release their resources on timeout

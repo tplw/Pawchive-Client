@@ -5,6 +5,37 @@ use crate::shared::error::{AppError, AppResult};
 use crate::shared::task::blocking;
 use std::path::Path;
 
+#[cfg(windows)]
+pub(super) fn file_id(path: &Path, opened: Option<&std::fs::File>) -> std::io::Result<String> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    unsafe extern "C" {
+        fn pawchive_file_id(
+            handle: *mut std::ffi::c_void,
+            volume: *mut u64,
+            index: *mut u64,
+        ) -> i32;
+    }
+    let owned;
+    let file = match opened {
+        Some(file) => file,
+        None => {
+            // Query metadata only. FILE_FLAG_BACKUP_SEMANTICS permits a
+            // directory handle for the download drive's root folder.
+            owned = std::fs::File::options()
+                .access_mode(0)
+                .custom_flags(0x0200_0000)
+                .open(path)?;
+            &owned
+        }
+    };
+    let (mut volume, mut index) = (0, 0);
+    // SAFETY: file outlives the call and both output pointers are valid.
+    if unsafe { pawchive_file_id(file.as_raw_handle(), &mut volume, &mut index) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(format!("{volume}:{index}"))
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Space {
     volume: u64,

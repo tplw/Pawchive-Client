@@ -56,6 +56,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Protect replacement files and completed downloads during crash recovery. Check the Windows file ID when a drive reconnects.
+
 - Prevent black video with Linux software rendering overrides in Automatic. Recover a frozen, buffered WebView video without resetting the play position.
 - Ignore a delayed pause event after playback has already resumed.
 

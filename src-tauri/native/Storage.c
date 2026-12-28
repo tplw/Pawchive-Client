@@ -4,6 +4,16 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+// NTFS may give a replacement the creation time of the old file.
+// Read the identity from the handle we intend to write through.
+int pawchive_file_id(HANDLE handle, uint64_t *volume, uint64_t *index) {
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(handle, &info)) return 0;
+    *volume = info.dwVolumeSerialNumber;
+    *index = ((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+    return 1;
+}
+
 int pawchive_space(const wchar_t *path, uint64_t *available, uint64_t *volume) {
     ULARGE_INTEGER free_bytes;
     if (!GetDiskFreeSpaceExW(path, &free_bytes, NULL, NULL)) return 0;

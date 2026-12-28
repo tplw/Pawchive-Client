@@ -15,7 +15,11 @@ pub(crate) struct Destination {
     pub opened: bool,
 }
 
-fn file_key(metadata: &Metadata) -> String {
+fn file_key(
+    _path: &Path,
+    metadata: &Metadata,
+    _opened: Option<&std::fs::File>,
+) -> std::io::Result<String> {
     let created = metadata
         .created()
         .ok()
@@ -24,10 +28,13 @@ fn file_key(metadata: &Metadata) -> String {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        format!("{}:{created}", metadata.ino())
+        Ok(format!("{}:{created}", metadata.ino()))
     }
-    #[cfg(not(unix))]
-    created.to_string()
+    #[cfg(windows)]
+    {
+        let id = super::storage::file_id(_path, _opened)?;
+        Ok(format!("{id}:{created}"))
+    }
 }
 
 fn directory_key(path: &Path) -> Option<String> {
@@ -39,11 +46,61 @@ fn directory_key(path: &Path) -> Option<String> {
     let volume = super::storage::volume(path)?;
     Some(format!(
         "{:x}",
-        Sha256::digest(format!("{volume}:{}", file_key(&dir)))
+        Sha256::digest(format!("{volume}:{}", file_key(path, &dir, None).ok()?))
     ))
 }
 
+/// Snapshot taken while retiring an interrupted row. A transferred file
+/// can reach its full size before the completion transaction commits.
+pub(crate) struct InterruptedFile {
+    pub path: String,
+    pub key: Option<String>,
+    pub writing: bool,
+    pub total: Option<i64>,
+}
+
+impl InterruptedFile {
+    pub(super) fn reclaim(self, root: &Path, default: &Path) -> std::io::Result<()> {
+        let Some(key) = self.key else { return Ok(()) };
+        let path = Path::new(&self.path);
+        if !path.starts_with(root) || !path.canonicalize()?.starts_with(root.canonicalize()?) {
+            return Ok(());
+        }
+        let binding = if root == default {
+            None
+        } else {
+            let Some(binding) = directory_key(root) else {
+                return Ok(());
+            };
+            Some(binding)
+        };
+        let metadata = std::fs::symlink_metadata(path)?;
+        if !metadata.is_file() {
+            return Ok(());
+        }
+        let partial = self.writing
+            && self
+                .total
+                .is_some_and(|total| total > 0 && metadata.len() < total as u64);
+        if metadata.len() > 0 && !partial {
+            return Ok(());
+        }
+        if reservation_key(binding.as_deref(), &file_key(path, &metadata, None)?) == key {
+            std::fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+}
+
+fn reservation_key(binding: Option<&str>, file: &str) -> String {
+    format!("{}/{}", binding.unwrap_or_default(), file)
+}
+
 impl Destination {
+    pub(super) fn reservation_key(&self) -> String {
+        reservation_key(self.binding.as_deref(), &self.file_key)
+    }
+
     pub(super) async fn capture(root: &Path, default: &Path, path: &Path) -> AppResult<Self> {
         let custom = root != default;
         let root = root.to_owned();
@@ -60,7 +117,7 @@ impl Destination {
             Ok(Self {
                 root,
                 binding,
-                file_key: file_key(&metadata),
+                file_key: file_key(&path, &metadata, None)?,
                 opened: false,
             })
         })
@@ -119,11 +176,20 @@ impl Destination {
         if !self.owns(path).await {
             return Err(AppError::Io("Reserved download path changed".into()));
         }
-        let file = tokio::fs::OpenOptions::new().write(true).open(path).await?;
-        let meta = file.metadata().await?;
-        if !meta.is_file() || meta.len() != 0 || file_key(&meta) != self.file_key {
-            return Err(AppError::Io("Reserved download path changed".into()));
-        }
+        let path = path.to_owned();
+        let expected = self.file_key.clone();
+        let file = blocking(move || {
+            let file = std::fs::File::options().write(true).open(&path)?;
+            let meta = file.metadata()?;
+            if !meta.is_file()
+                || meta.len() != 0
+                || file_key(&path, &meta, Some(&file))? != expected
+            {
+                return Err(AppError::Io("Reserved download path changed".into()));
+            }
+            Ok(tokio::fs::File::from_std(file))
+        })
+        .await?;
         self.opened = true;
         Ok(file)
     }
@@ -170,8 +236,9 @@ impl Destination {
         let db = state.db.clone();
         let previous = record.file_path.clone();
         let new_key = fresh.file_key.clone();
+        let reservation = fresh.reservation_key();
         let result = blocking(move || {
-            db.retarget_waiting_download(&previous, &updated, &new_key)?;
+            db.retarget_waiting_download(&previous, &updated, &new_key, &reservation)?;
             Ok(updated)
         })
         .await;
@@ -184,10 +251,17 @@ impl Destination {
     }
 
     pub(super) async fn owns(&self, path: &Path) -> bool {
-        self.connected().await
-            && tokio::fs::symlink_metadata(path)
-                .await
-                .is_ok_and(|m| m.is_file() && file_key(&m) == self.file_key)
+        if !self.connected().await {
+            return false;
+        }
+        let path = path.to_owned();
+        let key = self.file_key.clone();
+        blocking(move || {
+            let meta = std::fs::symlink_metadata(&path)?;
+            Ok(meta.is_file() && file_key(&path, &meta, None)? == key)
+        })
+        .await
+        .unwrap_or(false)
     }
 }
 
@@ -257,6 +331,42 @@ mod tests {
         assert_eq!(tokio::fs::read(&path).await.unwrap(), b"not empty");
     }
 
+    #[tokio::test]
+    async fn restart_removes_only_identified_partials_after_reopening_the_database() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let path = root.join("history.sqlite3");
+        let old = root.join("legacy.mp4");
+        std::fs::write(&old, b"old copy").unwrap();
+        let partial = root.join("partial.mp4");
+        std::fs::write(&partial, []).unwrap();
+        let reservation = Destination::capture(root, root, &partial).await.unwrap();
+        let make_row = |id: &str, file: &Path| DownloadRecord {
+            id: id.into(),
+            status: "downloading".into(),
+            total_bytes: Some(100),
+            file_path: file.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        {
+            let db = Db::open(&path).unwrap();
+            db.insert_download(&make_row("legacy", &old)).unwrap();
+            db.insert_reserved_download(
+                &make_row("new", &partial),
+                Some(&reservation.reservation_key()),
+            )
+            .unwrap();
+            std::fs::write(&partial, [1u8; 50]).unwrap();
+        }
+        let reopened = Db::open(&path).unwrap();
+        for file in reopened.reset_stale_downloads().unwrap() {
+            file.reclaim(root, root).unwrap();
+        }
+        assert_eq!(std::fs::read(&old).unwrap(), b"old copy");
+        assert!(!partial.exists());
+        assert!(reopened.reset_stale_downloads().unwrap().is_empty());
+    }
+
     #[test]
     fn restart_requeues_only_transfers_waiting_for_a_drive() {
         let tmp = tempfile::tempdir().unwrap();
@@ -291,7 +401,11 @@ mod tests {
         drop(db);
         let db = Db::open(&path).unwrap();
         assert_eq!(
-            db.reset_stale_downloads().unwrap(),
+            db.reset_stale_downloads()
+                .unwrap()
+                .into_iter()
+                .map(|row| row.path)
+                .collect::<Vec<_>>(),
             vec!["/external/live.mp4"]
         );
         let waiting = db.drive_waits().unwrap();

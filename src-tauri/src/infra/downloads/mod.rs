@@ -4,7 +4,7 @@ mod destination;
 mod drive_tests;
 #[cfg(target_os = "ios")]
 pub(crate) use background::resume_background;
-pub(crate) use destination::{Destination, WAITING};
+pub(crate) use destination::{Destination, InterruptedFile, WAITING};
 mod gate;
 pub(crate) mod integrity;
 pub(crate) use gate::DownloadGate;
@@ -229,8 +229,11 @@ pub async fn enqueue(
     };
     let db = Arc::clone(&state.db);
     let inserted = record.clone();
-    if let Err(error) = blocking(move || db.insert_download(&inserted)).await {
-        let _ = tokio::fs::remove_file(&file_path).await;
+    let key = destination.reservation_key();
+    if let Err(error) = blocking(move || db.insert_reserved_download(&inserted, Some(&key))).await {
+        if destination.can_cleanup(&file_path).await {
+            remove_if_inside(&destination.root, &file_path).await;
+        }
         return Err(error);
     }
 
@@ -367,13 +370,13 @@ pub(crate) async fn retry_or_repair(
     {
         let db = Arc::clone(&state.db);
         let reset = record.clone();
-        if let Err(error) = blocking(move || match damaged_path {
-            Some(previous) => db.requeue_download(&reset, Some(&previous)),
-            None => db.reset_download(&reset),
-        })
-        .await
+        let key = destination.reservation_key();
+        if let Err(error) =
+            blocking(move || db.requeue_download(&reset, damaged_path.as_deref(), Some(&key))).await
         {
-            let _ = tokio::fs::remove_file(&file_path).await;
+            if destination.can_cleanup(&file_path).await {
+                remove_if_inside(&destination.root, &file_path).await;
+            }
             return Err(error);
         }
     }
@@ -488,16 +491,21 @@ fn download_target_dir(root: &Path, folder: Option<&str>) -> PathBuf {
         .unwrap_or_else(|| root.to_path_buf())
 }
 
-/// Remove the partial files of downloads that were interrupted by an app
-/// restart. `reset_stale_downloads` flipped those rows to failed; their files
-/// were mid-write, so they are incomplete and must not be mistaken for
-/// finished downloads (creator batches with skip-existing would otherwise
-/// treat them as already downloaded).
-pub async fn remove_interrupted_partials(state: &AppState, file_paths: Vec<String>) {
-    let root = state.download_dir();
-    for path in file_paths {
-        remove_if_inside(&root, Path::new(&path)).await;
+/// Keep unverified replacements, finished files and legacy paths intact.
+pub async fn remove_interrupted_partials(state: &AppState, files: Vec<InterruptedFile>) {
+    if files.is_empty() {
+        return;
     }
+    let root = state.download_dir();
+    let default = state.default_download_dir.clone();
+    let _ = blocking(move || {
+        for file in files {
+            // A missing file or disconnected folder needs no cleanup.
+            let _ = file.reclaim(&root, &default);
+        }
+        Ok(())
+    })
+    .await;
 }
 
 /// Queue the selected posts from one creator, filtered by media kind and
@@ -938,16 +946,52 @@ mod tests {
         super::worker::remove_active_file(&state, dir.path(), &record).await;
         assert!(!partial.exists());
         state.settings.write().unwrap().download_dir.clear();
+        std::fs::write(&partial, []).unwrap();
+        let dest = Destination::capture(dir.path(), dir.path(), &partial)
+            .await
+            .unwrap();
+        state.db.delete_download(&record.id).unwrap();
+        state
+            .db
+            .insert_reserved_download(&record, Some(&dest.reservation_key()))
+            .unwrap();
         std::fs::write(&partial, b"half a file").unwrap();
 
         let paths = state.db.reset_stale_downloads().unwrap();
-        assert_eq!(paths, vec![partial.to_string_lossy().to_string()]);
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].path, partial.to_string_lossy());
         let flipped = state.db.get_download("interrupted").unwrap().unwrap();
         assert_eq!(flipped.status, "failed");
         // The file was mid-write, so it must not survive as a fake completed
         // download that skip-existing would treat as already downloaded.
         remove_interrupted_partials(&state, paths).await;
         assert!(!partial.exists());
+
+        // An app crash can leave an active row pointing at a path that the
+        // user has since replaced, or a completed file still awaiting commit.
+        let replacement = dir.path().join("replacement.mp4");
+        let complete = dir.path().join("complete.mp4");
+        for (id, path) in [("replaced", &replacement), ("complete", &complete)] {
+            std::fs::write(path, []).unwrap();
+            let mut row = record.clone();
+            row.id = id.into();
+            row.file_path = path.to_string_lossy().into_owned();
+            let dest = Destination::capture(dir.path(), dir.path(), path)
+                .await
+                .unwrap();
+            state
+                .db
+                .insert_reserved_download(&row, Some(&dest.reservation_key()))
+                .unwrap();
+        }
+        std::fs::rename(&replacement, dir.path().join("old-part")).unwrap();
+        std::fs::write(&replacement, b"user file").unwrap();
+        std::fs::write(&complete, [1u8; 100]).unwrap();
+        let paths = state.db.reset_stale_downloads().unwrap();
+        remove_interrupted_partials(&state, paths).await;
+        assert!(replacement.exists(), "cleanup deleted a replacement");
+        assert_eq!(std::fs::read(&replacement).unwrap(), b"user file");
+        assert_eq!(std::fs::read(&complete).unwrap(), [1u8; 100]);
     }
 
     #[test]

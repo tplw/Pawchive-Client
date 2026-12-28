@@ -143,7 +143,7 @@ mod proof_tests {
         assert!(!db.download_proofs(&["a"]).unwrap()["a"].duplicate);
         assert!(db.record_inspection(&c, &[1; 32], "fixed").unwrap());
         assert!(!db.download_proofs(&["c"]).unwrap()["c"].changed);
-        db.requeue_download(&c, Some(&c.file_path)).unwrap();
+        db.requeue_download(&c, Some(&c.file_path), None).unwrap();
         assert!(!db.record_inspection(&c, &[0; 32], "stale").unwrap());
         assert!(db.download_proofs(&["c"]).unwrap().is_empty());
         db.delete_download("a").unwrap();

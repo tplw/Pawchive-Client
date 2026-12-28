@@ -1,6 +1,6 @@
 use super::{map_download, Db};
 use crate::infra::archive_links;
-use crate::infra::downloads::{Destination, WAITING};
+use crate::infra::downloads::{Destination, InterruptedFile, WAITING};
 use crate::shared::error::AppResult;
 use crate::shared::models::{now_ts, BlockedCreator, DownloadFilter, DownloadRecord};
 use rusqlite::{params, OptionalExtension};
@@ -69,13 +69,22 @@ fn history_counts(
 }
 
 impl Db {
+    #[cfg(test)]
     pub fn insert_download(&self, record: &DownloadRecord) -> AppResult<()> {
+        self.insert_reserved_download(record, None)
+    }
+
+    pub(crate) fn insert_reserved_download(
+        &self,
+        record: &DownloadRecord,
+        reservation: Option<&str>,
+    ) -> AppResult<()> {
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO downloads(id, url, file_path, file_name, media_kind, title,
                     creator_name, service, creator_id, post_id, playlist_id, thumbnail_url,
-                    total_bytes, downloaded_bytes, status, error, created_at, updated_at)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                    total_bytes, downloaded_bytes, status, error, created_at, updated_at, reservation_key)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
                 params![
                     record.id,
                     archive_links::reference(&record.url).as_ref(),
@@ -94,7 +103,8 @@ impl Db {
                     record.status,
                     record.error,
                     record.created_at,
-                    record.updated_at
+                    record.updated_at,
+                    reservation
                 ],
             )?;
             Ok(())
@@ -125,20 +135,22 @@ impl Db {
 
     /// Put a finished/failed download back into the queue, keeping its id and
     /// metadata so the UI can retry it without creating a duplicate record.
+    #[cfg(test)]
     pub fn reset_download(&self, record: &DownloadRecord) -> AppResult<()> {
-        self.requeue_download(record, None)
+        self.requeue_download(record, None, None)
     }
 
     pub(crate) fn requeue_download(
         &self,
         record: &DownloadRecord,
         damaged_path: Option<&str>,
+        reservation: Option<&str>,
     ) -> AppResult<()> {
         self.with_conn(|conn| {
             let changed = conn.execute(
                 "UPDATE downloads SET url = ?2, file_path = ?3, file_name = ?4,
                     thumbnail_url = ?5, total_bytes = NULL, downloaded_bytes = 0,
-                    status = 'queued', error = NULL, updated_at = ?6
+                    status = 'queued', error = NULL, updated_at = ?6, reservation_key = ?8
                  WHERE id = ?1 AND ((?7 IS NULL AND status IN ('failed', 'cancelled', 'paused'))
                      OR (status='completed' AND file_path=?7))",
                 params![
@@ -148,7 +160,8 @@ impl Db {
                     record.file_name,
                     archive_links::artwork(record.thumbnail_url.as_deref()),
                     now_ts(),
-                    damaged_path
+                    damaged_path,
+                    reservation
                 ],
             )?;
             if changed != 1 {
@@ -341,27 +354,37 @@ impl Db {
         })
     }
 
-    pub fn reset_stale_downloads(&self) -> AppResult<Vec<String>> {
+    pub fn reset_stale_downloads(&self) -> AppResult<Vec<InterruptedFile>> {
         self.with_conn(|conn| {
-            // Collect the destination paths before flipping the rows so the
-            // caller can also remove the interrupted partial files.
-            let paths = {
-                let mut statement = conn.prepare(
-                    "SELECT file_path FROM downloads WHERE status IN ('queued', 'downloading')
-                   AND id NOT IN (SELECT download_id FROM download_drive_waits)",
+            let tx = conn.unchecked_transaction()?;
+            // Snapshot the original reservation before the status trigger
+            // clears it. Never retire a job waiting for a drive.
+            let files = {
+                let mut statement = tx.prepare(
+                    "SELECT file_path, reservation_key, status='downloading', total_bytes
+                     FROM downloads WHERE status IN ('queued', 'downloading')
+                       AND id NOT IN (SELECT download_id FROM download_drive_waits)",
                 )?;
-                let rows = statement
-                    .query_map([], |row| row.get::<_, String>(0))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                rows
+                let rows = statement.query_map([], |row| {
+                    Ok(InterruptedFile {
+                        path: row.get(0)?,
+                        key: row.get(1)?,
+                        writing: row.get(2)?,
+                        total: row.get(3)?,
+                    })
+                })?;
+                rows.collect::<Result<Vec<_>, _>>()?
             };
-            conn.execute(
-                "UPDATE downloads SET status = 'failed', error = 'Interrupted by app restart',
-                 updated_at = ?1 WHERE status IN ('queued', 'downloading')
-                   AND id NOT IN (SELECT download_id FROM download_drive_waits)",
-                params![now_ts()],
-            )?;
-            Ok(paths)
+            if !files.is_empty() {
+                tx.execute(
+                    "UPDATE downloads SET status = 'failed', error = 'Interrupted by app restart',
+                     updated_at = ?1 WHERE status IN ('queued', 'downloading')
+                       AND id NOT IN (SELECT download_id FROM download_drive_waits)",
+                    params![now_ts()],
+                )?;
+            }
+            tx.commit()?;
+            Ok(files)
         })
     }
 
@@ -411,13 +434,20 @@ impl Db {
         previous: &str,
         record: &DownloadRecord,
         key: &str,
+        reservation: &str,
     ) -> AppResult<()> {
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             let rows = tx.execute(
-                "UPDATE downloads SET file_path=?3, file_name=?4
+                "UPDATE downloads SET file_path=?3, file_name=?4, reservation_key=?5
                  WHERE id=?1 AND file_path=?2 AND status='queued'",
-                params![record.id, previous, record.file_path, record.file_name],
+                params![
+                    record.id,
+                    previous,
+                    record.file_path,
+                    record.file_name,
+                    reservation
+                ],
             )?;
             let waits = tx.execute(
                 "UPDATE download_drive_waits SET file_key=?2 WHERE download_id=?1",
