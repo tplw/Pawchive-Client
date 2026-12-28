@@ -5,6 +5,12 @@ fn main() {
         .file("native/Storage.c")
         .compile("pawchive_storage");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if os == "android" && std::env::var("CARGO_CFG_TARGET_POINTER_WIDTH").as_deref() == Ok("64") {
+        // NDK 27 defaults to 4 KiB. ZIP alignment alone cannot change
+        // the ELF LOAD segments of the library packaged by Gradle.
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-z,max-page-size=16384");
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-z,common-page-size=16384");
+    }
     if os == "windows" {
         println!("cargo:rerun-if-changed=native/WindowsPlayback.c");
         cc::Build::new()

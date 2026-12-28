@@ -30,6 +30,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Align native Android libraries for devices that use 16 KB memory pages.
 - Wait for visible video before advancing watch progress. Keep the last confirmed position through buffering, stalled seeks and rapid saves, including a deliberate rewind to the start.
 - Recover interrupted streams when connectivity returns. Respect pauses and queue changes, renew temporary Pawchive links and avoid combining different versions of a file.
 - Check external media availability before offering playback. Skip unresolved entries and stop the previous item if the new source fails.

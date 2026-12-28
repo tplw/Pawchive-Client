@@ -19,6 +19,13 @@ interface. The generated Gradle project is tracked at
   Build-Tools 36.0.0 and NDK `27.0.12077973`.
 - An emulator system image or a physical device for testing.
 
+With NDK 27, `src-tauri/build.rs` requests 16 KB alignment for 64-bit
+Android libraries. CI checks the APK layout and each ARM64 library's
+ELF load segments, including after release signing. To check a local
+build, set `ANDROID_HOME` and run
+`bash scripts/check-android-alignment.sh path/to/arm64.apk`.
+See [Android’s page size guide](https://developer.android.com/guide/practices/page-sizes).
+
 ### macOS setup
 
 ```bash

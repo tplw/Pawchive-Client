@@ -152,7 +152,7 @@ jobs:
           unset ANDROID_KEYSTORE_BASE64
           BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
           for apk in release-assets/*.apk; do
-            "$BUILD_TOOLS/zipalign" -f 4 "$apk" "$apk.aligned"
+            "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$apk" "$apk.aligned"
             mv "$apk.aligned" "$apk"
             "$BUILD_TOOLS/apksigner" sign \
               --ks "$KEYSTORE" --ks-key-alias "$ANDROID_KEY_ALIAS" \
@@ -162,6 +162,9 @@ jobs:
             actual=$(printf '%s\n' "$certs" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}')
             [[ "$(echo "$actual" | tr 'A-F' 'a-f')" == "$(echo "$expected" | tr 'A-F' 'a-f')" ]] || { echo "Unexpected APK signing certificate" >&2; exit 1; }
           done
+
+      - name: Check signed ARM64 library alignment
+        run: bash scripts/check-android-alignment.sh release-assets/*_android-arm64.apk
 
       - name: Upload to release
         env:
