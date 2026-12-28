@@ -503,6 +503,38 @@ describe("player", () => {
     expect(style.getPropertyValue("--bar-top")).toBe("");
   });
 
+  it("sends the initial layout promptly when the native session registers after Play", async () => {
+    const settings = useAppStore.getState().settings;
+    device.native = true;
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "automatic" } });
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 96, 56));
+    vi.mocked(api.playNative).mockImplementationOnce((_url, _time, _vol, _rate, _signal, start) => {
+      start("startup");
+      return new Promise(() => {});
+    });
+    const sync = vi.mocked(api.syncNative).mockResolvedValueOnce(null).mockResolvedValue({
+      waiting: true, position: 0, duration: 120, buffered: 6, aspect: 1.5,
+    });
+    vi.useFakeTimers();
+    const view = render(<Player />);
+    try {
+      await act(async () => {});
+      expect(sync).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(sync).toHaveBeenCalledTimes(2);
+      expect(sync).toHaveBeenLastCalledWith("startup", expect.objectContaining({ rect: [0, 0, 96, 56] }));
+      expect(usePlayerStore.getState().buffered).toBe(6);
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(sync).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+      layout.mockRestore();
+      useAppStore.setState({ settings });
+    }
+  });
+
   it("slows the background native bridge and stops idle polls once paused and buffered", async () => {
     const settings = useAppStore.getState().settings;
     device.native = true;

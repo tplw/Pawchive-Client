@@ -94,6 +94,7 @@ export function useNativePlayback({
     let requestId: string | undefined;
     let syncing = false;
     let queued = false;
+    let registrationDelay = 20;
     let timer: number | undefined;
     let ended = false;
     let startPosition = 0;
@@ -156,6 +157,7 @@ export function useNativePlayback({
       const id = requestId;
       const player = usePlayerStore.getState();
       const pending = pendingSeek.current;
+      let retryDelay: number | undefined;
       try {
         const rect: NativeControls["rect"] = stage && !audio ? bounds(stage) : [0, 0, 0, 0];
         // A zero rectangle tells the bridge to start an audio-only session.
@@ -170,7 +172,15 @@ export function useNativePlayback({
           diagnostics: useAppStore.getState().settings.playbackStats,
           rect,
         });
-        if (!snapshot || !active() || requestId !== id || pendingSeek.current !== pending) return;
+        if (!active() || requestId !== id || pendingSeek.current !== pending) return;
+        // Play and the first layout travel separately. The decoder needs
+        // that layout to start, so retry early only until it accepts one.
+        if (!snapshot) {
+          retryDelay = registrationDelay;
+          registrationDelay = Math.min(250, registrationDelay * 3);
+          return;
+        }
+        registrationDelay = 250;
         // Revealing the page before WebKit applies native transparency can
         // leave its opaque backing over the video until the next navigation.
         if (stage && !audio) {
@@ -223,7 +233,7 @@ export function useNativePlayback({
           // Controls, visibility and layout changes still sync immediately.
           // Idle paused playback needs no timer once read-ahead is complete.
           const responsive = inPicture || awaitingReady || !latest || pendingSeek.current;
-          const delay = responsive ? 250
+          const delay = responsive ? (retryDelay ?? 250)
             : usePlayerStore.getState().playing ? (document.hidden ? 1000 : 250)
             : Math.max(250, nextBufferCheck - Date.now());
           if (Number.isFinite(delay)) timer = window.setTimeout(sync, delay);
@@ -251,6 +261,7 @@ export function useNativePlayback({
       if (position !== usePlayerStore.getState().currentTime) player.setPosition(position, player.duration);
       const state = usePlayerStore.getState();
       const result = await api.playNative(source, position, state.muted ? 0 : state.volume, state.speed, signal, id => {
+        registrationDelay = 20;
         requestId = id;
         void sync();
       });

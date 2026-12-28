@@ -15,8 +15,10 @@ with a Pawchive account.
 
 - **Filters and sorting** hidden keywords, media type, AI and unavailable
   posts and blocked creators
-- **Built-in player** persistent mini-player, queue, speed control and optional desktop
-  ffmpeg transcoding. On mobile, you can also [open media in VLC](docs/PLAYER.md#open-in-vlc).
+- **Built-in player** a persistent mini-player, queue, speed control and
+  picture-in-picture on supported devices. [Automatic playback](docs/PLAYER.md)
+  chooses between the native engine and WebView. Desktop supports optional
+  FFmpeg conversion. On mobile, you can also [open media in VLC](docs/PLAYER.md#open-in-vlc).
 - **Comic mode** read a post's images, then continue into the next post with
   configurable prefetch
 - **Playlists, favorites and sync** editable local playlists, favorite creators

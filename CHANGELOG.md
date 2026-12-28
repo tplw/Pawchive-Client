@@ -8,87 +8,36 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Double-tap to skip and lock the controls on mobile.
-- See cloud provider problems, transfer speed and dropped frames when available. Downloads now identifies missing, incomplete, disconnected and inaccessible files and offers repair options.
-
-- Use native picture-in-picture for supported videos and experimental embedded playback on Android, Windows and Linux.
-- Show optional playback statistics in the expanded player and a copyable report of the latest playback failure in Player settings.
-- Show media cache usage, file count and temporary storage separately in Storage settings.
-
-- Choose Automatic, Native (Experimental), or WebView in Player settings. Native playback uses AVPlayer on macOS and iOS.
+- Choose Automatic, Native (Experimental) or WebView under Settings → Player. Native playback uses Pawchive’s existing controls on macOS, Windows, Linux, iOS and Android.
+- Use picture-in-picture for supported videos. On mobile, double-tap to skip or lock the controls to prevent accidental taps.
+- Check playback statistics, cloud transfer speed and dropped frames when available. Copy a report of the latest playback failure from Player settings.
+- Check downloads for missing, incomplete, changed or duplicate files. Reconnect a drive, locate a file or download a fresh copy while keeping the damaged original.
+- See media cache usage, file counts and temporary storage separately in Storage settings.
 
 ### Changed
 
-- Start new profiles in Automatic playback mode. Keep the playback engine already saved on each device.
-
-- Open, filter and sort large download histories faster. Skip scanning every saved playback position on startup.
-
-- Resume interrupted transfers when the original download drive returns, even after restarting Pawchive. Leave manually paused and cancelled transfers alone.
-- Check available storage before a large download. If only one copy will fit, new transfers can write directly to the destination.
-
-- Verify downloaded content against its saved checksum, flag matching copies across posts, and keep damaged originals intact during repair.
-- Give active playback priority while saving MEGA and Proton files or checking older downloads.
-
-- Resume a comic from its cover with the last page, zoom and position. Choosing a different thumbnail opens that page directly.
-- Match image preloading to reading speed, share pending requests across page turns and release distant pages during long sessions.
-- Reduce time and memory used to move between posts in large feeds.
-
-- Choose a playback engine per file in Automatic. Remember successful WebView fallbacks after a native video fails to show frames.
-- Reduce background playback checks and video redraws. Prepare the next cloud video when WebView has fully buffered the current one.
-
-- Reuse the rewind buffer when saving large cloud files so fast seeks leave fewer gaps in the disk cache.
-- Redraw native video on Linux when a frame arrives or the view changes, saving work while paused.
-- Reuse cached sections across long cloud seeks, fetch only missing ranges and reduce disk work when saving playback blocks.
-- Stream large HLS segments as they arrive and share recent small segment requests during playback.
-- Restore fetching progress beside the image name while the full image downloads, including in comic mode.
-- Tune cloud read-ahead to playback speed and bitrate, reuse available bytes on seeks and renew expiring Pawchive links.
-- With Cache viewed media enabled, reuse validated blocks of large range-supported cloud files across sessions.
-
-- Recover interrupted streams and expired links, adapt read-ahead to available bandwidth, and reuse recent media when rewinding. Playback takes priority over background transfers while buffering.
-- Keep buffering the current item while paused and show the buffered range on the timeline.
-- Load visible playlist rows on demand, page download history, and update active transfers separately.
-
-- Play native video directly in Pawchive’s compact and expanded players on macOS and iOS.
-- Show cached previews during fast scrolling, prioritize visible images and share visibility observers across large galleries.
-- Speed up date sorting, repeated creator search pages and refreshes of unchanged creators. Keep directory browsing available during background sync.
-- Load the player on demand, limit session memory and speed up matching creator names and IDs.
-- With Cache viewed media enabled, reuse resized public card images across visits.
-- Adapt native buffering to playback speed and delivery rate. Preload the start of the next eligible cloud item when autoplay is enabled.
-- Reuse recent byte ranges during seeks and give playback more bandwidth when the buffer is low.
+- Automatic is the default for profiles without a saved engine. It chooses a decoder per file and remembers successful WebView fallbacks. Saved engine selections stay in place.
+- Start native playback sooner when the video surface is ready before the decoder. Reduce background checks and redraws while paused.
+- Adjust cloud buffering to bandwidth, playback speed and bitrate. Continue buffering while paused and show the buffered range on the timeline.
+- Reuse recently played ranges when seeking. With Cache viewed media enabled, reuse verified parts of supported cloud files across sessions.
+- Stream large HLS segments as they arrive. Prepare the next eligible queue item when autoplay is on and the current video has enough data.
+- Give playback priority over background transfers, verification and thumbnails. Resume queued downloads at the configured concurrency when playback ends.
+- Resume interrupted transfers when the original drive returns, including after a restart. Check free space before large downloads and write directly to the destination when space is limited.
+- Open, filter and sort large download histories faster. Load visible playlist rows on demand and keep creator search available during background updates.
+- Load the player on demand and reduce startup work. Use less memory in large feeds, prioritize visible artwork and reuse cached previews while scrolling.
+- Reopen a comic from its cover to restore the last page, zoom and position. Selecting a thumbnail opens that page directly.
+- Adapt image preloading to reading speed, share pending requests and release distant pages. Show fetching progress beside the image name again.
 
 ### Fixed
 
-- Protect replacement files and completed downloads during crash recovery. Check the Windows file ID when a drive reconnects.
-
-- Prevent black video with Linux software rendering overrides in Automatic. Recover a frozen, buffered WebView video without resetting the play position.
-- Ignore a delayed pause event after playback has already resumed.
-
-- Keep completed staging files through drive disconnects. Protect files that replace a download reservation and leave symlinks untouched during cleanup.
-
-- Prevent brief image and title mismatches on a page turn. Skip thumbnail links that would request the original twice or open a cloud sharing page.
-
-- Recover interrupted cloud playback after the connection returns. Pausing or changing the current video prevents an automatic restart of the old stream.
-- Reopen queued media, playlist previews and downloads after a temporary Pawchive link expires. Renew the matching attachment and keep the temporary signature out of saved links.
-- Match local copies by the full file path. A different attachment with the same name can no longer make a missing video appear playable.
-- Clear stale Android buffer readings after seeking, including when rewinding a long video.
-- Keep a deliberate rewind when reopening media, even after a pause or several quick saves. Wait for the player to confirm a seek before saving it.
-- Allow paused videos to seek back to the beginning on Windows and honor speed changes on resume.
-- Keep successful stream renewals out of the playback failure report.
-- Keep cloud playback and conversion from combining different versions of the same file. Cancelling a conversion now interrupts pending cloud requests.
-- Apply media cache size changes immediately and release unused prefetched files after their reservation expires.
-- Let healthy HLS transfers run past 20 seconds and stop outstanding segment requests when playback closes.
-- Play segmented Pawchive HLS video through the native player and suppress false WebKit buffering indicators when playback is ready or paused.
-- Keep a long pause from resetting the automatic retry limit after a stall.
-- Preserve app fullscreen when closing the image viewer or minimizing a video.
-- Keep fetched pages navigable during background comic loading and avoid flashing a spinner during cached image decoding.
-- Check external audio and video links before offering playback, skip unresolved queue entries and stop playback when a source lookup fails.
-- Recover native video playback when a seek stalls between widely spaced keyframes.
-- Wait for native video to display before advancing playback, recover from stalled streams and keep buffering from moving the saved resume point.
-- Fix the Apple Silicon release build failing to link the embedded player.
-- Keep creator artwork placeholders black and prevent white avatar outlines while scrolling.
-- Load cached card artwork ahead of scrolling without waiting for network previews, and avoid flashing the image viewer spinner on quick loads.
-- Show the creator banner placeholder while artwork loads or is unavailable.
-- Resume queued downloads at the configured concurrency as soon as the last playback stream closes.
+- Wait for visible video before advancing watch progress. Keep the last confirmed position through buffering, stalled seeks and rapid saves, including a deliberate rewind to the start.
+- Recover interrupted streams when connectivity returns. Respect pauses and queue changes, renew temporary Pawchive links and avoid combining different versions of a file.
+- Check external media availability before offering playback. Skip unresolved entries and stop the previous item if the new source fails.
+- Keep Pawchive in fullscreen when minimizing a video or closing an image. Keep cached comic pages navigable without flashing a loading spinner or the wrong title.
+- Keep creator placeholders black and remove white avatar outlines during loading.
+- Protect completed transfers and replacement files after a crash or drive disconnect. Match local copies by their full path.
+- Apply cache size changes immediately, release unused preloads and stop pending segment or conversion requests when cancelled.
+- Fix Apple Silicon release linking, black video with Linux software rendering, paused seeks on Windows and stale buffer indicators after seeking on Android.
 
 ## 1.1.0 - 2026-12-19
 

@@ -31,6 +31,9 @@ Network stalls and seeks do not count as codec evidence. Explicit engine
 selections take precedence.
 
 Pawchive keeps its controls, queue and keyboard shortcuts in both modes.
+If the first layout arrives before the native session starts, Pawchive
+retries after 20, 60 and 180 ms, then returns to the usual 250 ms interval.
+The first accepted layout ends the fast retries, even while buffering.
 A native video layer sits behind a transparent part of the WebView. Resizing,
 expanding and minimizing move that layer without restarting playback. Audio
 keeps the existing artwork. Closing an expanded video or image releases
@@ -137,7 +140,7 @@ share it, or dismiss it. Quitting also clears it.
 
 ## Options considered
 
-### Platform webview (selected)
+### Platform WebView
 
 - **How**: a single `<video>` element lives in the app shell and is reused for
   both audio and video. The Rust backend validates the media URL; the webview
@@ -189,9 +192,8 @@ metadata when available.
 - Outputs are cached as MP4 under the media cache and served through the
   loopback server.
 
-Mobile builds do not ship ffmpeg. They continue to use the codecs provided by
-the OS webview; adding codecs there would require bundling a decoder and is
-intentionally out of scope for this no-bundle path.
+Mobile builds use the codecs available through the native player and
+the system WebView. They do not ship FFmpeg.
 
 ## Open in VLC
 
