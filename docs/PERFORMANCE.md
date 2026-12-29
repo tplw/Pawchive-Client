@@ -414,7 +414,7 @@ describe the fixtures on one Mac. Network latency and decoder choice matter.
   Each fetched 103 originals once, including two pages ahead. Browser
   lookahead targets 12 million pixels on mobile and 24 million on desktop.
   Unknown dimensions are estimated and checked again on load. The recent
-  original Blob budget is 12 MiB on mobile and 32 MiB on desktop. Neither
+  original Blob budget is 32 MiB on both mobile and desktop. Neither
   limit measures the browser's total resident memory.
 
 ## Reproducing the cloud playback checks
