@@ -30,6 +30,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The iOS image viewer starts decoding full-resolution pages earlier and keeps the preview in place during the switch.
+- Keep crowded badges and playback controls inside small post cards.
+- Use the host GPU for the Android emulator on Apple Silicon to prevent strips of previous posts appearing during scrolling.
 - Align native Android libraries for devices that use 16 KB memory pages.
 - Wait for visible video before advancing watch progress. Keep the last confirmed position through buffering, stalled seeks and rapid saves, including a deliberate rewind to the start.
 - Recover interrupted streams when connectivity returns. Respect pauses and queue changes, renew temporary Pawchive links and avoid combining different versions of a file.

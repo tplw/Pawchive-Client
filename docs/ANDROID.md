@@ -89,6 +89,12 @@ Start it and wait for boot:
 npm run android:emulator
 ```
 
+On Apple Silicon the helper uses the host GPU to avoid stale strips of
+post thumbnails when scrolling with SwiftShader. Other hosts use automatic
+GPU selection. Close any running emulator before switching renderers.
+For example, run `PAWCHIVE_EMULATOR_GPU=software npm run android:emulator`
+if hardware rendering is unavailable.
+
 Use a different AVD with `PAWCHIVE_AVD` or an argument:
 
 ```bash

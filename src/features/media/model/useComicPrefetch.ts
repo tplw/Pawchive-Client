@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Attachment } from "../../../shared/types";
-import { isMobile } from "../../../shared/lib/platform";
+import { isIos, isMobile } from "../../../shared/lib/platform";
 import { prefetchImage } from "./imagePrefetch";
 import { knownDimensions, knownSize } from "./metadata";
 import { needsArchiveRefresh, needsMediaResolution } from "./providers";
@@ -51,6 +51,7 @@ export function useComicPrefetch(
       }
       // Limit outstanding decodes and cache transfers even when the reader
       // turns pages rapidly. Retain overlapping work between adjacent pages.
+      const nearest = candidates.values().next().value;
       const urls = candidates.values();
       const held = new Set<() => void>();
       let active = 0;
@@ -76,7 +77,11 @@ export function useComicPrefetch(
             }
             drain();
           };
-          void task.promise.then(finish, finish);
+          void task.promise.then(() => {
+            // Warm just the next page, after its pixel count is known.
+            if (isIos && !stopped && url === nearest && !oversizedImage(url)) task.decode?.();
+            finish();
+          }, finish);
         }
       };
       drain();

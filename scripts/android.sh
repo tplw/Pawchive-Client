@@ -197,8 +197,13 @@ start_emulator() {
 
   LOG="$ROOT/src-tauri/target/android-emulator.log"
   mkdir -p "$ROOT/src-tauri/target"
-  echo "Starting $AVD (log: $LOG)"
-  nohup emulator -avd "$AVD" -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect \
+  # SwiftShader can leave stale WebView tiles while scrolling on Apple Silicon.
+  GPU=${PAWCHIVE_EMULATOR_GPU:-auto}
+  if [ -z "${PAWCHIVE_EMULATOR_GPU:-}" ] && [ "$(uname -sm)" = "Darwin arm64" ]; then
+    GPU=host
+  fi
+  echo "Starting $AVD (GPU: $GPU, log: $LOG)"
+  nohup emulator -avd "$AVD" -no-snapshot -no-audio -no-boot-anim -gpu "$GPU" \
     >"$LOG" 2>&1 &
   echo $! >"$ROOT/src-tauri/target/android-emulator.pid"
 

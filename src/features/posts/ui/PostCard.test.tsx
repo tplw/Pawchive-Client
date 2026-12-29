@@ -64,6 +64,16 @@ describe("post card media state", () => {
     });
   });
 
+  it("contains small card painting and wraps crowded controls within the thumbnail", () => {
+    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, postCardSize: "small" } });
+    renderCard({ ...basePost, mediaKinds: ["image", "video", "audio"] });
+    const card = screen.getByRole("link");
+    expect(card).toHaveClass("[contain:paint]");
+    const play = screen.getByRole("button", { name: "Play Poster" });
+    expect(play.parentElement?.parentElement).toHaveClass("flex-wrap");
+    expect(screen.getByTitle("image").parentElement).toHaveClass("flex-wrap");
+  });
+
   it("marks cloud links without fetching provider metadata", () => {
     renderCard(basePost);
 

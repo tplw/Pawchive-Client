@@ -28,6 +28,7 @@ const pending = new Map<string, Preload>();
 class Preload {
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
+  decode = vi.fn().mockResolvedValue(undefined);
   name = "";
   set src(url: string) {
     this.name = url;
@@ -87,6 +88,25 @@ describe("comic image requests", () => {
     expect(api.setStatusBarHidden).toHaveBeenCalledTimes(1);
     player.unmount();
     expect(api.setStatusBarHidden).toHaveBeenLastCalledWith(false);
+  });
+
+  it("starts decoding the next iOS page early and keeps its preview during handoff", async () => {
+    const view = render(<ImageViewer {...viewer} index={0} />);
+    const next = pending.get(images[1].url)!;
+    await act(async () => next.onload?.());
+    expect(next.decode).toHaveBeenCalledOnce();
+    view.rerender(<ImageViewer {...viewer} index={2} />);
+    const preview = screen.getByAltText("c");
+    expect(preview).toHaveAttribute("src", images[2].thumbnailUrl);
+    const decode = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(preview, "decode", { value: decode });
+    await act(async () => pending.get(images[2].url)!.onload?.());
+    expect(screen.getByAltText("c")).toBe(preview);
+    expect(preview).toHaveAttribute("src", images[2].url);
+    expect(preview).toHaveAttribute("fetchpriority", "high");
+    expect(decode).toHaveBeenCalledOnce();
+    view.rerender(<ImageViewer {...viewer} index={3} />);
+    expect(screen.getByAltText("d")).not.toBe(preview);
   });
 
   it("joins a pending browser image and keeps overlapping pages in flight once", async () => {

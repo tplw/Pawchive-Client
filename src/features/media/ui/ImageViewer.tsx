@@ -14,7 +14,7 @@ import { cn } from "../../../shared/lib/format";
 import { useFullscreen } from "../../../shared/lib/useFullscreen";
 import { useStatusBarHidden } from "../../../shared/lib/useStatusBarHidden";
 import { useIsLandscape } from "../../../shared/lib/orientation";
-import { isMobile } from "../../../shared/lib/platform";
+import { isIos, isMobile } from "../../../shared/lib/platform";
 import { useAppStore } from "../../../app/store";
 import type { Attachment } from "../../../shared/types";
 import { IconButton, lockBodyScroll, unlockBodyScroll } from "../../../shared/ui";
@@ -83,10 +83,14 @@ export function ImageViewer({
 
   useLayoutEffect(() => {
     const element = imageRef.current;
+    if (isIos && displaySrc && displaySrc !== thumbnailUrl) {
+      // Ask WebKit to decode the original immediately, including disk and blob URLs.
+      void element?.decode?.().catch(() => undefined);
+    }
     if (image && displaySrc && element?.complete && element.naturalWidth > 0) {
       setLoaded({ src: displaySrc, image });
     }
-  }, [displaySrc, image]);
+  }, [displaySrc, image, thumbnailUrl]);
 
   const transferLabel = progress === null ? null : progress === 0 ? "Fetching image…" : `${progress}%`;
   const waitingForImage = !failed && !imageLoaded && !fetched;
@@ -237,7 +241,9 @@ export function ImageViewer({
       <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
         {displaySrc && !failed ? (
           <img
-            key={displaySrc}
+            // Keep the preview in the same element while WebKit loads its replacement.
+            key={isIos ? image.localPath || image.url : displaySrc}
+            fetchPriority={isIos && displaySrc !== thumbnailUrl ? "high" : "auto"}
             ref={imageRef}
             src={displaySrc}
             alt={image.name}

@@ -12,6 +12,7 @@ interface PendingImage {
   requestId?: string;
   users: number;
   cancel?: () => void;
+  decode?: () => void;
   promote?: () => void;
 }
 
@@ -82,7 +83,7 @@ function retain(transfers: Map<string, PendingImage>, url: string, entry: Pendin
       entry.cancel?.();
     });
   };
-  return { promise: entry.promise, requestId: entry.requestId, release };
+  return { promise: entry.promise, decode: entry.decode, requestId: entry.requestId, release };
 }
 
 export function takeImagePrefetch(url: string, cached: boolean) {
@@ -141,6 +142,7 @@ export function prefetchImage(url: string, cached: boolean) {
   });
   return track(browser, url, {
     promise, users: 0,
+    decode: () => { void image.decode?.().catch(() => undefined); },
     promote: () => { image.fetchPriority = "high"; },
     cancel: () => {
       image.onload = image.onerror = null;

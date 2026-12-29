@@ -271,7 +271,7 @@ function PostCardBody({
   ) : null;
 
   const mediaBadges = hideFileTags ? null : (
-    <div className="flex items-center gap-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       {kinds.length > 0 ? (
         kinds.slice(0, 3).map((kind) => {
           const Icon = iconForMediaKind(kind);
@@ -322,14 +322,14 @@ function PostCardBody({
         onClick={open}
         onKeyDown={(event) => activate(event, open)}
         className={cn(
-          "site-card group relative aspect-square h-full cursor-pointer overflow-hidden rounded-xl2 border border-line/80 bg-card",
+          "site-card group relative [contain:paint] aspect-square h-full cursor-pointer overflow-hidden rounded-xl2 border border-line/80 bg-card",
           filteredOut && "opacity-50 grayscale",
         )}
       >
         <div className="absolute inset-0 overflow-hidden">{thumbnail}</div>
-        <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-2">
+        <div className="absolute inset-x-2 top-2 flex flex-wrap items-start justify-between gap-2">
           {hideSourceTags ? null : <ServiceBadge service={post.service} />}
-          <div className="flex items-center gap-1">
+          <div className="flex min-w-0 max-w-full items-center gap-1">
             {mediaBadges}
             {playControl}
           </div>
@@ -366,7 +366,7 @@ function PostCardBody({
       onClick={open}
       onKeyDown={(event) => activate(event, open)}
       className={cn(
-        "site-card group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-xl2 border border-line/80 bg-card",
+        "site-card group relative [contain:paint] flex h-full cursor-pointer flex-col overflow-hidden rounded-xl2 border border-line/80 bg-card",
         filteredOut && "opacity-50 grayscale",
       )}
     >
