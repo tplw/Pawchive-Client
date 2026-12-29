@@ -400,8 +400,8 @@ export const api = {
 
   saveProgress: (progress: PlaybackProgress) =>
     call<void>("save_progress", { progress }),
-  getProgress: (filePath: string) =>
-    call<PlaybackProgress | null>("get_progress", { filePath }),
+  getProgress: (filePath: string, fallbackPaths?: string[]) =>
+    call<PlaybackProgress | null>("get_progress", { filePath, fallbackPaths }),
   openInVlc: (url: string, localPath: string | null, audio: boolean) =>
     call<void>("open_in_vlc", { url, localPath, audio }),
   validateMedia: (url: string) => call<string>("validate_media", { url }),

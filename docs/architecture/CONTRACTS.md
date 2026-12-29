@@ -44,6 +44,10 @@ Account: `login`, `get_account_state`, `logout`, `sync_account_favorites`.
 
 Playback/progress: `save_progress`, `get_progress`, `open_in_vlc`, `play_native`.
 
+`get_progress` accepts `filePath` and optional `fallbackPaths`. SQLite checks
+the primary key and then up to two legacy paths in order. The first match
+wins even at position zero. Omitting the array preserves single-key reads.
+
 `play_native` takes a resolved `source`, `position`,
 `volume`, `speed` and a cancellable `requestId`. Native playback only opens
 registered loopback streams. Pawchive HLS registrations use one token

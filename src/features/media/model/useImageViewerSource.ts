@@ -1,3 +1,4 @@
+import { isMobile } from "../../../shared/lib/platform";
 import { newRequestId } from "../../../shared/lib/requestId";
 import { useMediaLease } from "../../../shared/lib/useMediaLease";
 import { listen } from "@tauri-apps/api/event";
@@ -206,7 +207,7 @@ export function useImageViewerSource({
           const size = xhr.response.size;
           // Keep a small, bounded set of recent originals for page turns and
           // revisits, even when persistent media caching is disabled.
-          const limit = 32 * 1024 * 1024;
+          const limit = (isMobile ? 12 : 32) * 1024 * 1024;
           if (size <= limit) {
             const retained = blobs.current;
             retained.set(imageUrl, { src: objectUrl, size });

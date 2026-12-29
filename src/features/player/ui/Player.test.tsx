@@ -1988,10 +1988,26 @@ describe("player", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
+  it("starts a single native progress read while the source is unresolved", async () => {
+    device.native = true;
+    const settings = useAppStore.getState().settings;
+    useAppStore.setState({ settings: { ...settings, playbackEngine: "native", resumePlayback: true } });
+    vi.mocked(api.validateMedia).mockImplementationOnce(() => new Promise(() => {}));
+    const view = render(<Player />);
+    try {
+      await act(async () => {});
+      expect(api.validateMedia).toHaveBeenCalled();
+      expect(api.getProgress).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      useAppStore.setState({ settings });
+    }
+  });
+
   it("restores the last playback position after metadata loads", async () => {
     render(<Player />);
     await waitFor(() =>
-      expect(api.getProgress).toHaveBeenCalledWith("aa/bb/clip.mp4"),
+      expect(api.getProgress).toHaveBeenCalledWith("aa/bb/clip.mp4", [item.filePath]),
     );
     const video = document.querySelector("video");
     expect(video).not.toBeNull();

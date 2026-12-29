@@ -77,3 +77,28 @@ it("defers thumbnails during large jumps, then restores them and reflows on resi
     vi.useRealTimers();
   }
 });
+
+it("keeps overlapping cards mounted without rendering them again and leads the scroll", () => {
+  const renderItem = vi.fn((id: number) => <span>{id}</span>);
+  const view = render(<div id="main-scroll">
+    <CardGrid items={Array.from({length: 500}, (_, i) => i)} singleColumn
+      itemHeight={100} gap={0} renderItem={renderItem} />
+  </div>);
+  const root = view.container.firstElementChild as HTMLElement;
+  const grid = root.firstElementChild as HTMLElement;
+  Object.defineProperty(root, "clientHeight", {value: 400});
+  Object.defineProperty(grid, "clientWidth", {value: 400});
+  grid.getBoundingClientRect = () => new DOMRect(0, -root.scrollTop, 400, 50000);
+  root.scrollTop = 2000;
+  fireEvent(window, new Event("resize"));
+  renderItem.mockClear();
+  const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 16);
+  root.scrollTop += 100;
+  fireEvent.scroll(root);
+  clock.mockRestore();
+  expect(renderItem.mock.calls.map(([id]) => id)).toEqual([27, 28, 29]);
+  expect(view.getByText("28")).toBeVisible();
+  root.scrollTop -= 100;
+  fireEvent.scroll(root);
+  expect(view.getByText("16")).toBeVisible();
+});

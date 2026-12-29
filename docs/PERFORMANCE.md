@@ -214,7 +214,8 @@ compression. A restored queue still loads the player on startup.
 ### Cloud playback startup
 
 The player streams the first bytes immediately. MEGA and HTTP range sources
-start fetching later ranges after delivering 512 KiB. Proton Drive reads the
+start fetching later ranges after delivering 512 KiB at the beginning or
+128 KiB at a nonzero offset. Proton Drive reads the
 first encrypted block on its own, then groups the remaining requested blocks.
 The server shares the first decrypted block between probes and playback
 for the same pinned revision. It retains one block of up to 4 MiB for
@@ -373,6 +374,49 @@ desktop wait until opened and use the thumbnail as the blurred backdrop
 when possible. The reader releases distant whole posts after 128 pages
 in either direction. A single large post stays intact.
 
+## Play, seek and scrolling comparison
+
+The baseline was `0097221`. Use the same benchmark scripts on both trees.
+Playwright and FFmpeg are optional local test tools. These measurements
+describe the fixtures on one Mac. Network latency and decoder choice matter.
+
+- `node scripts/benchmark-play.mjs` mounts AttachmentMeta and Player in
+  Chromium with a generated WebM and a 100 ms simulated provider lookup.
+  The button starts the timer after the preview resolves. The first video
+  frame callback supplies the expected display time. Two nine-run batches
+  gave medians of 111 and 109 ms before, 53 and 57 ms after. Repeat
+  resolutions fell from one to zero per click. This covers a warm preview
+  with media caching off. Cold starts still require resolution.
+- The player accepts a matching preview once within 25 seconds, retaining
+  at most 12 candidates. Recording requires a compatible registration.
+  Native progress reads overlap resolution and include both legacy keys
+  in the same IPC call. Explicit seeks still take precedence.
+- In `benchmark_cloud` below, the first 4 MiB midpoint reads of 5, 10,
+  25 and 50 GiB files took 244, 239, 238 and 240 ms before and 221,
+  217, 223 and 224 ms after. First bytes took 62–64 ms in both runs.
+  These are single synthetic transfers per size. They measure delivery
+  through the proxy, excluding decoder and provider lookup time.
+- Reads of at least 1 MiB lower the parallelism of older readers on the
+  same stream. A throughput sample below half the estimate immediately
+  reduces the estimate. For ten seconds after a buffer report, active
+  playback makes background transfers yield per 512 KiB for 240 ms below
+  four seconds ahead, 20 ms at 20 seconds or more, and 40 ms otherwise.
+- Build with `npm run build`, then run
+  `node scripts/benchmark-creators.mjs --scroll`. Over 120 Chromium frames
+  at one tenth of a row per frame, both builds had zero missing visible
+  thumbnails at 360 ms response delay. With `PAW_IMAGE_MS=750`, missing
+  thumbnail samples fell from 429 to 57 of 828 at 1280 px and from 141
+  to 16 of 271 at 390 px. Each visible image counts once per frame.
+  The single-column CardGrid test measured ten renderItem calls before
+  and three after on the first fast one-row movement.
+- `PAW_TURNS=100 node scripts/test-comic-viewer.mjs` checks mobile-sized
+  WebKit and Chromium contexts with cacheable and no-store responses.
+  Each fetched 103 originals once, including two pages ahead. Browser
+  lookahead targets 12 million pixels on mobile and 24 million on desktop.
+  Unknown dimensions are estimated and checked again on load. The recent
+  original Blob budget is 12 MiB on mobile and 32 MiB on desktop. Neither
+  limit measures the browser's total resident memory.
+
 ## Reproducing the cloud playback checks
 
 From `src-tauri`, run `cargo test --lib benchmark_cloud -- --ignored --nocapture`.
@@ -418,6 +462,20 @@ xcrun clang -fobjc-arc scripts/test-cloud-player.m -framework AppKit \
   -framework QuartzCore -o "$PAW_PROBE"
 (cd src-tauri && cargo test --lib compare_cloud_players -- --ignored --nocapture)
 ```
+
+For a live macOS check, use the same compiled `PAW_PROBE` and export
+`PAW_VIDEO` with an authorized public file link. Run
+`cargo test --lib play_public_provider_video -- --ignored --nocapture`
+from `src-tauri`. The default check seeks to six seconds while paused.
+For a short clip under 40 seconds, set `PAW_SHORT_CLIP=1` to play to the
+end instead. Use individual public video links without account credentials.
+For Proton folders the probe selects the first video after expansion.
+Supply links through the process environment only. Keep them out of
+source, logs and reports. The test reports resolution separately from
+the first displayable AVPlayer layer sample and playback clock movement.
+The covered window samples at 100 ms intervals. A successful paused seek
+checks the position on close and confirms release of the player. This is
+a short functional check. It does not establish long-session reliability.
 
 The native probe first checks that closing a video after a paused seek
 reports the displayed position and releases the session. It then runs

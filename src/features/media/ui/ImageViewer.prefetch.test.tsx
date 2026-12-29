@@ -195,6 +195,27 @@ describe("comic image requests", () => {
     expect(cancel).toHaveBeenCalledWith(b);
   });
 
+  it("keeps a shared mobile pixel budget across high-resolution comic pages", () => {
+    const pages = ["current", "near", "far"].map(page);
+    for (const p of pages) rememberDimensions(p.url, 2500, 4000);
+    render(<ImageViewer {...viewer} images={pages} index={0} />);
+    expect(starts).toEqual([pages[1].url]);
+  });
+
+  it("releases the farther page when dimensions arrive out of order", async () => {
+    const pages = ["start", "nearer", "farther"].map(page);
+    render(<ImageViewer {...viewer} images={pages} index={0} />);
+    for (const p of [pages[2], pages[1]]) {
+      const image = pending.get(p.url)!;
+      Object.assign(image, { naturalWidth: 3000, naturalHeight: 2500 });
+      await act(async () => image.onload?.());
+    }
+    expect(takeImagePrefetch(pages[2].url, false)).toBeNull();
+    const next = takeImagePrefetch(pages[1].url, false);
+    expect(next).not.toBeNull();
+    next?.release();
+  });
+
   it("uses reading speed to adjust how far ahead it looks and limits simultaneous requests", async () => {
     vi.useFakeTimers();
     const view = render(<ImageViewer {...viewer} index={0} prefetchCount={5} />);

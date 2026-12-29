@@ -30,23 +30,34 @@ impl Db {
         })
     }
 
-    pub fn get_progress(&self, file_path: &str) -> AppResult<Option<PlaybackProgress>> {
+    pub fn get_progress(
+        &self,
+        file_path: &str,
+        fallback_paths: &[String],
+    ) -> AppResult<Option<PlaybackProgress>> {
         self.with_conn(|conn| {
-            Ok(conn
-                .query_row(
-                    "SELECT file_path, position, duration, updated_at
-                     FROM playback_progress WHERE file_path = ?1",
-                    params![file_path],
-                    |row| {
+            let mut query = conn.prepare_cached(
+                "SELECT file_path, position, duration, updated_at
+                 FROM playback_progress WHERE file_path = ?1",
+            )?;
+            for path in
+                std::iter::once(file_path).chain(fallback_paths.iter().take(2).map(String::as_str))
+            {
+                let progress = query
+                    .query_row([path], |row| {
                         Ok(PlaybackProgress {
                             file_path: row.get(0)?,
                             position: row.get(1)?,
                             duration: row.get(2)?,
                             updated_at: row.get(3)?,
                         })
-                    },
-                )
-                .optional()?)
+                    })
+                    .optional()?;
+                if progress.is_some() {
+                    return Ok(progress);
+                }
+            }
+            Ok(None)
         })
     }
 

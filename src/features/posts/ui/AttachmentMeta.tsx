@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../../shared/api";
 import { cn, formatBytes, MEDIA_PROVIDER_LABELS } from "../../../shared/lib/format";
+import { rememberProbe } from "../../player/model/preparedMedia";
 import { needsMediaResolution } from "../../player/model/queue";
 import { usePlayerStore } from "../../player/model/store";
 import type { Attachment } from "../../../shared/types";
@@ -82,7 +83,10 @@ export function AttachmentMeta({
         const media = await api.resolveMedia(url, false, signal).catch(() => null);
         if (signal.aborted) return;
         source = media?.url ?? "";
-        if (media) rememberSize(sizeKey, media.size);
+        if (media) {
+          rememberProbe(url, media);
+          rememberSize(sizeKey, media.size);
+        }
       }
       if (signal.aborted) return;
 

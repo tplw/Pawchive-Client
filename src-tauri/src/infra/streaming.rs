@@ -134,6 +134,7 @@ pub struct PlaybackBuffer {
     // Zero means no report. Otherwise one plus contiguous seconds ahead.
     level: AtomicU8,
     bytes_per_second: AtomicU64,
+    latest_read: AtomicU64,
 }
 
 impl PlaybackBuffer {
@@ -156,6 +157,7 @@ impl PlaybackBuffer {
 #[derive(Debug, Default)]
 pub struct BandwidthController {
     buffer: Arc<PlaybackBuffer>,
+    read: u64,
     fetch_rate: Option<f64>,
     playback_rate: Option<f64>,
 }
@@ -166,12 +168,32 @@ impl BandwidthController {
         Self::default()
     }
 
+    #[cfg(test)]
     pub fn with_buffer(buffer: Arc<PlaybackBuffer>) -> Self {
+        Self::for_range(buffer, MIB)
+    }
+
+    pub fn for_range(buffer: Arc<PlaybackBuffer>, length: u64) -> Self {
+        // A small index probe must not demote the main movie. Claim
+        // priority before waiting for headers so late responses cannot win.
+        let read = if length >= MIB {
+            buffer
+                .latest_read
+                .fetch_add(1, Ordering::Relaxed)
+                .wrapping_add(1)
+        } else {
+            buffer.latest_read.load(Ordering::Relaxed)
+        };
         Self {
+            read,
             buffer,
             fetch_rate: None,
             playback_rate: None,
         }
+    }
+
+    pub fn superseded(&self) -> bool {
+        self.read != self.buffer.latest_read.load(Ordering::Relaxed)
     }
 
     pub fn observe_fetch(&mut self, bytes: u64, elapsed: Duration) {
@@ -179,7 +201,10 @@ impl BandwidthController {
             return;
         }
         let sample = bytes as f64 / elapsed.max(Duration::from_millis(1)).as_secs_f64();
+        // React to a sudden loss of bandwidth in one sample, but avoid
+        // growing the next request on a single fast burst.
         self.fetch_rate = Some(match self.fetch_rate {
+            Some(previous) if sample < previous * 0.5 => sample,
             Some(previous) => previous * (1.0 - RATE_ALPHA) + sample * RATE_ALPHA,
             None => sample,
         });
@@ -218,7 +243,7 @@ impl BandwidthController {
     pub fn target_inflight(&self, max_inflight: usize) -> usize {
         let max_inflight = max_inflight.max(1);
         let level = self.buffer.level.load(Ordering::Relaxed);
-        if level >= 21 {
+        if self.superseded() || level >= 21 {
             return 1;
         }
         let demand = self
@@ -262,7 +287,7 @@ pub const BACKGROUND_YIELD_BYTES: u64 = 512 * 1024;
 pub struct PlaybackPriority {
     active: AtomicUsize,
     pub(crate) idle: tokio::sync::Notify,
-    low_buffer: std::sync::Mutex<Option<std::time::Instant>>,
+    last_buffer: std::sync::Mutex<Option<(u8, std::time::Instant)>>,
 }
 
 /// Keeps playback marked active until the stream (or its last write) ends.
@@ -301,25 +326,24 @@ impl PlaybackPriority {
     }
 
     pub(crate) fn report_buffer(&self, seconds: u8) {
-        *self.low_buffer.lock().unwrap_or_else(|e| e.into_inner()) =
-            (seconds < 4).then(std::time::Instant::now);
+        *self.last_buffer.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((seconds, std::time::Instant::now()));
+    }
+
+    fn background_delay(&self) -> Duration {
+        let report = *self.last_buffer.lock().unwrap_or_else(|e| e.into_inner());
+        match report.filter(|(_, at)| at.elapsed() < Duration::from_secs(10)) {
+            Some((0..=3, _)) => BACKGROUND_YIELD * 6,
+            Some((20.., _)) => BACKGROUND_YIELD / 2,
+            _ => BACKGROUND_YIELD,
+        }
     }
 
     pub async fn background_yield(&self) {
         if self.is_active() {
             // Let a stalled player recover without leaving downloads throttled
             // indefinitely if a view closes before reporting a healthy buffer.
-            let low = self
-                .low_buffer
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(10));
-            tokio::time::sleep(if low {
-                BACKGROUND_YIELD * 3
-            } else {
-                BACKGROUND_YIELD
-            })
-            .await;
+            tokio::time::sleep(self.background_delay()).await;
         }
     }
 }
@@ -352,6 +376,39 @@ mod tests {
         assert_eq!(controller.range_bytes(16 * MIB), 16 * MIB);
         controller.observe_fetch(MIB, Duration::from_secs(4));
         assert_eq!(controller.range_bytes(16 * MIB), MIB);
+    }
+
+    #[test]
+    fn reacts_immediately_to_a_bandwidth_drop_then_recovers_gradually() {
+        let mut controller = BandwidthController::new();
+        controller.observe_fetch(12 * MIB, Duration::from_secs(1));
+        controller.observe_fetch(MIB, Duration::from_secs(1));
+        assert_eq!(controller.range_bytes(16 * MIB), 2 * MIB);
+        controller.observe_fetch(12 * MIB, Duration::from_secs(1));
+        assert!(controller.range_bytes(16 * MIB) < 16 * MIB);
+    }
+
+    #[test]
+    fn new_seek_demotes_only_the_previous_reader_of_that_file() {
+        let buffer = Arc::new(PlaybackBuffer::default());
+        let old = BandwidthController::for_range(buffer.clone(), 50 * 1024 * MIB);
+        let _probe = BandwidthController::for_range(buffer.clone(), 256 * 1024);
+        assert_eq!(old.target_inflight(4), 2);
+        let seek = BandwidthController::for_range(buffer, 5 * 1024 * MIB);
+        assert_eq!(old.target_inflight(4), 1);
+        assert_eq!(seek.target_inflight(4), 2);
+        assert_eq!(BandwidthController::new().target_inflight(4), 2);
+    }
+
+    #[test]
+    fn gives_downloads_more_time_when_the_player_has_reserve() {
+        let priority = PlaybackPriority::new();
+        priority.report_buffer(0);
+        assert_eq!(priority.background_delay(), Duration::from_millis(240));
+        priority.report_buffer(8);
+        assert_eq!(priority.background_delay(), BACKGROUND_YIELD);
+        priority.report_buffer(20);
+        assert_eq!(priority.background_delay(), Duration::from_millis(20));
     }
 
     #[test]

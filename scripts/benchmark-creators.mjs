@@ -1,11 +1,14 @@
 // Run against the local production preview only. Playwright is optional
 // development tooling and may be installed outside the project.
+import { setTimeout as delay } from "node:timers/promises";
 import { createRequire } from "node:module";
 import { preview } from "vite";
 
 const engine = process.argv.includes("--webkit") ? "webkit" : "chromium";
 const browserType = createRequire(import.meta.url)("playwright")[engine];
-const posts = process.argv.includes("--posts");
+const scrolling = process.argv.includes("--scroll");
+const imageDelay = Number(process.env.PAW_IMAGE_MS ?? 360);
+const posts = scrolling || process.argv.includes("--posts");
 const pages = process.argv.includes("--long") ? 200 : 20;
 const artwork = process.argv.includes("--artwork");
 const port = Number(process.env.PAWCHIVE_BENCH_PORT ?? 15443);
@@ -85,10 +88,10 @@ async function measure(browser, width, height) {
   }
   await page.route("**/*", route => route.request().url().startsWith(origin + "/") || route.request().url().startsWith("blob:")
     ? route.continue()
-    : route.fulfill({
+    : (scrolling ? delay(imageDelay) : Promise.resolve()).then(() => route.fulfill({
         contentType: "image/svg+xml",
         body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"></svg>',
-      }));
+      })));
   const size = process.argv.find(arg => ["small", "large"].includes(arg)) ?? "medium";
   const pageSize = posts ? 50 : 60;
   await page.addInitScript(archiveFixture, {size, pages, artwork});
@@ -114,6 +117,35 @@ async function measure(browser, width, height) {
     if (await page.evaluate(() => window.artworkRequests?.["https://pawchive.pw/icons/patreon/1"])) {
       throw new Error("Duplicate fetch after reload");
     }
+  }
+  if (scrolling) {
+    await page.waitForSelector(".card-grid-item img.opacity-100");
+    await delay(600);
+    const samples = await page.evaluate(async () => {
+      const root = document.getElementById("main-scroll");
+      const grid = root.querySelector("[data-grid-count]");
+      const style = window.getComputedStyle(grid);
+      const stride = parseFloat(style.gridAutoRows) + parseFloat(style.rowGap);
+      const viewport = root.getBoundingClientRect();
+      let visible = 0;
+      let missing = 0;
+      for (let i = 0; i < 120; i++) {
+        root.scrollTop += stride / 10;
+        await new Promise(requestAnimationFrame);
+        for (const card of grid.querySelectorAll(".card-grid-item")) {
+          const image = card.querySelector("img.object-cover");
+          const rect = (image ?? card).getBoundingClientRect();
+          if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue;
+          visible++;
+          if (!image?.naturalWidth || !image.classList.contains("opacity-100")) missing++;
+        }
+      }
+      return { stride, visible, missing };
+    });
+    if (!samples.stride || !samples.visible) throw new Error("No visible grid samples");
+    console.log({ engine, width, imageDelay, ...samples });
+    await page.close();
+    return;
   }
   const startupMs = Math.round(await page.evaluate(() => performance.now()));
   const startHeapMiB = await heapMiB();

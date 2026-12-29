@@ -25,6 +25,11 @@ static void finish(void *ctx, int code, double pos, double dur) {
 static void sample(void *ctx, int status, double time, double dur, double buffered,
                    double aspect, double w, double h, double bit, uint32_t codec) {
     if (current) observed = current;
+    static BOOL displayed;
+    if (!displayed && current.video.readyForDisplay && [current canPresent]) {
+        displayed = YES;
+        fprintf(stderr, "displayable %.3fs\n", CACurrentMediaTime() - began);
+    }
     if (soak) {
         double elapsed = CACurrentMediaTime() - began;
         if (elapsed - lastReport >= 30 || (lastReport == 0 && time > 0)) {

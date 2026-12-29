@@ -1,6 +1,7 @@
 /* global document */
 // Optional real-browser test. Run from the repository root with Playwright,
 // WebKit, Chromium and OpenSSL installed. Everything runs on loopback.
+import process from "node:process";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
@@ -10,12 +11,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild";
 
 const { chromium, webkit } = createRequire(import.meta.url)("playwright");
+const turns = Number(process.env.PAW_TURNS ?? 4);
+assert(Number.isInteger(turns) && turns >= 4);
 const source = `
   import { createRoot } from "react-dom/client";
   import { useState } from "react";
   import { ImageViewer } from "./src/features/media/ui/ImageViewer";
 
-  const images = Array.from({ length: 8 }, (_, i) => ({
+  const images = Array.from({ length: ${turns + 4} }, (_, i) => ({
     name: "page" + i, path: "/page" + i, url: location.origin + "/p" + i + ".svg",
     thumbnailUrl: i === 0 ? location.origin + "/p0.svg" : null, kind: "image", provider: "external", ext: "svg", previewOnly: false,
   }));
@@ -82,16 +85,16 @@ try {
         }, index);
         await loaded(0);
         assert.equal(requests.get("/p1.svg"), 1, "the reader should already be preloading page 1");
-        for (let i = 1; i <= 4; ++i) {
+        for (let i = 1; i <= turns; ++i) {
           await page.keyboard.press("ArrowRight");
           await loaded(i);
         }
         await delay(150);
-        for (let i = 0; i < 7; ++i) {
+        for (let i = 0; i < turns + 3; ++i) {
           assert.equal(requests.get(`/p${i}.svg`), 1, `${engine.name()} ${policy}, page ${i}`);
         }
-        assert.equal(requests.size, 7, "the reader exceeded the selected lookahead");
-        console.log(engine.name(), policy, "7 originals, 7 requests");
+        assert.equal(requests.size, turns + 3, "the reader exceeded the selected lookahead");
+        console.log(engine.name(), policy, turns + 3, "originals,", requests.size, "requests");
         await context.close();
       }
     } finally {

@@ -16,6 +16,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Start native resume lookup while opening media and reuse fresh video previews on Play. Give new seeks priority and slow downloads further when playback is running low.
+- Load more thumbnails in the direction of scrolling, skip redundant card renders and limit how many high-resolution comic pages stay in memory.
+
 - Automatic is the default for profiles without a saved engine. It chooses a decoder per file and remembers successful WebView fallbacks. Saved engine selections stay in place.
 - Start native playback sooner when the video surface is ready before the decoder. Reduce background checks and redraws while paused.
 - Adjust cloud buffering to bandwidth, playback speed and bitrate. Continue buffering while paused and show the buffered range on the timeline.

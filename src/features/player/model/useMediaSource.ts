@@ -1,6 +1,6 @@
 import { isSignedMedia, renewSignedMedia, signedMediaExpiring } from "./signedMedia";
 import { needsArchiveRefresh } from "../../media/model/providers";
-import { takePrepared } from "./useNextMetadata";
+import { takePrepared } from "./preparedMedia";
 import { rememberDimensions, rememberSize } from "../../media/model/metadata";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { isIos, isMobile } from "../../../shared/lib/platform";
@@ -176,11 +176,6 @@ export function useMediaSource({
       // them and returns a loopback URL with the same HTTP Range support as
       // locally cached Pawchive media.
       if (needsMediaResolution(item.url)) {
-        const prepared = takePrepared(item.url, cacheMedia);
-        if (!retrying && prepared) {
-          loadSource(prepared.url);
-          return;
-        }
         void withProviderPassword(
           item.url,
           () => api.resolveMedia(item.url, retrying, requestController.signal, !retrying && cacheMedia && !isHlsUrl(item.url)),
@@ -227,6 +222,8 @@ export function useMediaSource({
         });
     };
 
+    const encrypted = isMegaFileUrl(item.url) || providerForUrl(item.url) === "proton";
+    const prepared = takePrepared(item.url, cacheMedia, encrypted);
     if (item.localPath) {
       void api
         .localMediaUrl(item.localPath, retrying ? { fresh: true } : undefined)
@@ -236,7 +233,11 @@ export function useMediaSource({
         .catch(() => {
           if (!cancelled) loadRemote();
         });
-    } else if (retrying || isMegaFileUrl(item.url) || providerForUrl(item.url) === "proton") {
+    } else if (!retrying && !item.offlineOnly && prepared) {
+      // Queue preparation already checked both disk keys. Metadata probes
+      // are eligible only when the backend won't record the stream.
+      loadSource(prepared.url);
+    } else if (retrying || encrypted) {
       // Retry bypasses a potentially broken cache entry. Encrypted sources never use it.
       loadRemote();
     } else if (

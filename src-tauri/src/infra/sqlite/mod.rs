@@ -501,7 +501,7 @@ mod tests {
             assert_eq!(settings.volume, 0.4);
             assert!(!settings.autoplay_next);
             assert_eq!(
-                db.get_progress("/clip.mp4").unwrap().unwrap().position,
+                db.get_progress("/clip.mp4", &[]).unwrap().unwrap().position,
                 42.5
             );
             let items = db.list_playlist_items(1).unwrap();
@@ -782,12 +782,28 @@ mod tests {
             updated_at: now_ts() - 10,
         };
         db.save_progress(&progress).unwrap();
-        let loaded = db.get_progress(&progress.file_path).unwrap().unwrap();
+        let loaded = db.get_progress(&progress.file_path, &[]).unwrap().unwrap();
         assert_eq!(loaded.position, 42.5);
         assert_eq!(loaded.duration, 120.0);
 
+        let paths = ["legacy".into(), progress.file_path.clone()];
+        assert_eq!(
+            db.get_progress("stable", &paths).unwrap().unwrap().position,
+            42.5
+        );
+        db.save_progress(&PlaybackProgress {
+            file_path: "stable".into(),
+            position: 0.0,
+            ..progress.clone()
+        })
+        .unwrap();
+        assert_eq!(
+            db.get_progress("stable", &paths).unwrap().unwrap().position,
+            0.0
+        );
+
         db.prune_progress(0).unwrap();
-        assert!(db.get_progress(&progress.file_path).unwrap().is_none());
+        assert!(db.get_progress(&progress.file_path, &[]).unwrap().is_none());
     }
 
     #[test]

@@ -48,6 +48,16 @@ pub(crate) const REMOTE_CHUNK_BYTES: u64 = 16 * 1024 * 1024;
 /// The first range streams immediately, including tiny metadata requests.
 const STARTUP_BYTES: u64 = MIB / 2;
 
+// Seek ranges are smaller. Overlap the following round trip after
+// delivering the first 128 KiB of the requested position to the decoder.
+fn prefetch_threshold(start: u64) -> u64 {
+    if start > 0 {
+        STARTUP_BYTES / 4
+    } else {
+        STARTUP_BYTES
+    }
+}
+
 /// An external provider stream proxied through the loopback server. Proxying
 /// gives the webview a stable HTTPS-free localhost URL with Range support even
 /// when the provider requires cookies, a specific user agent or redirects.
@@ -752,6 +762,11 @@ fn top_up_chunks<C, F, Fut, E>(
     Fut: std::future::Future<Output = Result<Duration, E>> + Send + 'static,
     E: Send + 'static,
 {
+    // Older sockets may still be required for demuxing. Serve their
+    // outstanding bytes but stop competing with a seek for lookahead.
+    if controller.superseded() && !pending.is_empty() {
+        return;
+    }
     let target = controller.target_inflight(tuning.max_inflight);
     while *unscheduled > 0 {
         let len = (*unscheduled).min(controller.range_bytes(chunk));
@@ -1024,6 +1039,10 @@ async fn serve_mega(
     // truncated 200. Following ranges are prefetched in parallel while this
     // one is delivered.
     let _lease = (has_body && is_media_stream(content_type)).then(|| server.priority.begin());
+    let mut controller = BandwidthController::for_range(
+        buffer.clone(),
+        if has_body { prepared.body_length } else { 0 },
+    );
     let mut reader = if has_body {
         let first_end = chunk_end(prepared.end, prepared.start, chunk);
         match stream.open(prepared.start, first_end).await {
@@ -1054,13 +1073,13 @@ async fn serve_mega(
 
     let first_len = prepared.body_length.min(chunk);
     let history = server.rewind.for_registration(&buffer);
-    let mut controller = BandwidthController::with_buffer(buffer);
     let mut window = ReadaheadWindow::new(tuning).sharing(&server.budget);
     let mut pending = VecDeque::new();
     let mut schedule_cursor = prepared.start.saturating_add(first_len);
     let mut unscheduled = prepared.body_length.saturating_sub(first_len);
 
     let first_began = Instant::now();
+    let threshold = prefetch_threshold(prepared.start);
     let mut first_written = 0u64;
     let mut resumed = false;
     loop {
@@ -1073,7 +1092,7 @@ async fn serve_mega(
                 history.record(prepared.start + first_written, &data);
                 let before = first_written;
                 first_written += data.len() as u64;
-                if before < STARTUP_BYTES && first_written >= STARTUP_BYTES {
+                if before < threshold && first_written >= threshold {
                     top_up_chunks(
                         &mut pending,
                         &mut window,
@@ -1174,6 +1193,10 @@ async fn serve_proton(
     // reported as a real HTTP error instead of a truncated 200.
     let has_body = method == "GET" && body_length > 0;
     let _lease = (has_body && is_media_stream(content_type)).then(|| server.priority.begin());
+    let mut controller = BandwidthController::for_range(
+        buffer.clone(),
+        if has_body { prepared.body_length } else { 0 },
+    );
     let reader = if has_body {
         match stream.reader().await {
             Ok(reader) => Some(reader),
@@ -1233,7 +1256,6 @@ async fn serve_proton(
     let blocks_per_group = proton_blocks_per_group(tuning);
     let mut window = ReadaheadWindow::new(tuning).sharing(&server.budget);
     let history = server.rewind.for_registration(&buffer);
-    let mut controller = BandwidthController::with_buffer(buffer);
     let mut pending: VecDeque<RangeJob<AppError, Arc<Vec<u8>>>> = VecDeque::new();
     let mut cursor = start;
     let stream_end = end.saturating_add(1);
@@ -1255,7 +1277,11 @@ async fn serve_proton(
                 break;
             }
             let remaining_blocks = block_count - next_block;
-            let count = proton_group_size(first_group, remaining_blocks, blocks_per_group);
+            let count = proton_group_size(
+                first_group || controller.superseded(),
+                remaining_blocks,
+                blocks_per_group,
+            );
             let group_len = offsets[next_block + count].saturating_sub(group_start);
             if group_len == 0 || !window.claim(group_len, target) {
                 break;
@@ -1660,6 +1686,7 @@ async fn serve_remote(
     let upstream_end = |cursor: u64| end.min(cursor.saturating_add(chunk - 1));
     // Skip cached bytes only on validated 206 responses. A 200 still
     // follows the original sequential path from the requested offset.
+    let mut controller = BandwidthController::for_range(buffer, body_length);
     let opened = match session
         .open(cursor, upstream_end(cursor), true, cache.as_ref())
         .await
@@ -1707,7 +1734,6 @@ async fn serve_remote(
     let start = cursor;
     let body_length = end - start + 1;
     let first_len = body.remaining();
-    let mut controller = BandwidthController::with_buffer(buffer);
     let mut window = ReadaheadWindow::new(tuning).sharing(&server.budget);
     let mut pending: VecDeque<Pipe<RemoteChunkError>> = VecDeque::new();
     let mut schedule_cursor = start.saturating_add(first_len);
@@ -1715,6 +1741,7 @@ async fn serve_remote(
 
     let first_began = Instant::now();
     let mut probe = (media && !body.cached()).then(Vec::new);
+    let threshold = prefetch_threshold(prepared.start);
     let mut first_written = 0;
     loop {
         match body.next(&session).await {
@@ -1735,7 +1762,7 @@ async fn serve_remote(
                 }
                 let before = first_written;
                 first_written += data.len() as u64;
-                if before < STARTUP_BYTES && first_written >= STARTUP_BYTES {
+                if before < threshold && first_written >= threshold {
                     top_up_chunks(
                         &mut pending,
                         &mut window,

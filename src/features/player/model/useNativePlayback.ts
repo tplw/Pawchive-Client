@@ -58,6 +58,19 @@ export function useNativePlayback({
   useEffect(() => retry(), [itemId, source, engine, retry]);
   const failed = Boolean(failure && failure.itemId === itemId && failure.source === source);
   const native = wantsNativePlayback(engine, supportsNativePlayback) && !(engine === "automatic" && failed);
+  // Start SQLite alongside source resolution. Consume the result only
+  // once so retries can restore a position saved by the preceding session.
+  const initialProgress = useRef<ReturnType<typeof readProgress> | null>(null);
+  useEffect(() => {
+    if (!native || !itemId || !progressKeys.length || !useAppStore.getState().settings.resumePlayback) return;
+    let cancelled = false;
+    initialProgress.current = readProgress(progressKeys, () => cancelled);
+    return () => {
+      cancelled = true;
+      initialProgress.current = null;
+    };
+  }, [native, itemId, progressKeys]);
+
   const [waiting, setWaiting] = useState(false);
   const [track, setTrack] = useState<TrackInfo>({});
   const [pictureAvailable, setPictureAvailable] = useState(false);
@@ -248,9 +261,11 @@ export function useNativePlayback({
       controller = new AbortController();
       const { signal } = controller;
       setWaiting(true);
+      const initial = initialProgress.current;
+      initialProgress.current = null;
       let position = ended ? 0 : player.currentTime;
       if (!ended && !position && useAppStore.getState().settings.resumePlayback && progressKey) {
-        const progress = await readProgress(progressKeys, () => signal.aborted || !active());
+        const progress = await (initial ?? readProgress(progressKeys, () => signal.aborted || !active()));
         if (progress && progress.position > 5 &&
             (!progress.duration || progress.position < progress.duration - 8)) position = progress.position;
       }

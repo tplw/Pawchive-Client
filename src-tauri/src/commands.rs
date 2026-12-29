@@ -752,9 +752,14 @@ pub async fn save_progress(
 pub async fn get_progress(
     state: State<'_, AppState>,
     file_path: String,
+    fallback_paths: Option<Vec<String>>,
 ) -> AppResult<Option<PlaybackProgress>> {
     let st = st(&state);
-    blocking(move || st.db.get_progress(&file_path)).await
+    blocking(move || {
+        st.db
+            .get_progress(&file_path, &fallback_paths.unwrap_or_default())
+    })
+    .await
 }
 
 #[cfg(mobile)]
@@ -1050,6 +1055,60 @@ mod tests {
             post_media_cache: Arc::new(Default::default()),
             account: Arc::new(RwLock::new(None)),
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires PAW_PROBE and a public test video in PAW_VIDEO"]
+    async fn play_public_provider_video() {
+        let mut state = test_state(AppSettings::default());
+        state.media_server = crate::infra::local_http::LocalMediaServer::start().unwrap();
+        state.http = crate::infra::media::streaming_client(&state.cfg).unwrap();
+        state.mega = crate::infra::providers::mega::MegaResolver::new(state.http.clone());
+        state.remote = Arc::new(crate::infra::providers::remote::RemoteResolver::new(
+            state.http.clone(),
+        ));
+        use crate::infra::providers::proton::{parse_link, ProtonExpansion};
+        let url = std::env::var("PAW_VIDEO").expect("set PAW_VIDEO");
+        let began = std::time::Instant::now();
+        let media = tokio::time::timeout(std::time::Duration::from_secs(45), async {
+            let mut url = url;
+            if let Some(link) = parse_link(&url) {
+                if let ProtonExpansion::Folder(files) = state.proton.expand(&link).await? {
+                    let video = files
+                        .iter()
+                        .find(|file| matches!(file.kind, crate::shared::models::MediaKind::Video))
+                        .expect("no video in the public folder");
+                    println!("Selected a video from a Proton folder");
+                    url = video.url();
+                }
+            }
+            MediaService::new(state.clone())
+                .resolve(&url, false, false)
+                .await
+        })
+        .await
+        .expect("resolution timeout")
+        .unwrap_or_else(|error| panic!("provider resolution failed ({})", error.code()));
+        println!("{:?} resolved in {:?}", media.provider, began.elapsed());
+        // Keep the public link out of decoder arguments and diagnostics.
+        let mode = if std::env::var_os("PAW_SHORT_CLIP").is_some() {
+            "soak"
+        } else {
+            "paused-seek"
+        };
+        let mut probe = tokio::process::Command::new(std::env::var("PAW_PROBE").unwrap());
+        probe
+            .env_remove("PAW_VIDEO")
+            .env("PAW_COVER", "1")
+            .kill_on_drop(true)
+            .arg(mode)
+            .arg(media.url);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(50), probe.status())
+            .await
+            .expect("decoder timeout")
+            .unwrap();
+        assert!(result.success());
     }
 
     #[tokio::test]

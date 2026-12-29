@@ -1,19 +1,12 @@
 import { useEffect, useRef } from "react";
 import { api } from "../../../shared/api";
-import type { QueueItem, ResolvedMedia } from "../../../shared/types";
+import type { QueueItem } from "../../../shared/types";
 import { rememberSize } from "../../media/model/metadata";
 import { usePlayerStore } from "./store";
 import { isHlsUrl } from "./sourceRecovery";
 import { needsMediaResolution } from "./queue";
+import { prepareNext } from "./preparedMedia";
 
-// Single-use handoff. The server scopes buffered bytes to this exact token.
-let prepared: { url: string; cache: boolean; expires: number; media: ResolvedMedia } | undefined;
-
-export function takePrepared(url: string, cache: boolean) {
-  const entry = prepared;
-  prepared = undefined;
-  if (entry?.url === url && entry.cache === cache && entry.expires > Date.now()) return entry.media;
-}
 export function useNextMetadata(
   video: HTMLVideoElement | null,
   source: string | null,
@@ -65,7 +58,7 @@ export function useNextMetadata(
         if (signal.aborted) return;
         const media = await api.resolveMedia(next.url, false, signal, cache, true);
         if (signal.aborted) return;
-        prepared = { url: next.url, cache, expires: time + 25000, media };
+        prepareNext(next.url, media, cache);
         if (media.size) rememberSize(next.url, media.size);
       })().catch(() => undefined).finally(() => {
         if (request === controller) request = undefined;
