@@ -59,7 +59,12 @@ fn main() {
         ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
-        cc::Build::new()
+        let mut playback = cc::Build::new();
+        if os == "ios" {
+            // Embed MediaPlayer's linker directive in the static archive for Xcode.
+            playback.flag("-fmodules");
+        }
+        playback
             .file("native/NativePlayback.m")
             .flag("-fobjc-arc")
             .compile("pawchive_native_playback");

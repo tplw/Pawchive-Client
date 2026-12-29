@@ -532,6 +532,8 @@ export interface MediaCacheUsage {
 export type NativeFailure = "seek" | "frame" | "buffer" | "surface" | "startup";
 
 export interface NativeControls {
+  title?: string;
+  artist?: string;
   togglePicture?: boolean;
   diagnostics?: boolean;
   rate: number;
@@ -543,6 +545,7 @@ export interface NativeControls {
 export interface NativeSnapshot {
   pictureAvailable?: boolean;
   pictureFailed?: boolean;
+  remotePlaying?: boolean | null;
   picturePlaying?: boolean | null;
   width?: number;
   height?: number;

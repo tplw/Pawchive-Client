@@ -40,6 +40,8 @@
             android:resource="@xml/file_paths" />
         </provider>
 
+        <receiver android:name=".NativePlayback$TransportReceiver" android:exported="false" />
+
         <service
           android:name=".DownloadService"
           android:exported="false"

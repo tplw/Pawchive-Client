@@ -21,6 +21,8 @@ extern "C" {
         height: f64,
         diagnostics: i32,
         toggle_picture: i32,
+        title: *const c_char,
+        artist: *const c_char,
         reply: extern "C" fn(*mut c_void, i32, f64, f64, f64, f64, f64, f64, f64, u32),
         context: *mut c_void,
     );
@@ -105,6 +107,7 @@ extern "C" fn snapshot(
     let sender = unsafe { Box::from_raw(context.cast::<Reply>()) };
     let _ = sender.send(
         (status != 0).then_some(Snapshot {
+            remote_playing: (status & 64 != 0).then_some(status & 128 != 0),
             waiting: status & 1 != 0,
             picture_available: status & 4 != 0,
             picture_failed: status & 8 != 0,
@@ -131,7 +134,15 @@ pub(crate) async fn sync(id: &str, controls: Controls) -> AppResult<Option<Snaps
         return Err(AppError::Validation("invalid player bounds".into()));
     }
     let (sender, receiver) = oneshot::channel::<Option<Snapshot>>();
-    // SAFETY: the bridge copies the id synchronously and owns the reply.
+    #[cfg(target_os = "ios")]
+    let metadata =
+        [controls.title, controls.artist].map(|value| value.and_then(|s| CString::new(s).ok()));
+    #[cfg(not(target_os = "ios"))]
+    let metadata: [Option<CString>; 2] = [None, None];
+    let [title, artist] = metadata
+        .each_ref()
+        .map(|s| s.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()));
+    // SAFETY: the bridge copies the strings synchronously and owns the reply.
     unsafe {
         pawchive_native_sync(
             id.as_ptr(),
@@ -144,6 +155,8 @@ pub(crate) async fn sync(id: &str, controls: Controls) -> AppResult<Option<Snaps
             h,
             controls.diagnostics.into(),
             controls.toggle_picture.into(),
+            title,
+            artist,
             snapshot,
             Box::into_raw(Box::new(sender)).cast(),
         );

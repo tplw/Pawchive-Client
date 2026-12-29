@@ -3,7 +3,7 @@ import { bufferReporter } from "./bufferReporter";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useAppStore } from "../../../app/store";
 import { api } from "../../../shared/api";
-import { supportsNativePlayback } from "../../../shared/lib/platform";
+import { isMobile, supportsNativePlayback } from "../../../shared/lib/platform";
 import type { NativeControls, NativeFailure, PlaybackEngine } from "../../../shared/types";
 import { persistProgress, readProgress } from "./progress";
 import { recordPlaybackFailure, type TrackInfo } from "./diagnostics";
@@ -105,6 +105,8 @@ export function useNativePlayback({
     };
     let controller: AbortController | undefined;
     let requestId: string | undefined;
+    const item = isMobile ? usePlayerStore.getState().queue.find(entry => entry.id === itemId) : undefined;
+    let metadataSent = false;
     let syncing = false;
     let queued = false;
     let registrationDelay = 20;
@@ -178,6 +180,7 @@ export function useNativePlayback({
         const togglePicture = pictureRequest.current;
         pictureRequest.current = false;
         const snapshot = await api.syncNative(id, {
+          ...(!metadataSent && item && { title: item.title || item.fileName, artist: item.creatorName }),
           ...(togglePicture && { togglePicture }),
           rate: player.playing ? player.speed : 0,
           volume: player.muted ? 0 : player.volume,
@@ -193,6 +196,7 @@ export function useNativePlayback({
           registrationDelay = Math.min(250, registrationDelay * 3);
           return;
         }
+        metadataSent = true;
         registrationDelay = 250;
         // Revealing the page before WebKit applies native transparency can
         // leave its opaque backing over the video until the next navigation.
@@ -206,8 +210,9 @@ export function useNativePlayback({
         setPictureAvailable(Boolean(snapshot.pictureAvailable));
         if (snapshot.pictureFailed) useAppStore.getState().toast("error", "Could not open picture-in-picture");
         inPicture = snapshot.picturePlaying != null;
-        if (snapshot.picturePlaying != null && snapshot.picturePlaying !== player.playing &&
-            player.playing === usePlayerStore.getState().playing) player.setPlaying(snapshot.picturePlaying);
+        const remotePlaying = snapshot.remotePlaying ?? snapshot.picturePlaying;
+        if (remotePlaying != null && remotePlaying !== player.playing &&
+            player.playing === usePlayerStore.getState().playing) player.setPlaying(remotePlaying);
         // A pending seek or buffered range is not a watched position.
         if (!snapshot.waiting) {
           if (!latest || latest.position !== snapshot.position || latest.duration !== snapshot.duration) {
@@ -249,7 +254,9 @@ export function useNativePlayback({
           const delay = responsive ? (retryDelay ?? 250)
             : usePlayerStore.getState().playing ? (document.hidden ? 1000 : 250)
             : Math.max(250, nextBufferCheck - Date.now());
-          if (Number.isFinite(delay)) timer = window.setTimeout(sync, delay);
+          // A headset or lock-screen command can resume a fully buffered mobile session.
+          const interval = isMobile ? Math.min(delay, 1000) : delay;
+          if (Number.isFinite(interval)) timer = window.setTimeout(sync, interval);
         }
       }
     };
@@ -276,6 +283,7 @@ export function useNativePlayback({
       if (position !== usePlayerStore.getState().currentTime) player.setPosition(position, player.duration);
       const state = usePlayerStore.getState();
       const result = await api.playNative(source, position, state.muted ? 0 : state.volume, state.speed, signal, id => {
+        metadataSent = false;
         registrationDelay = 20;
         requestId = id;
         void sync();

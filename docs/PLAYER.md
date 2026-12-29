@@ -79,7 +79,11 @@ enabled. AVPlayer temporarily requests the maximum forward buffer above
 and restores the adaptive target on resume. Each engine can limit further
 reads based on memory, network conditions or the remaining media duration.
 The buffer indicator reflects reported data even while paused.
-A fully buffered, paused session stops polling for position. Background
+On iOS and Android, native playback publishes the title, creator, duration
+and position to system media controls. Play, pause and seek act directly on
+the native player while the WebView is suspended. A paused mobile session
+checks for remote changes once per second while the WebView is running.
+A fully buffered, paused desktop session stops polling for position. Background
 playback polls once per second after startup, except during a seek or
 picture-in-picture. Controls and visibility changes still sync immediately.
 

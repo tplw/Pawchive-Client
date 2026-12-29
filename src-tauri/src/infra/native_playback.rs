@@ -13,6 +13,10 @@ pub(crate) struct PlaybackResult {
 
 #[derive(serde::Deserialize)]
 pub(crate) struct Controls {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    title: Option<String>,
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    artist: Option<String>,
     rate: f64,
     volume: f64,
     seek: Option<f64>,
@@ -25,6 +29,8 @@ pub(crate) struct Controls {
 
 #[derive(serde::Serialize)]
 pub(crate) struct Snapshot {
+    #[serde(rename = "remotePlaying", skip_serializing_if = "Option::is_none")]
+    remote_playing: Option<bool>,
     waiting: bool,
     #[serde(rename = "pictureAvailable")]
     picture_available: bool,

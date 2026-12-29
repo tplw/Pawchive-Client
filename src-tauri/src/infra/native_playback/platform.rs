@@ -119,17 +119,21 @@ pub(crate) async fn play(
             f64::from(c.toggle_picture),
             f64::from(c.diagnostics),
         ];
-        let result = tokio::time::timeout(
-            Duration::from_secs(8),
-            driver::update(session.0, initial.take(), args),
-        )
-        .await
-        .map_err(|_| disconnected())?
-        .ok_or_else(disconnected)?;
+        #[cfg(target_os = "android")]
+        let update = driver::update(session.0, initial.take(), args, c.title, c.artist);
+        #[cfg(not(target_os = "android"))]
+        let update = driver::update(session.0, initial.take(), args);
+        let result = tokio::time::timeout(Duration::from_secs(8), update)
+            .await
+            .map_err(|_| disconnected())?
+            .ok_or_else(disconnected)?;
         let [status, time, duration, buffered, width, height, picture] = result;
         if !result.iter().all(|v| v.is_finite()) || status < 0. {
             return Err(disconnected());
         }
+        // Android adds 4 for a remote pause or 8 for a remote resume.
+        let remote_playing = (status >= 4.).then_some(status >= 8.);
+        let status = status % 4.;
         if status == 3. {
             return Ok(PlaybackResult {
                 reason: "ended",
@@ -148,6 +152,7 @@ pub(crate) async fn play(
             return Err(disconnected());
         }
         let _ = reply.send(Some(Snapshot {
+            remote_playing,
             waiting: status != 2.,
             position: time,
             duration,

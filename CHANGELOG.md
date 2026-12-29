@@ -35,6 +35,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Show native playback on the iOS and Android lock screens with title, creator, progress, play, pause and seeking.
+
 - The iOS image viewer starts decoding full-resolution pages earlier and keeps the preview in place during the switch.
 - Keep crowded badges and playback controls inside small post cards.
 - Use the host GPU for the Android emulator on Apple Silicon to prevent strips of previous posts appearing during scrolling.

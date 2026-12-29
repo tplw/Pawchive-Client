@@ -795,6 +795,26 @@ describe("player", () => {
     }
   });
 
+  it("publishes mobile now playing metadata and accepts a lock-screen pause", async () => {
+    device.native = true;
+    device.mobile = true;
+    const song = { ...item, mediaKind: "audio" as const };
+    usePlayerStore.setState({ queue: [song], currentId: song.id });
+    useAppStore.setState({ settings: { ...useAppStore.getState().settings, playbackEngine: "native" } });
+    vi.mocked(api.playNative).mockImplementationOnce((_, _time, _vol, _rate, _signal, start) => {
+      start("lock");
+      return new Promise(() => {});
+    });
+    vi.mocked(api.syncNative).mockResolvedValue({
+      waiting: false, position: 12, duration: 90, buffered: 90, aspect: 0, remotePlaying: false,
+    });
+    render(<Player />);
+    await waitFor(() => expect(api.syncNative).toHaveBeenCalledWith("lock", expect.objectContaining({
+      title: song.title, artist: song.creatorName,
+    })));
+    await waitFor(() => expect(usePlayerStore.getState().playing).toBe(false));
+  });
+
   it("keeps native audio on the artwork and advances the queue on completion", async () => {
     const settings = useAppStore.getState().settings;
     device.native = true;

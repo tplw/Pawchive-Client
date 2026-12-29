@@ -66,7 +66,10 @@ width, height] in WebView points. Audio uses a zero rectangle. It returns
 null for an inactive request or `waiting`, `position`, `duration`, `buffered`
 and `aspect` for the matching session. Optional `togglePicture` requests
 one picture-in-picture transition. Snapshots report `pictureAvailable`,
-`pictureFailed` and nullable `picturePlaying` for system playback changes. The optional `diagnostics` control
+`pictureFailed` and nullable `picturePlaying` for system playback changes. Mobile clients send optional `title` and
+`artist` until the first accepted layout. Optional `remotePlaying` reports a
+system play or pause request until the client acknowledges it via `rate`.
+The optional `diagnostics` control
 requests track inspection. Snapshots include `width`, `height`, `bitrate`
 (bits per second, zero when unknown) and nullable FourCC `codec`.
 
