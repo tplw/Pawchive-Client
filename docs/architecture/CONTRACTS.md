@@ -181,7 +181,7 @@ keywords per filter. Duplicate favorite creators are rejected. Version 2 adds
 `skipSeconds`. The importer fills in 10 seconds for a missing interval in
 version 1. Version 3 adds `showOfflineLibrary`. Version 4 adds
 `playbackEngine` and migrates older backups to WebView. Version 5 adds
-`playbackStats` with a default of false. After migration, every `AppSettings` field is required. Adding a field to
+`playbackStats` with a default of false. Version 6 adds `oledBlack` (off) and `mobileTabs` (all five tabs in the original order). After migration, every `AppSettings` field is required. Adding a field to
 `AppSettings` requires a bundle version bump and a migration. The optional
 `favorites` list keeps older v1 backups compatible.
 
@@ -333,8 +333,7 @@ Changing any shape requires an explicit migration.
   cloud-drive, direct and Pawchive image attachments stay visible and usable.
 - When Show filtered posts applies, general feeds, Popular and Search keep
   content-filtered posts in the page with `filteredOut: true`; the card is
-  dimmed but still opens. The optional `filterReason` explains the matching
-  filter. Creator pages apply the same flag and reason from their
+  dimmed but still opens. The optional `filterReason` lists matching filters separated by a middle dot. Double-quoted keywords require whole words or phrases within a single field. Creator pages apply the same flag and reason from their
   effective creator filter. Blocked creators are removed in every mode.
 - Popular feed cards are server-rendered and carry only an attachment count
   and a cover image. When the media filter is not `all`, the backend enriches

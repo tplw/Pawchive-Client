@@ -19,6 +19,8 @@ export const FALLBACK_CONFIG: PawchiveConfig = {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   sidebarVisible: true,
+  oledBlack: false,
+  mobileTabs: ["home", "discover", "search", "downloads", "settings"],
   volume: 1,
   playbackSpeed: 1,
   skipSeconds: 10,
@@ -89,7 +91,14 @@ export function isAppError(value: unknown): value is AppErrorShape {
 }
 
 export function errorMessage(value: unknown): string {
-  if (isAppError(value)) return value.message;
+  if (isAppError(value)) {
+    if (value.code === "network") return navigator.onLine === false
+      ? "You’re offline. Reconnect and try again."
+      : "Couldn’t reach the server. Check your connection and try again.";
+    if (value.code === "timeout") return "The server took too long to respond. Try again in a moment.";
+    if (value.code === "rate_limited") return "Too many requests. Wait a minute before trying again.";
+    return value.message;
+  }
   if (value instanceof Error) return value.message;
   if (typeof value === "string") return value;
   return "Something went wrong.";

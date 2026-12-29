@@ -363,40 +363,42 @@ export function creatorPostFilterReason(
   filter: CreatorFilter,
   globalKeywords: string[] = [],
 ): string | undefined {
-  // Pending provider links do not yet establish that a post has audio.
+  const reasons: string[] = [];
   if (filter.audioOnly && !post.mediaKinds.includes("audio")) {
-    return post.mediaPending ? "Audio not confirmed" : "No audio";
+    reasons.push(post.mediaPending ? "Audio not confirmed" : "No audio");
   }
-  if (
-    filter.mediaFilter === "filesAndPictures" &&
-    post.attachmentCount === 0 &&
-    post.mediaKinds.length === 0
-  ) {
-    return "No files or pictures";
+  if (filter.mediaFilter === "filesAndPictures" && !post.attachmentCount && !post.mediaKinds.length) {
+    reasons.push("No files or pictures");
   }
-  if (
-    filter.mediaFilter === "filesOnly" &&
-    post.mediaPending !== true &&
-    !post.mediaKinds.some((kind) => kind !== "image")
-  ) {
-    return post.mediaKinds.length ? "Images only" : "No files or pictures";
+  if (filter.mediaFilter === "filesOnly" && !post.mediaPending &&
+      !post.mediaKinds.some(kind => kind !== "image")) {
+    reasons.push(post.mediaKinds.length ? "Images only" : "No files or pictures");
   }
-  if (filter.hideUnavailable && post.unavailable) {
-    return "Media is unavailable";
-  }
+  if (filter.hideUnavailable && post.unavailable) reasons.push("Media is unavailable");
+  const keywords = filter.overrideGlobalKeywords ? filter.keywords : [...globalKeywords, ...filter.keywords];
   const fields = [
-    ["title", post.title],
-    ["excerpt", post.excerpt],
-    ["creator name", post.creatorName ?? ""],
+    ["title", post.title.toLowerCase()],
+    ["excerpt", post.excerpt.toLowerCase()],
+    ["creator name", post.creatorName?.toLowerCase() ?? ""],
   ];
-  const haystack = fields.map(([, value]) => value).join(" ").toLowerCase();
-  const globalKeyword = filter.overrideGlobalKeywords
-    ? undefined
-    : globalKeywords.find((keyword) => keyword.trim() && haystack.includes(keyword.trim().toLowerCase()));
-  const keyword = globalKeyword?.trim() ?? filter.keywords.find((keyword) => haystack.includes(keyword.toLowerCase()));
-  if (keyword === undefined) return undefined;
-  const field = fields.find(([, value]) => value.toLowerCase().includes(keyword.toLowerCase()))?.[0];
-  return `Keyword "${keyword}" in ${field ?? "post text"}`;
+  const haystack = fields.map(([, value]) => value).join(" ");
+  for (const raw of new Set(keywords.map(keyword => keyword.trim()))) {
+    const exact = /^["“].*["”]$/u.test(raw);
+    const word = exact ? raw.slice(1, -1).trim() : raw;
+    const needle = word.toLowerCase();
+    if (!needle || !haystack.includes(needle)) continue;
+    const field = fields.find(([, value]) => exact ? wholeMatch(value, needle) : value.includes(needle));
+    if (field || !exact) reasons.push(`Keyword "${word}" in ${field?.[0] ?? "post text"}`);
+  }
+  return reasons.length ? reasons.join(" · ") : undefined;
+}
+
+function wholeMatch(value: string, needle: string) {
+  for (let i = value.indexOf(needle); i >= 0; i = value.indexOf(needle, i + 1)) {
+    if (!/[\p{L}\p{N}_]$/u.test(value.slice(0, i)) &&
+        !/^[\p{L}\p{N}_]/u.test(value.slice(i + needle.length))) return true;
+  }
+  return false;
 }
 
 export function parseFilterKeywords(value: string): string[] {

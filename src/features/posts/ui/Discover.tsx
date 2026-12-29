@@ -245,7 +245,8 @@ export function DiscoverPage() {
       {tab === "posts" ? (
         <>
           {activePosts.isLoading ? (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            <div className="grid gap-4" role="status" aria-label="Loading results"
+              style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${postMetrics.minColumnWidth}px), 1fr))` }}>
               {Array.from({ length: 8 }).map((_, index) => (
                 <PostCardSkeleton key={index} />
               ))}
@@ -308,7 +309,8 @@ export function DiscoverPage() {
       ) : (
         <>
           {creators.isLoading ? (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            <div className="grid gap-4" role="status" aria-label="Loading results"
+              style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${creatorMetrics.minColumnWidth}px), 1fr))` }}>
               {Array.from({ length: 8 }).map((_, index) => (
                 <CreatorCardSkeleton key={index} />
               ))}

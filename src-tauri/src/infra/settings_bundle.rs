@@ -93,7 +93,18 @@ pub(crate) fn parse(contents: &str) -> AppResult<SettingsBundle> {
         {
             settings.entry("playbackStats").or_insert(false.into());
         }
-        value["version"] = 5.into();
+    }
+    if matches!(version, Some(1..=5)) {
+        if let Some(settings) = value
+            .get_mut("settings")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            settings.entry("oledBlack").or_insert(false.into());
+            settings
+                .entry("mobileTabs")
+                .or_insert_with(|| AppSettings::default().mobile_tabs.into());
+        }
+        value["version"] = 6.into();
     }
     validate_settings_shape(&value)?;
     let bundle = serde_json::from_value::<SettingsBundle>(value).map_err(|error| {
@@ -228,6 +239,23 @@ mod tests {
     }
 
     #[test]
+    fn migrates_mobile_preferences_and_rejects_inaccessible_settings() {
+        let mut backup = serde_json::to_value(sample()).unwrap();
+        backup["version"] = 5.into();
+        let settings = backup["settings"].as_object_mut().unwrap();
+        settings.remove("mobileTabs");
+        settings.remove("oledBlack");
+        let migrated = parse(&backup.to_string()).unwrap();
+        assert_eq!(
+            migrated.settings.mobile_tabs,
+            AppSettings::default().mobile_tabs
+        );
+        assert!(!migrated.settings.oled_black);
+        backup["settings"]["mobileTabs"] = serde_json::json!(["home", "search"]);
+        assert!(parse(&backup.to_string()).is_err());
+    }
+
+    #[test]
     fn migrates_stats_only_for_older_backups() {
         let mut backup = serde_json::to_value(sample()).unwrap();
         backup["settings"]
@@ -252,13 +280,13 @@ mod tests {
         assert!(parse(&backup.to_string()).is_err());
         backup["version"] = 1.into();
         let migrated = parse(&backup.to_string()).unwrap();
-        assert_eq!(migrated.version, 5);
+        assert_eq!(migrated.version, 6);
         assert_eq!(migrated.settings.skip_seconds, 10);
         backup["settings"]["skipSeconds"] = 10.into();
         backup["version"] = 2.into();
         backup["settings"]["showOfflineLibrary"] = true.into();
         let migrated = parse(&backup.to_string()).unwrap();
-        assert_eq!(migrated.version, 5);
+        assert_eq!(migrated.version, 6);
         assert!(migrated.settings.show_offline_library);
         backup["version"] = 3.into();
         backup["settings"]

@@ -223,7 +223,7 @@ export function CreatorFilterModal({
         />
         <Field
           label="Hide keywords"
-          hint="Separate with commas or new lines. Matching posts are hidden for this creator."
+          hint="Separate with commas or new lines. Quote a word or phrase for an exact match."
         >
           <textarea
             value={keywordText}

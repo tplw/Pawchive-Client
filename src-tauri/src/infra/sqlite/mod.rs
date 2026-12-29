@@ -412,7 +412,9 @@ mod tests {
 
     #[test]
     fn migrations_and_settings_round_trip() {
-        let db = Db::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.sqlite3");
+        let db = Db::open(&file).unwrap();
         let settings = db.load_settings().unwrap();
         assert!(settings.sidebar_visible);
         assert!(!settings.playback_stats);
@@ -429,6 +431,8 @@ mod tests {
             show_vlc_button: false,
             playback_engine: crate::shared::models::PlaybackEngine::Native,
             playback_stats: true,
+            oled_black: true,
+            mobile_tabs: vec!["search".into(), "settings".into()],
             show_new_post_tags: false,
             volume: 0.4,
             playback_speed: 1.25,
@@ -440,7 +444,11 @@ mod tests {
             ..Default::default()
         };
         db.save_settings(&changed).unwrap();
+        drop(db);
+        let db = Db::open(&file).unwrap();
         let loaded = db.load_settings().unwrap();
+        assert!(loaded.oled_black);
+        assert_eq!(loaded.mobile_tabs, changed.mobile_tabs);
         assert!(!loaded.sidebar_visible);
         assert!(!loaded.show_vlc_button);
         assert!(loaded.playback_stats);

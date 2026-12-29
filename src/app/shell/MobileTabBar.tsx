@@ -19,14 +19,17 @@ const ITEMS: Array<{
 ];
 
 export function MobileTabBar() {
+  const tabs = useAppStore(state => state.settings.mobileTabs);
   const activeTab = useAppStore((state) => state.activeTab);
 
   return (
     <nav
-      className="mobile-tabbar grid shrink-0 grid-cols-5 border-t border-line/70 bg-surface"
+      className="mobile-tabbar grid shrink-0 grid-flow-col auto-cols-fr border-t border-line/70 bg-surface"
       aria-label="Primary navigation"
     >
-      {ITEMS.map((item) => {
+      {tabs.map(name => {
+        const item = ITEMS.find(entry => entry.name === name);
+        if (!item) return null;
         const Icon = item.lucideIcon;
         const isActive = activeTab === item.name;
         return (
@@ -37,7 +40,7 @@ export function MobileTabBar() {
             aria-current={isActive ? "page" : undefined}
             onClick={() => switchTab(item.name)}
             className={cn(
-              "flex min-w-0 flex-col items-center justify-center gap-1 py-2 text-[9px] transition",
+              "flex min-w-0 flex-col items-center justify-center gap-1 py-2 text-[9px] touch-manipulation transition-colors duration-150",
               isActive ? "text-accent" : "text-muted",
             )}
           >

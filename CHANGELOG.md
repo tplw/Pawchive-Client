@@ -8,6 +8,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Turn on OLED black and customize the order and visibility of mobile navigation tabs in Settings.
+- Quote a hidden keyword or phrase for a whole match. Filtered cards now list all matching rules.
+
 - See why a filtered post is hidden when Show filtered posts is enabled.
 
 - Choose Automatic, Native (Experimental) or WebView under Settings → Player. Native playback uses Pawchive’s existing controls on macOS, Windows, Linux, iOS and Android.
@@ -17,6 +20,8 @@ project follows [Semantic Versioning](https://semver.org/).
 - See media cache usage, file counts and temporary storage separately in Storage settings.
 
 ### Changed
+
+- Preview edge swipes before releasing, see loading placeholders sized for the results, and get clearer network errors.
 
 - Start native resume lookup while opening media and reuse fresh video previews on Play. Give new seeks priority and slow downloads further when playback is running low.
 - Load more thumbnails in the direction of scrolling, skip redundant card renders and limit how many high-resolution comic pages stay in memory.

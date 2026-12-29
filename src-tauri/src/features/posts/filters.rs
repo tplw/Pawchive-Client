@@ -28,160 +28,138 @@ pub fn hidden_reason(
         return Some("Creator is blocked".into());
     }
     let files = post.all_files_including_direct();
+    let mut reasons = Vec::new();
+    let has_media = files.iter().any(FileRef::has_real_source);
+    let has_file = files
+        .iter()
+        .any(|file| file.has_real_source() && media_kind_for_file(file) != MediaKind::Image);
+    media_reasons(
+        settings,
+        has_media,
+        has_file,
+        post.is_unavailable(),
+        &mut reasons,
+    );
+    if settings.hide_ai_posts || !settings.hidden_keywords.is_empty() {
+        let mut fields = vec![
+            ("title", post.title.to_lowercase()),
+            ("excerpt", strip_html(&post.content).to_lowercase()),
+        ];
+        if let Some(text) = &post.substring {
+            fields.push(("excerpt", strip_html(text).to_lowercase()));
+        }
+        if let Some(name) = creator_name {
+            fields.push(("creator name", name.to_lowercase()));
+        }
+        for file in files {
+            fields.push(("file name or path", file.name.to_lowercase()));
+            fields.push(("file name or path", file.path.to_lowercase()));
+        }
+        text_reasons(settings, &fields, &mut reasons);
+    }
+    (!reasons.is_empty()).then(|| reasons.join(" · "))
+}
+
+fn media_reasons(
+    settings: &AppSettings,
+    media: bool,
+    file: bool,
+    unavailable: bool,
+    reasons: &mut Vec<String>,
+) {
     match settings.effective_media_filter() {
         MediaFilter::All => {}
-        MediaFilter::FilesAndPictures => {
-            if !has_file_or_picture(&files) {
-                return Some("No files or pictures".into());
-            }
-        }
-        MediaFilter::FilesOnly => {
-            if !has_file_only(&files) {
-                return Some(
-                    if has_file_or_picture(&files) {
-                        "Images only"
-                    } else {
-                        "No files or pictures"
-                    }
-                    .into(),
-                );
-            }
-        }
+        _ if !media => reasons.push("No files or pictures".into()),
+        MediaFilter::FilesOnly if !file => reasons.push("Images only".into()),
+        _ => {}
     }
-    if settings.hide_unavailable_posts && post.is_unavailable() {
-        return Some("Media is unavailable".into());
+    if settings.hide_unavailable_posts && unavailable {
+        reasons.push("Media is unavailable".into());
     }
-    if !settings.hide_ai_posts && settings.hidden_keywords.is_empty() {
-        return None;
-    }
-    let mut body = strip_html(&post.content);
-    if let Some(substring) = &post.substring {
-        body.push(' ');
-        body.push_str(&strip_html(substring));
-    }
-    // Deferred markers without a path or signed URL are not real media; the
-    // archive uses them for files that exceeded the size limit and were not
-    // saved. Direct media and provider links are included in this list.
-    let file_text = files
-        .iter()
-        .map(|file| format!("{} {}", file.name, file.path))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut fields = vec![("title", post.title.as_str()), ("excerpt", body.as_str())];
-    if let Some(name) = creator_name {
-        fields.push(("creator name", name));
-    }
-    if !files.is_empty() {
-        fields.push(("file name or path", file_text.as_str()));
-    }
+}
+
+fn whole_match(value: &str, needle: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    value.char_indices().any(|(i, _)| {
+        value[i..].starts_with(needle)
+            && !value[..i].chars().next_back().is_some_and(word)
+            && !value[i + needle.len()..].chars().next().is_some_and(word)
+    })
+}
+
+fn text_reasons(settings: &AppSettings, fields: &[(&str, String)], reasons: &mut Vec<String>) {
     let lower = fields
         .iter()
-        .map(|(_, value)| *value)
+        .map(|(_, text)| text.as_str())
         .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
+        .join(" ");
     if settings.hide_ai_posts && looks_ai_generated(&lower) {
-        return Some("Looks AI-generated".into());
+        reasons.push("Looks AI-generated".into());
     }
-    keyword_reason(&settings.hidden_keywords, &fields, &lower)
-}
-
-fn has_file_or_picture(files: &[FileRef]) -> bool {
-    files.iter().any(FileRef::has_real_source)
-}
-
-fn has_file_only(files: &[FileRef]) -> bool {
-    files
-        .iter()
-        .any(|file| file.has_real_source() && media_kind_for_file(file) != MediaKind::Image)
-}
-
-/// Match a hidden keyword against every searchable field and say which one
-/// hit. The creator name matters: "YCH" matches the creator "Blueychu".
-fn keyword_reason(
-    keywords: &[String],
-    fields: &[(&'static str, &str)],
-    lower: &str,
-) -> Option<String> {
-    for keyword in keywords {
-        let needle = keyword.to_lowercase();
-        if needle.trim().is_empty() || !lower.contains(&needle) {
+    for keyword in &settings.hidden_keywords {
+        let raw = keyword.trim();
+        let quoted = raw
+            .strip_prefix(['"', '“'])
+            .and_then(|s| s.strip_suffix(['"', '”']));
+        let word = quoted.unwrap_or(raw).trim();
+        let needle = word.to_lowercase();
+        if needle.is_empty() || !lower.contains(&needle) {
             continue;
         }
-        let field = fields
-            .iter()
-            .find(|(_, value)| value.to_lowercase().contains(&needle))
-            .map(|(label, _)| *label)
-            .unwrap_or("post text");
-        return Some(format!("Keyword \"{}\" in {}", keyword.trim(), field));
+        let field = fields.iter().find(|(_, text)| {
+            if quoted.is_some() {
+                whole_match(text, &needle)
+            } else {
+                text.contains(&needle)
+            }
+        });
+        if field.is_none() && quoted.is_some() {
+            continue;
+        }
+        let label = field.map_or("post text", |(label, _)| *label);
+        let reason = format!(r#"Keyword "{word}" in {label}"#);
+        if !reasons.contains(&reason) {
+            reasons.push(reason);
+        }
     }
-    None
 }
 
-/// The same content filters, applied to lightweight post summaries such as the
-/// server-rendered Popular feed where the full post body is not available.
 #[cfg(test)]
 pub fn summary_is_hidden(post: &PostSummary, settings: &AppSettings) -> bool {
     summary_hidden_reason(post, settings).is_some()
 }
 
-/// Why the content filters hide a summary, or `None` when it passes.
 pub fn summary_hidden_reason(post: &PostSummary, settings: &AppSettings) -> Option<String> {
     if is_creator_blocked(&post.service, &post.user, settings) {
         return Some("Creator is blocked".into());
     }
-    match settings.effective_media_filter() {
-        MediaFilter::All => {}
-        MediaFilter::FilesAndPictures => {
-            // A thumbnail is often the post cover or creator image, so it is
-            // not evidence that the post has an attachment. Popular summaries
-            // carry only an attachment count until they are enriched.
-            let has_file_or_picture = post.attachment_count > 0 || !post.media_kinds.is_empty();
-            if !has_file_or_picture {
-                return Some("No files or pictures".into());
-            }
-        }
-        MediaFilter::FilesOnly => {
-            if post.media_kinds.is_empty() {
-                // The summary could not be enriched. Keep a post that reports
-                // attachments instead of emptying the whole feed; a real file
-                // is more important than a rare image-only false positive.
-                if post.attachment_count == 0 {
-                    return Some("No files or pictures".into());
-                }
-            } else if !post
-                .media_kinds
-                .iter()
-                .any(|kind| *kind != MediaKind::Image)
-            {
-                return Some("Images only".into());
-            }
-        }
+    let mut reasons = Vec::new();
+    // Popular can report attachments before their kinds are known.
+    let media = post.attachment_count > 0 || !post.media_kinds.is_empty();
+    let file = post.media_kinds.is_empty()
+        || post
+            .media_kinds
+            .iter()
+            .any(|kind| *kind != MediaKind::Image);
+    media_reasons(settings, media, file, post.unavailable, &mut reasons);
+    if settings.hide_ai_posts || !settings.hidden_keywords.is_empty() {
+        text_reasons(
+            settings,
+            &[
+                ("title", post.title.to_lowercase()),
+                ("excerpt", post.excerpt.to_lowercase()),
+                (
+                    "creator name",
+                    post.creator_name
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_lowercase(),
+                ),
+            ],
+            &mut reasons,
+        );
     }
-    if settings.hide_unavailable_posts && post.unavailable {
-        return Some("Media is unavailable".into());
-    }
-    if !settings.hide_ai_posts && settings.hidden_keywords.is_empty() {
-        return None;
-    }
-    let fields = [
-        ("title", post.title.as_str()),
-        ("excerpt", post.excerpt.as_str()),
-        (
-            "creator name",
-            post.creator_name.as_deref().unwrap_or_default(),
-        ),
-    ];
-    let lower = fields
-        .iter()
-        .map(|(_, value)| *value)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    if settings.hide_ai_posts && looks_ai_generated(&lower) {
-        return Some("Looks AI-generated".into());
-    }
-    keyword_reason(&settings.hidden_keywords, &fields, &lower)
+    (!reasons.is_empty()).then(|| reasons.join(" · "))
 }
 
 fn looks_ai_generated(lower: &str) -> bool {
@@ -607,6 +585,31 @@ mod tests {
 
         let complete = post("A complete post", "");
         assert!(!is_hidden(&complete, None, &settings));
+    }
+
+    #[test]
+    fn combines_exact_words_phrases_and_media_rules() {
+        let settings = AppSettings {
+            hidden_keywords: vec![r#""art""#.into(), r#""early access""#.into()],
+            media_filter: MediaFilter::FilesOnly,
+            ..Default::default()
+        };
+        let title = "Art! Early access.";
+        let expected = Some(
+            r#"No files or pictures · Keyword "art" in title · Keyword "early access" in title"#,
+        );
+        assert_eq!(
+            hidden_reason(&post(title, ""), None, &settings).as_deref(),
+            expected
+        );
+        assert_eq!(
+            summary_hidden_reason(&summary(title), &settings).as_deref(),
+            expected
+        );
+        assert_eq!(
+            summary_hidden_reason(&summary("Artist early accesses"), &settings).as_deref(),
+            Some("No files or pictures")
+        );
     }
 
     #[test]

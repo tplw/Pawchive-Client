@@ -17,6 +17,10 @@ export function useBootstrap() {
   }, [initialize]);
 
   useEffect(() => {
+    document.documentElement.dataset.oled = String(settings.oledBlack);
+  }, [settings.oledBlack]);
+
+  useEffect(() => {
     document.documentElement.dataset.reduceMotion = settings.reduceMotion
       ? "true"
       : "false";

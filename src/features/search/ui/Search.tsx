@@ -25,7 +25,7 @@ import { recordTiming } from "../../../shared/lib/perf";
 import { useDebouncedValue } from "../../../shared/lib/useDebouncedValue";
 import { ServiceFilter } from "../../../shared/ServiceFilter";
 import { navigate } from "../../../shared/lib/router";
-import { CreatorCard } from "../../creators/ui/CreatorCard";
+import { CreatorCard, CreatorCardSkeleton } from "../../creators/ui/CreatorCard";
 import { PostCard, PostCardSkeleton } from "../../posts/ui/PostCard";
 import { CardGrid } from "../../../shared/CardGrid";
 import { Button, EmptyState, SectionHeader, TextInput } from "../../../shared/ui";
@@ -318,9 +318,10 @@ export function SearchPage({ query }: { query: string }) {
           message="Search post titles and content, or find creators by name and public ID."
         />
       ) : isLoading ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+        <div className="grid gap-4" role="status" aria-label="Loading results"
+              style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${(content === "creators" ? creatorMetrics : postMetrics).minColumnWidth}px), 1fr))` }}>
           {Array.from({ length: 8 }).map((_, index) => (
-            <PostCardSkeleton key={index} />
+            content === "creators" ? <CreatorCardSkeleton key={index} /> : <PostCardSkeleton key={index} />
           ))}
         </div>
       ) : isError && !hasData ? (
@@ -451,6 +452,7 @@ export function SearchPage({ query }: { query: string }) {
               icon={Users}
               title="No matching creators"
               message="Try another name, public ID, or service filter."
+              action={<Button variant="secondary" onClick={() => window.dispatchEvent(new Event("pawchive:focus-search"))}>Edit search</Button>}
             />
           ) : null}
         </>

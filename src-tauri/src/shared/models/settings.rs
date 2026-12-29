@@ -45,6 +45,8 @@ pub enum PlaybackEngine {
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub sidebar_visible: bool,
+    pub oled_black: bool,
+    pub mobile_tabs: Vec<String>,
     pub volume: f64,
     pub playback_speed: f64,
     pub skip_seconds: u8,
@@ -108,6 +110,10 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             sidebar_visible: true,
+            oled_black: false,
+            mobile_tabs: ["home", "discover", "search", "downloads", "settings"]
+                .map(String::from)
+                .to_vec(),
             volume: 1.0,
             playback_speed: 1.0,
             skip_seconds: 10,
@@ -172,6 +178,17 @@ impl AppSettings {
 
     pub fn validate(&self) -> Result<(), crate::shared::error::AppError> {
         use crate::shared::error::AppError;
+        let allowed = ["home", "discover", "search", "downloads", "settings"];
+        if !self.mobile_tabs.iter().any(|tab| tab == "settings")
+            || self.mobile_tabs.len() < 2
+            || self.mobile_tabs.iter().enumerate().any(|(i, tab)| {
+                !allowed.contains(&tab.as_str()) || self.mobile_tabs[..i].contains(tab)
+            })
+        {
+            return Err(AppError::Validation(
+                "Choose at least two unique navigation tabs including Settings".into(),
+            ));
+        }
         if !self.volume.is_finite() || !(0.0..=1.0).contains(&self.volume) {
             return Err(AppError::Validation(
                 "volume must be between 0 and 1".into(),

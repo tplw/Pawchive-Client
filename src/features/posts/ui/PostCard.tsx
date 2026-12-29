@@ -102,7 +102,8 @@ function EnrichedPostCard({
         attachmentCount: mediaInfo.data.attachmentCount,
         mediaPending: mediaInfo.data.mediaPending,
         hasCloudLinks: mediaInfo.data.hasCloudLinks ?? post.hasCloudLinks,
-        ...(unavailable ? { filteredOut: true, filterReason: post.filterReason ?? "Media is unavailable" } : {}),
+        ...(unavailable ? { filteredOut: true, filterReason: post.filterReason?.includes("Media is unavailable")
+          ? post.filterReason : [post.filterReason, "Media is unavailable"].filter(Boolean).join(" · ") } : {}),
       }
     : post;
   return <PostCardBody post={displayPost} cardRef={cardRef} />;
@@ -142,7 +143,7 @@ function PostCardBody({
       <Info className="mt-px h-3 w-3 shrink-0" aria-hidden="true" />
       <div className="min-w-0">
         <span className="font-semibold">Hidden post</span>
-        <p className="line-clamp-3 break-words">{filterReason}</p>
+        <p className="max-h-10 overflow-y-auto overscroll-contain break-words">{filterReason}</p>
       </div>
     </div>
   ) : null;

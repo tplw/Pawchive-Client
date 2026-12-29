@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { CreatorFilter, PostSummary } from "../types";
 import {
   creatorFilterActive,
+  creatorPostFilterReason,
+  emptyCreatorFilter,
   autoComicModeForCreator,
   detectAsmrCreator,
   exportCreatorFilters,
@@ -37,6 +39,14 @@ function post(overrides: Partial<PostSummary> = {}): PostSummary {
 }
 
 describe("creator filters", () => {
+  it("combines reasons and respects quoted word and phrase boundaries", () => {
+    const filter = { ...emptyCreatorFilter(), audioOnly: true, keywords: ['"art"', '"early access"'] };
+    expect(creatorPostFilterReason(post({ title: "Artist early accesses" }), filter)).toBe("No audio");
+    expect(creatorPostFilterReason(post({ title: "Art! Early access." }), filter)).toBe(
+      'No audio · Keyword "art" in title · Keyword "early access" in title',
+    );
+  });
+
   it("matches audio-only and keyword rules", () => {
     const filter = {
       audioOnly: true,

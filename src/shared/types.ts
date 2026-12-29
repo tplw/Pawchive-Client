@@ -245,6 +245,8 @@ export type PlaybackEngine = "automatic" | "native" | "webView";
 
 export interface AppSettings {
   sidebarVisible: boolean;
+  oledBlack: boolean;
+  mobileTabs: TabName[];
   volume: number;
   playbackSpeed: number;
   skipSeconds: number;

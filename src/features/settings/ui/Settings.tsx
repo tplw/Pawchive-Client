@@ -615,6 +615,39 @@ export function SettingsPage() {
                 <option value="large">Large</option>
               </select>
             </label>
+            <Toggle compact label="OLED black" checked={settings.oledBlack}
+              onChange={oledBlack => void saveSettings({ oledBlack })} />
+            {isMobile && (
+              <fieldset className="space-y-1 rounded-lg border border-line/70 p-3 text-xs">
+                <legend className="px-1 font-medium">Navigation tabs</legend>
+                {[...settings.mobileTabs, ...DEFAULT_SETTINGS.mobileTabs.filter(tab => !settings.mobileTabs.includes(tab))].map(tab => {
+                  const tabs = settings.mobileTabs;
+                  const index = tabs.indexOf(tab);
+                  const label = tab[0].toUpperCase() + tab.slice(1);
+                  const move = (offset: number) => {
+                    const mobileTabs = [...tabs];
+                    mobileTabs.splice(index, 1);
+                    mobileTabs.splice(index + offset, 0, tab);
+                    void saveSettings({ mobileTabs });
+                  };
+                  return (
+                    <div key={tab} className="flex items-center gap-2">
+                      <label className="flex min-h-11 flex-1 items-center gap-2">
+                        <input type="checkbox" checked={index >= 0} className="accent-accent"
+                          disabled={tab === "settings" || (index >= 0 && tabs.length <= 2)}
+                          onChange={() => void saveSettings({ mobileTabs: index < 0 ? [...tabs, tab] : tabs.filter(t => t !== tab) })} />
+                        {label}
+                      </label>
+                      {index >= 0 && <>
+                        <button type="button" className="h-11 w-11 text-lg disabled:opacity-25" aria-label={`Move ${label} earlier`} disabled={!index} onClick={() => move(-1)}>↑</button>
+                        <button type="button" className="h-11 w-11 text-lg disabled:opacity-25" aria-label={`Move ${label} later`} disabled={index === tabs.length - 1} onClick={() => move(1)}>↓</button>
+                      </>}
+                    </div>
+                  );
+                })}
+                <Button size="sm" variant="secondary" onClick={() => void saveSettings({ mobileTabs: DEFAULT_SETTINGS.mobileTabs })}>Reset tabs</Button>
+              </fieldset>
+            )}
             <div className="flex items-center justify-between gap-3 py-1.5 text-xs font-medium text-ink">
               Accent color
               <input
@@ -813,6 +846,7 @@ export function SettingsPage() {
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-ink">
                 Hidden keywords
+                <span className="mt-1 block font-normal text-muted">Separate entries with commas. Quote exact words or phrases, like “art” or “early access”.</span>
               </span>
               <textarea
                 value={keywordText}
@@ -1210,7 +1244,7 @@ export function SettingsPage() {
             </div>
             <div className="flex justify-between gap-3 sm:block">
               <dt>Theme</dt>
-              <dd className="text-ink">Pawchive dark</dd>
+              <dd className="text-ink">{settings.oledBlack ? "OLED black" : "Pawchive dark"}</dd>
             </div>
             <div className="sm:col-span-2">
               <dt>API</dt>

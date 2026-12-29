@@ -21,6 +21,18 @@
   color-scheme: dark;
 }
 
+:root[data-oled="true"] {
+  --base: 0 0 0;
+  --surface: 0 0 0;
+  --card: 0 0 0;
+  --elevated: 24 24 26;
+  --line: 55 55 60;
+}
+
+:root[data-oled="true"] .app-shell {
+  background-image: none;
+}
+
 :root[data-platform="macos"] {
   --titlebar-pad: 16px;
 }
@@ -103,6 +115,21 @@ input[type="date"].date-input-center::-webkit-datetime-edit {
   mask-position: center;
   -webkit-mask-size: contain;
   mask-size: contain;
+}
+
+.edge-back {
+  position: fixed;
+  left: env(safe-area-inset-left);
+  z-index: 100;
+  margin-top: -22px;
+  width: 42px;
+  line-height: 44px;
+  text-align: center;
+  font-size: 30px;
+  border-radius: 0 22px 22px 0;
+  background: rgb(var(--elevated));
+  color: rgb(var(--accent));
+  pointer-events: none;
 }
 
 .mobile-tabbar {
