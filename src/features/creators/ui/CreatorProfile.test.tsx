@@ -710,6 +710,7 @@ describe("creator profile", () => {
     expect(
       (await screen.findByText("Image post")).closest("article"),
     ).toHaveAttribute("data-filtered-out", "true");
+    expect(screen.getByText("Images only")).toBeInTheDocument();
     inherited.unmount();
 
     saveCreatorFilter("patreon", "42", {

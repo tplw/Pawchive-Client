@@ -892,11 +892,12 @@ impl PostService {
             ) {
                 return false;
             }
-            let hidden = crate::features::posts::filters::summary_is_hidden(item, &settings);
-            if hidden && !show_filtered {
+            let reason = crate::features::posts::filters::summary_hidden_reason(item, &settings);
+            if reason.is_some() && !show_filtered {
                 return false;
             }
-            item.filtered_out = hidden;
+            item.filtered_out = reason.is_some();
+            item.filter_reason = reason;
             true
         });
         Ok(PostPage {

@@ -543,6 +543,10 @@ pub struct PostSummary {
     /// visible as a grayed-out card.
     #[serde(default)]
     pub filtered_out: bool,
+    /// Human-readable reason a content filter matched. Set together with
+    /// `filtered_out` so cards can explain why they are hidden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_reason: Option<String>,
 }
 
 impl PostSummary {
@@ -617,6 +621,7 @@ impl PostSummary {
             exceeds_limit: post.exceeds_archive_limit(),
             unavailable: post.is_unavailable(),
             filtered_out: false,
+            filter_reason: None,
         }
     }
 }

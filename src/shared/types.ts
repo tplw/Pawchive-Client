@@ -124,6 +124,8 @@ export interface PostSummary {
   unavailable: boolean;
   /** True when a content filter matched but the post is shown grayed. */
   filteredOut?: boolean;
+  /** Explanation of the filter that hid this post. */
+  filterReason?: string;
 }
 
 export interface PostDetail {

@@ -139,16 +139,17 @@ fn filtered_post_page(
             let creator_name = names
                 .get(&(post.service.clone(), post.user.clone()))
                 .cloned();
-            let hidden = crate::features::posts::filters::is_hidden(
+            let reason = crate::features::posts::filters::hidden_reason(
                 post,
                 creator_name.as_deref(),
                 &settings,
             );
-            if hidden && !show_filtered {
+            if reason.is_some() && !show_filtered {
                 return None;
             }
             let mut summary = PostSummary::from_post(&st.cfg, post, creator_name);
-            summary.filtered_out = hidden;
+            summary.filtered_out = reason.is_some();
+            summary.filter_reason = reason;
             Some(summary)
         })
         .collect();

@@ -32,7 +32,7 @@ import {
 import {
   creatorFilterActive,
   detectAsmrCreator,
-  postMatchesCreatorFilter,
+  creatorPostFilterReason,
   resolveCreatorFilter,
 } from "../../../shared/lib/creatorFilters";
 import { cn, formatRelative, shortNumber } from "../../../shared/lib/format";
@@ -60,7 +60,7 @@ import { useCreatorFilterState } from "../model/useCreatorFilterState";
 import { useCreatorSort } from "../model/useCreatorSort";
 import { useCreatorTab, type CreatorTab } from "../model/useCreatorTab";
 import { SiteIcon } from "../../../shared/SiteIcon";
-import type { CreatorPostSort } from "../../../shared/types";
+import type { CreatorPostSort, PostSummary } from "../../../shared/types";
 import {
   Badge,
   Button,
@@ -244,15 +244,15 @@ function CreatorProfileContent({
   );
   const filteredPostItems = useMemo(
     () =>
-      resolvedPostItems.flatMap((post) => {
-        const matches = postMatchesCreatorFilter(
+      resolvedPostItems.flatMap<PostSummary>((post) => {
+        const filterReason = creatorPostFilterReason(
           post,
           effectiveFilter,
           effectiveFilter.globalKeywords,
         );
-        if (matches) return [{ ...post, filteredOut: false }];
+        if (filterReason === undefined) return [{ ...post, filteredOut: false, filterReason: undefined }];
         return effectiveFilter.showFilteredPosts === true
-          ? [{ ...post, filteredOut: true }]
+          ? [{ ...post, filteredOut: true, filterReason }]
           : [];
       }),
     [resolvedPostItems, effectiveFilter],

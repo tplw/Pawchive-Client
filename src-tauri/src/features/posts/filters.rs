@@ -1,5 +1,6 @@
 use crate::shared::models::{
-    media_kind_for_file, strip_html, AppSettings, MediaFilter, MediaKind, Post, PostSummary,
+    media_kind_for_file, strip_html, AppSettings, FileRef, MediaFilter, MediaKind, Post,
+    PostSummary,
 };
 
 /// Whether a creator is in the user's blocked list.
@@ -11,85 +12,123 @@ pub fn is_creator_blocked(service: &str, creator_id: &str, settings: &AppSetting
 
 /// Whether a post should be hidden from browsing lists under the user's
 /// content filters. Blocked creators are also hidden from direct post links.
+#[cfg(test)]
 pub fn is_hidden(post: &Post, creator_name: Option<&str>, settings: &AppSettings) -> bool {
-    if is_creator_blocked(&post.service, &post.user, settings) {
-        return true;
-    }
-    let mut haystack = String::new();
-    haystack.push_str(&post.title);
-    haystack.push(' ');
-    haystack.push_str(&strip_html(&post.content));
-    if let Some(substring) = &post.substring {
-        haystack.push(' ');
-        haystack.push_str(&strip_html(substring));
-    }
-    if let Some(name) = creator_name {
-        haystack.push(' ');
-        haystack.push_str(name);
-    }
-    for file in post.all_files_including_direct() {
-        haystack.push(' ');
-        haystack.push_str(&file.name);
-        haystack.push(' ');
-        haystack.push_str(&file.path);
-    }
-    let lower = haystack.to_lowercase();
+    hidden_reason(post, creator_name, settings).is_some()
+}
 
-    if settings.hide_ai_posts && looks_ai_generated(&lower) {
-        return true;
+/// Why the content filters hide `post`, or `None` when the post passes. The
+/// reason is composed here so the filter and the card cannot disagree.
+pub fn hidden_reason(
+    post: &Post,
+    creator_name: Option<&str>,
+    settings: &AppSettings,
+) -> Option<String> {
+    if is_creator_blocked(&post.service, &post.user, settings) {
+        return Some("Creator is blocked".into());
     }
+    let files = post.all_files_including_direct();
     match settings.effective_media_filter() {
         MediaFilter::All => {}
         MediaFilter::FilesAndPictures => {
-            if !has_file_or_picture(post) {
-                return true;
+            if !has_file_or_picture(&files) {
+                return Some("No files or pictures".into());
             }
         }
         MediaFilter::FilesOnly => {
-            if !has_file_only(post) {
-                return true;
+            if !has_file_only(&files) {
+                return Some(
+                    if has_file_or_picture(&files) {
+                        "Images only"
+                    } else {
+                        "No files or pictures"
+                    }
+                    .into(),
+                );
             }
         }
     }
     if settings.hide_unavailable_posts && post.is_unavailable() {
-        return true;
+        return Some("Media is unavailable".into());
     }
-    settings
-        .hidden_keywords
-        .iter()
-        .any(|keyword| !keyword.trim().is_empty() && lower.contains(&keyword.to_lowercase()))
-}
-
-fn has_file_or_picture(post: &Post) -> bool {
+    if !settings.hide_ai_posts && settings.hidden_keywords.is_empty() {
+        return None;
+    }
+    let mut body = strip_html(&post.content);
+    if let Some(substring) = &post.substring {
+        body.push(' ');
+        body.push_str(&strip_html(substring));
+    }
     // Deferred markers without a path or signed URL are not real media; the
     // archive uses them for files that exceeded the size limit and were not
     // saved. Direct media and provider links are included in this list.
-    post.all_files_including_direct()
+    let file_text = files
         .iter()
-        .any(|file| file.has_real_source())
+        .map(|file| format!("{} {}", file.name, file.path))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut fields = vec![("title", post.title.as_str()), ("excerpt", body.as_str())];
+    if let Some(name) = creator_name {
+        fields.push(("creator name", name));
+    }
+    if !files.is_empty() {
+        fields.push(("file name or path", file_text.as_str()));
+    }
+    let lower = fields
+        .iter()
+        .map(|(_, value)| *value)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if settings.hide_ai_posts && looks_ai_generated(&lower) {
+        return Some("Looks AI-generated".into());
+    }
+    keyword_reason(&settings.hidden_keywords, &fields, &lower)
 }
 
-fn has_file_only(post: &Post) -> bool {
-    post.all_files_including_direct()
+fn has_file_or_picture(files: &[FileRef]) -> bool {
+    files.iter().any(FileRef::has_real_source)
+}
+
+fn has_file_only(files: &[FileRef]) -> bool {
+    files
         .iter()
         .any(|file| file.has_real_source() && media_kind_for_file(file) != MediaKind::Image)
 }
 
+/// Match a hidden keyword against every searchable field and say which one
+/// hit. The creator name matters: "YCH" matches the creator "Blueychu".
+fn keyword_reason(
+    keywords: &[String],
+    fields: &[(&'static str, &str)],
+    lower: &str,
+) -> Option<String> {
+    for keyword in keywords {
+        let needle = keyword.to_lowercase();
+        if needle.trim().is_empty() || !lower.contains(&needle) {
+            continue;
+        }
+        let field = fields
+            .iter()
+            .find(|(_, value)| value.to_lowercase().contains(&needle))
+            .map(|(label, _)| *label)
+            .unwrap_or("post text");
+        return Some(format!("Keyword \"{}\" in {}", keyword.trim(), field));
+    }
+    None
+}
+
 /// The same content filters, applied to lightweight post summaries such as the
 /// server-rendered Popular feed where the full post body is not available.
+#[cfg(test)]
 pub fn summary_is_hidden(post: &PostSummary, settings: &AppSettings) -> bool {
+    summary_hidden_reason(post, settings).is_some()
+}
+
+/// Why the content filters hide a summary, or `None` when it passes.
+pub fn summary_hidden_reason(post: &PostSummary, settings: &AppSettings) -> Option<String> {
     if is_creator_blocked(&post.service, &post.user, settings) {
-        return true;
-    }
-    let haystack = format!(
-        "{} {} {}",
-        post.title,
-        post.excerpt,
-        post.creator_name.as_deref().unwrap_or_default()
-    )
-    .to_lowercase();
-    if settings.hide_ai_posts && looks_ai_generated(&haystack) {
-        return true;
+        return Some("Creator is blocked".into());
     }
     match settings.effective_media_filter() {
         MediaFilter::All => {}
@@ -99,7 +138,7 @@ pub fn summary_is_hidden(post: &PostSummary, settings: &AppSettings) -> bool {
             // carry only an attachment count until they are enriched.
             let has_file_or_picture = post.attachment_count > 0 || !post.media_kinds.is_empty();
             if !has_file_or_picture {
-                return true;
+                return Some("No files or pictures".into());
             }
         }
         MediaFilter::FilesOnly => {
@@ -108,24 +147,41 @@ pub fn summary_is_hidden(post: &PostSummary, settings: &AppSettings) -> bool {
                 // attachments instead of emptying the whole feed; a real file
                 // is more important than a rare image-only false positive.
                 if post.attachment_count == 0 {
-                    return true;
+                    return Some("No files or pictures".into());
                 }
             } else if !post
                 .media_kinds
                 .iter()
                 .any(|kind| *kind != MediaKind::Image)
             {
-                return true;
+                return Some("Images only".into());
             }
         }
     }
     if settings.hide_unavailable_posts && post.unavailable {
-        return true;
+        return Some("Media is unavailable".into());
     }
-    settings
-        .hidden_keywords
+    if !settings.hide_ai_posts && settings.hidden_keywords.is_empty() {
+        return None;
+    }
+    let fields = [
+        ("title", post.title.as_str()),
+        ("excerpt", post.excerpt.as_str()),
+        (
+            "creator name",
+            post.creator_name.as_deref().unwrap_or_default(),
+        ),
+    ];
+    let lower = fields
         .iter()
-        .any(|keyword| !keyword.trim().is_empty() && haystack.contains(&keyword.to_lowercase()))
+        .map(|(_, value)| *value)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if settings.hide_ai_posts && looks_ai_generated(&lower) {
+        return Some("Looks AI-generated".into());
+    }
+    keyword_reason(&settings.hidden_keywords, &fields, &lower)
 }
 
 fn looks_ai_generated(lower: &str) -> bool {
@@ -566,5 +622,13 @@ mod tests {
             ..Default::default()
         }];
         assert!(is_hidden(&item, Some("Commission Artist"), &settings));
+        assert_eq!(
+            hidden_reason(&item, Some("Commission Artist"), &settings).as_deref(),
+            Some(r#"Keyword "commission" in creator name"#)
+        );
+        assert_eq!(
+            hidden_reason(&item, None, &settings).as_deref(),
+            Some(r#"Keyword "commission" in file name or path"#)
+        );
     }
 }

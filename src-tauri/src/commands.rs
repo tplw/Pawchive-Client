@@ -1252,6 +1252,10 @@ mod tests {
             .unwrap();
         assert_eq!(visible.items.len(), 1);
         assert!(visible.items[0].filtered_out);
+        assert_eq!(
+            visible.items[0].filter_reason.as_deref(),
+            Some("No files or pictures")
+        );
     }
 
     #[tokio::test]

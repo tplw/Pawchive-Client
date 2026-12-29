@@ -3,6 +3,7 @@ import {
   FileText,
   Film,
   Headphones,
+  Info,
   Layers,
   LoaderCircle,
   Play,
@@ -71,6 +72,7 @@ function EnrichedPostCard({
   const hideUnavailable = useAppStore(
     (state) => state.settings.hideUnavailablePosts,
   );
+  const showFiltered = useAppStore((state) => state.settings.showFilteredPosts === "general");
   const { ref: cardRef, inView } = useInView<HTMLElement>();
   const mediaInfo = useQuery({
     queryKey: resolveDriveInfo
@@ -87,7 +89,8 @@ function EnrichedPostCard({
     enabled: inView,
     staleTime: resolveDriveInfo ? 600_000 : 300_000,
   });
-  if (hideUnavailable && mediaInfo.data?.unavailable) {
+  const unavailable = hideUnavailable && mediaInfo.data?.unavailable;
+  if (unavailable && !showFiltered) {
     // The Popular page now returns before enriching every card; hide the
     // unavailable ones as their summaries resolve instead of blocking the page.
     return null;
@@ -99,6 +102,7 @@ function EnrichedPostCard({
         attachmentCount: mediaInfo.data.attachmentCount,
         mediaPending: mediaInfo.data.mediaPending,
         hasCloudLinks: mediaInfo.data.hasCloudLinks ?? post.hasCloudLinks,
+        ...(unavailable ? { filteredOut: true, filterReason: post.filterReason ?? "Media is unavailable" } : {}),
       }
     : post;
   return <PostCardBody post={displayPost} cardRef={cardRef} />;
@@ -132,6 +136,16 @@ function PostCardBody({
   const attachmentCount = post.attachmentCount;
   const hasCloudLinks = post.hasCloudLinks === true;
   const filteredOut = post.filteredOut === true;
+  const filterReason = post.filterReason ?? "Hidden by content filters";
+  const filterNotice = filteredOut ? (
+    <div className="flex items-start gap-1.5 rounded-md border border-line bg-base p-1.5 text-[10px] leading-snug text-ink">
+      <Info className="mt-px h-3 w-3 shrink-0" aria-hidden="true" />
+      <div className="min-w-0">
+        <span className="font-semibold">Hidden post</span>
+        <p className="line-clamp-3 break-words">{filterReason}</p>
+      </div>
+    </div>
+  ) : null;
 
   useEffect(() => {
     setImageLoaded(false);
@@ -318,7 +332,7 @@ function PostCardBody({
         aria-label={`Open ${post.title}`}
         data-card-size={cardSize}
         data-filtered-out={filteredOut ? "true" : undefined}
-        title={filteredOut ? "Hidden by content filters" : undefined}
+        title={filteredOut ? filterReason : undefined}
         onClick={open}
         onKeyDown={(event) => activate(event, open)}
         className={cn(
@@ -334,7 +348,8 @@ function PostCardBody({
             {playControl}
           </div>
         </div>
-        <div className="absolute inset-x-0 bottom-0 p-2.5">
+        <div className="absolute inset-x-0 bottom-0 space-y-1 p-2.5">
+          {filterNotice}
           <h3 className="line-clamp-2 text-xs font-bold leading-snug text-white drop-shadow">
             {post.title || "Untitled post"}
           </h3>
@@ -362,7 +377,7 @@ function PostCardBody({
       aria-label={`Open ${post.title}`}
       data-card-size={cardSize}
       data-filtered-out={filteredOut ? "true" : undefined}
-      title={filteredOut ? "Hidden by content filters" : undefined}
+      title={filteredOut ? filterReason : undefined}
       onClick={open}
       onKeyDown={(event) => activate(event, open)}
       className={cn(
@@ -408,6 +423,7 @@ function PostCardBody({
         >
           {post.title || "Untitled post"}
         </h3>
+        {filterNotice}
         {post.excerpt ? (
           <p
             className={cn(

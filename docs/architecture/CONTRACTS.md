@@ -330,7 +330,8 @@ Changing any shape requires an explicit migration.
   cloud-drive, direct and Pawchive image attachments stay visible and usable.
 - When Show filtered posts applies, general feeds, Popular and Search keep
   content-filtered posts in the page with `filteredOut: true`; the card is
-  dimmed but still opens. Creator pages apply the same flag from their
+  dimmed but still opens. The optional `filterReason` explains the matching
+  filter. Creator pages apply the same flag and reason from their
   effective creator filter. Blocked creators are removed in every mode.
 - Popular feed cards are server-rendered and carry only an attachment count
   and a cover image. When the media filter is not `all`, the backend enriches

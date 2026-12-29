@@ -98,8 +98,10 @@ describe("post card media state", () => {
     expect(api.getPostSummary).not.toHaveBeenCalled();
   });
 
-  it("grays out filtered cards without disabling them", () => {
-    renderCard({ ...basePost, filteredOut: true });
+  it.each(["small", "medium", "large"] as const)("explains a filtered %s card without disabling it", (postCardSize) => {
+    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, postCardSize } });
+    renderCard({ ...basePost, filteredOut: true, filterReason: "Images only" });
+    expect(screen.getByText("Images only")).toBeInTheDocument();
 
     const card = screen.getByRole("link", { name: "Open Poster" });
     expect(card).toHaveAttribute("data-filtered-out", "true");
@@ -198,7 +200,7 @@ describe("post card media state", () => {
     }
   });
 
-  it("hides an unavailable popular card once its summary resolves", async () => {
+  it.each(["off", "general"] as const)("handles an unavailable popular card in %s mode once its summary resolves", async (showFilteredPosts) => {
     let target: Element;
     let callback: IntersectionObserverCallback | undefined;
     vi.stubGlobal(
@@ -217,7 +219,7 @@ describe("post card media state", () => {
       unavailable: true,
     });
     useAppStore.setState({
-      settings: { ...DEFAULT_SETTINGS, hideUnavailablePosts: true },
+      settings: { ...DEFAULT_SETTINGS, hideUnavailablePosts: true, showFilteredPosts },
     });
     try {
       const { container } = renderCard(
@@ -231,9 +233,12 @@ describe("post card media state", () => {
           {} as IntersectionObserver,
         ),
       );
-      await waitFor(() =>
-        expect(container.querySelector("article")).toBeNull(),
-      );
+      if (showFilteredPosts === "general") {
+        expect(await screen.findByText("Media is unavailable")).toBeInTheDocument();
+        expect(screen.getByRole("link")).toHaveAttribute("data-filtered-out", "true");
+      } else {
+        await waitFor(() => expect(container.querySelector("article")).toBeNull());
+      }
     } finally {
       vi.unstubAllGlobals();
     }

@@ -355,43 +355,48 @@ export function postMatchesCreatorFilter(
   filter: CreatorFilter,
   globalKeywords: string[] = [],
 ): boolean {
-  // Unresolved provider links do not prove that a post has audio. Keep them
-  // hidden until the backend resolves the real kinds instead of treating a
-  // cloud-drive video or image as an audio post.
+  return creatorPostFilterReason(post, filter, globalKeywords) === undefined;
+}
+
+export function creatorPostFilterReason(
+  post: PostSummary,
+  filter: CreatorFilter,
+  globalKeywords: string[] = [],
+): string | undefined {
+  // Pending provider links do not yet establish that a post has audio.
   if (filter.audioOnly && !post.mediaKinds.includes("audio")) {
-    return false;
+    return post.mediaPending ? "Audio not confirmed" : "No audio";
   }
   if (
     filter.mediaFilter === "filesAndPictures" &&
     post.attachmentCount === 0 &&
     post.mediaKinds.length === 0
   ) {
-    return false;
+    return "No files or pictures";
   }
   if (
     filter.mediaFilter === "filesOnly" &&
     post.mediaPending !== true &&
     !post.mediaKinds.some((kind) => kind !== "image")
   ) {
-    return false;
+    return post.mediaKinds.length ? "Images only" : "No files or pictures";
   }
   if (filter.hideUnavailable && post.unavailable) {
-    return false;
+    return "Media is unavailable";
   }
-  const haystack =
-    `${post.title} ${post.excerpt} ${post.creatorName ?? ""}`.toLowerCase();
-  if (
-    !filter.overrideGlobalKeywords &&
-    globalKeywords.some(
-      (keyword) =>
-        keyword.trim() && haystack.includes(keyword.trim().toLowerCase()),
-    )
-  ) {
-    return false;
-  }
-  return !filter.keywords.some((keyword) =>
-    haystack.includes(keyword.toLowerCase()),
-  );
+  const fields = [
+    ["title", post.title],
+    ["excerpt", post.excerpt],
+    ["creator name", post.creatorName ?? ""],
+  ];
+  const haystack = fields.map(([, value]) => value).join(" ").toLowerCase();
+  const globalKeyword = filter.overrideGlobalKeywords
+    ? undefined
+    : globalKeywords.find((keyword) => keyword.trim() && haystack.includes(keyword.trim().toLowerCase()));
+  const keyword = globalKeyword?.trim() ?? filter.keywords.find((keyword) => haystack.includes(keyword.toLowerCase()));
+  if (keyword === undefined) return undefined;
+  const field = fields.find(([, value]) => value.toLowerCase().includes(keyword.toLowerCase()))?.[0];
+  return `Keyword "${keyword}" in ${field ?? "post text"}`;
 }
 
 export function parseFilterKeywords(value: string): string[] {
