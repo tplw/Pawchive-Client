@@ -64,12 +64,14 @@ export function ImageViewer({
   }, [releaseFullscreen, onClose]);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [loaded, setLoaded] = useState<{ src: string; image: Attachment } | null>(null);
+  const [previewLoaded, setPreviewLoaded] = useState<string>();
   const [showLoading, setShowLoading] = useState(false);
   const isLandscape = useIsLandscape();
   const cacheMedia = useAppStore((state) => state.settings.cacheMedia);
   const previousAutoHide = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
+  const decoding = useRef(false);
   const previousFocus = useRef<HTMLElement | null>(null);
   const image = images[index];
   const autoHideControls = isLandscape && (isMobile || fullscreen);
@@ -83,17 +85,30 @@ export function ImageViewer({
 
   useLayoutEffect(() => {
     const element = imageRef.current;
-    if (isIos && displaySrc && displaySrc !== thumbnailUrl) {
-      // Ask WebKit to decode the original immediately, including disk and blob URLs.
-      void element?.decode?.().catch(() => undefined);
+    if (!element || !image || !displaySrc) return;
+    const ready = () => setLoaded({ src: displaySrc, image });
+    if (isIos && displaySrc !== thumbnailUrl && element.decode) {
+      // WebKit may fire load before a large page is ready to paint.
+      let active = true;
+      decoding.current = true;
+      void element.decode().then(() => {
+        if (active) ready();
+      }, () => {
+        if (!active) return;
+        decoding.current = false;
+        if (element.complete && element.naturalWidth > 0) ready();
+      });
+      return () => {
+        active = false;
+        decoding.current = false;
+      };
     }
-    if (image && displaySrc && element?.complete && element.naturalWidth > 0) {
-      setLoaded({ src: displaySrc, image });
-    }
+    if (element.complete && element.naturalWidth > 0) ready();
   }, [displaySrc, image, thumbnailUrl]);
 
   const transferLabel = progress === null ? null : progress === 0 ? "Fetching image…" : `${progress}%`;
-  const waitingForImage = !failed && !imageLoaded && !fetched;
+  const preview = isIos && !imageLoaded && !failed && displaySrc !== thumbnailUrl ? thumbnailUrl : undefined;
+  const waitingForImage = !failed && !imageLoaded && !fetched && !(preview && previewLoaded === preview);
   useLayoutEffect(() => {
     setShowLoading(false);
     if (!waitingForImage) return;
@@ -211,6 +226,8 @@ export function ImageViewer({
   if (!image) return null;
   const backdrop = isMobile || oversizedImage(image.localPath || image.url) ? thumbnailUrl : displaySrc;
 
+  const transform = `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`;
+
   return createPortal(
     <div
       ref={rootRef}
@@ -239,9 +256,20 @@ export function ImageViewer({
       ) : null}
 
       <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
+        {preview && (
+          <img
+            key={preview}
+            src={preview}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            className="pointer-events-none absolute h-full w-full object-contain"
+            style={{ transform, opacity: previewLoaded === preview ? 1 : 0 }}
+            onLoad={() => setPreviewLoaded(preview)}
+          />
+        )}
         {displaySrc && !failed ? (
           <img
-            // Keep the preview in the same element while WebKit loads its replacement.
             key={isIos ? image.localPath || image.url : displaySrc}
             fetchPriority={isIos && displaySrc !== thumbnailUrl ? "high" : "auto"}
             ref={imageRef}
@@ -249,16 +277,18 @@ export function ImageViewer({
             alt={image.name}
             className="max-h-full max-w-full select-none object-contain"
             style={{
-              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              transform,
+              opacity: isIos && !imageLoaded ? 0 : 1,
             }}
             draggable={false}
             decoding="async"
             onLoad={({ currentTarget }) => {
+              if (displaySrc === thumbnailUrl) setPreviewLoaded(thumbnailUrl);
               if (displaySrc !== thumbnailUrl) {
                 rememberDimensions(image.localPath || image.url, currentTarget.naturalWidth, currentTarget.naturalHeight);
               }
               if (displaySrc === image.url) markImagePrefetched(image.url);
-              setLoaded({ src: displaySrc, image });
+              if (!decoding.current) setLoaded({ src: displaySrc, image });
             }}
             onError={handleImageError}
           />

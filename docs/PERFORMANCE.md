@@ -251,6 +251,9 @@ providers can have different startup costs.
   transfers with known sizes, including cache fills and pending comic pages.
   Hosts that block cross-origin reads can still load via the image element.
   Prefetched pages and immediate cache hits skip transfer feedback.
+  On iOS, uncached Pawchive PNGs load directly in the image element so
+  WebKit can process incoming data early. This path has no byte percentage.
+  The viewer keeps a fitted preview visible until the original decodes.
 - With Cache viewed media enabled, play an eligible file smaller than the
   cache limit. Verify playback produces a complete cache entry and ending
   playback sends no extra GET. Seeking over a gap should leave no cache

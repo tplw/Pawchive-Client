@@ -51,6 +51,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Keep the preview visible while iOS decodes full images and start loading uncached Pawchive PNGs directly in the viewer.
+
 - Show creator profile pictures in the download picker when artwork caching is enabled.
 - Keep local media visible after clearing download history. Offline library scans the downloads folder and its subfolders every 15 seconds while open, or immediately with Refresh library.
 

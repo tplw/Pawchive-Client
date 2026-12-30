@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../../app/store";
 import { api } from "../../../shared/api";
@@ -88,6 +88,34 @@ describe("comic image requests", () => {
     expect(api.setStatusBarHidden).toHaveBeenCalledTimes(1);
     player.unmount();
     expect(api.setStatusBarHidden).toHaveBeenLastCalledWith(false);
+  });
+
+  it("streams an iOS PNG immediately and keeps the preview until the original decodes", async () => {
+    vi.useFakeTimers();
+    const png = { ...page("full"), name: "full.png", ext: "png", url: "https://file.pawchive.pw/data/full.png" };
+    let finish!: () => void;
+    const decoding = new Promise<void>(resolve => { finish = resolve; });
+    const decode = vi.fn(() => decoding);
+    Object.defineProperty(HTMLImageElement.prototype, "decode", { configurable: true, value: decode });
+    try {
+      render(<ImageViewer {...viewer} images={[png]} index={0} />);
+      const original = screen.getByAltText(png.name);
+      expect(original).toHaveAttribute("src", png.url);
+      expect(get).not.toHaveBeenCalled();
+      expect(decode).toHaveBeenCalledOnce();
+      const preview = original.parentElement!.querySelector('img[alt=""]')!;
+      expect(preview).toHaveAttribute("src", png.thumbnailUrl);
+      fireEvent.load(preview);
+      fireEvent.load(original);
+      act(() => vi.advanceTimersByTime(2000));
+      expect(original).toHaveStyle({ opacity: "0" });
+      expect(screen.queryByText("Loading page…")).toBeNull();
+      await act(async () => finish());
+      expect(original).not.toHaveStyle({ opacity: "0" });
+      expect(preview).not.toBeInTheDocument();
+    } finally {
+      Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+    }
   });
 
   it("starts decoding the next iOS page early and keeps its preview during handoff", async () => {

@@ -1,3 +1,4 @@
+import { isIos } from "../../../shared/lib/platform";
 import { newRequestId } from "../../../shared/lib/requestId";
 import { useMediaLease } from "../../../shared/lib/useMediaLease";
 import { listen } from "@tauri-apps/api/event";
@@ -41,6 +42,10 @@ export function useImageViewerSource({
   const thumbnailUrl = !offlineOnly && image?.thumbnailUrl && image.thumbnailUrl !== imageUrl &&
     !needsImageResolution(image.thumbnailUrl) ? image.thumbnailUrl : undefined;
   const localPath = image?.localPath;
+  // WebKit can start processing a PNG as it arrives. An XHR blob delays
+  // the decoder until the entire original has been buffered.
+  const streamPng = isIos && image?.ext?.toLowerCase() === "png" &&
+    image.provider === "pawchive" && !cacheMedia;
   // A page switch renders before the old request is cleaned up. Never
   // present that image or its transfer progress under the new page name.
   const key = localPath || imageUrl;
@@ -263,7 +268,7 @@ export function useImageViewerSource({
           if (!cancelled) void loadFromNetwork(true);
         }).finally(() => { cacheRequestId = null; });
     } else {
-      void loadFromNetwork();
+      void loadFromNetwork(streamPng);
     }
 
     return () => {
@@ -279,7 +284,7 @@ export function useImageViewerSource({
         void api.cancelRequest(cacheRequestId).catch(() => undefined);
       }
     };
-  }, [cacheMedia, imageUrl, localPath, thumbnailUrl, setDisplaySrc]);
+  }, [cacheMedia, imageUrl, localPath, thumbnailUrl, setDisplaySrc, streamPng]);
 
   const handleImageError = useCallback(() => {
     if (waitingForOriginal.current && displaySrc === thumbnailUrl) {
