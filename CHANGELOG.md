@@ -11,17 +11,12 @@ project follows [Semantic Versioning](https://semver.org/).
 - Choose Badge only, Prefer audio, Audio and video, or Audio only for ASMR creators. Creator filters explain the match and let you mark a creator as Always, Never or Automatic.
 - Automatically match creators with ASMR in their name or audio in more than 30% of their latest 40 posts. Multilingual profile and post signals also contribute.
 - Find a creator’s post by entering its numeric ID or #ID in the creator search box.
-
 - Swipe down on the expanded mobile player to minimize it while playback continues. The player stays still during swipes and layout changes on mobile and desktop.
-
-- Use cover art, previous and next controls on mobile lock screens and control native playback from a Bluetooth headset or car.
+- See cover art, title, creator and progress on the iOS and Android lock screens. Play, pause, seek or switch tracks, and control native playback from a Bluetooth headset or car.
 - Continue the queue while locked with Autoplay next enabled. Native playback pauses for interruptions and retries interrupted network streams.
-
 - Turn on OLED black and customize the order and visibility of mobile navigation tabs in Settings.
 - Quote a hidden keyword or phrase for a whole match. Filtered cards now list all matching rules.
-
 - See why a filtered post is hidden inside the opened post when Show filtered posts is enabled.
-
 - Choose Automatic, Native (Experimental) or WebView under Settings → Player. Native playback uses Pawchive’s existing controls on macOS, Windows, Linux, iOS and Android.
 - Use picture-in-picture for supported videos. On mobile, double-tap to skip.
 - Check playback statistics, cloud transfer speed and dropped frames when available.
@@ -30,19 +25,13 @@ project follows [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Use Pawchive’s AI filter for Recent and Search. Popular, creator feeds and dimmed results use local detection.
-
 - Load more Offline library groups and files automatically while scrolling.
-
 - Remove the lock button from the mobile player.
-
 - Prepare the next audio track and refresh expired provider streams automatically at the last confirmed playback position.
-
 - Simplify Settings by removing the playback troubleshooting report and disk usage panels.
 - Preview edge swipes before releasing, see loading placeholders sized for the results, and get clearer network errors.
-
 - Start native resume lookup while opening media and reuse fresh video previews on Play. Give new seeks priority and slow downloads further when playback is running low.
 - Load more thumbnails in the direction of scrolling, skip redundant card renders and limit how many high-resolution comic pages stay in memory.
-
 - Automatic is the default for profiles without a saved engine. It chooses a decoder per file and remembers successful WebView fallbacks. Saved engine selections stay in place.
 - Start native playback sooner when the video surface is ready before the decoder. Reduce background checks and redraws while paused.
 - Adjust cloud buffering to bandwidth, playback speed and bitrate. Continue buffering while paused and show the buffered range on the timeline.
@@ -57,14 +46,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Keep the preview visible while iOS decodes full images and start loading uncached Pawchive PNGs directly in the viewer.
-
+- Start decoding full-resolution images earlier on iOS and keep the preview visible until the image is ready. Load uncached Pawchive PNGs directly in the viewer.
 - Show creator profile pictures in the download picker when artwork caching is enabled.
 - Keep local media visible after clearing download history. Offline library scans the downloads folder and its subfolders every 15 seconds while open, or immediately with Refresh library.
-
-- Show native playback on the iOS and Android lock screens with title, creator, progress, play, pause and seeking.
-
-- The iOS image viewer starts decoding full-resolution pages earlier and keeps the preview in place during the switch.
 - Keep crowded badges and playback controls inside small post cards.
 - Use the host GPU for the Android emulator on Apple Silicon to prevent strips of previous posts appearing during scrolling.
 - Align native Android libraries for devices that use 16 KB memory pages.
@@ -80,7 +64,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Security
 
-- Update the HTML sanitizer used for archive content and the D-Bus library used on Linux.
+- Update the HTML sanitizer used for archive content and the Linux D-Bus libraries that handle messages and data decoding.
 
 ## 1.1.0 - 2026-12-19
 

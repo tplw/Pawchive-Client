@@ -40,6 +40,12 @@ jobs:
           git fetch --no-tags origin "refs/tags/$GITHUB_REF_NAME"
           test "$(git rev-parse FETCH_HEAD^{commit})" = "$(git rev-parse HEAD)"
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify platform identifiers and versions
+        run: python scripts/check-versions.py
+
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |

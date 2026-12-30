@@ -198,6 +198,30 @@ read-only check on the tracked files. Verify the tag is unused separately.
 - Verify generated iOS metadata separately. Check that desktop asset names
   use the public version before publishing a four-part release.
 
+## Check the draft before publishing
+
+Run `python3 -m unittest discover -s scripts -p test_release.py` to test the
+release checks locally. The tests change versions only in temporary copies.
+CI runs these tests, and both packaging workflows validate platform metadata.
+
+From the tagged checkout, run `python3 scripts/release.py` with GitHub CLI
+authenticated to read draft releases. This read-only command checks that the
+tag points to HEAD, both Release and Mobile Release succeeded for that tag
+and commit, and all ten expected files finished uploading with nonzero sizes.
+For four-part versions, rename the desktop assets to the public version first.
+A failed check should leave the draft unpublished. Verify the APK signatures
+and run the device checks below before publishing.
+
+The optional local push helper is excluded from Git. On a machine with the
+updated helper, commit the versioned changelog on dev before a release.
+The helper needs Python 3.11+, Cargo and `cargo-audit` (CI uses 0.23.0).
+Install the audit tool on PATH or run
+`cargo install cargo-audit --version 0.23.0 --locked --root src-tauri/target/release-tools`.
+The helper requires clean tracked files, commits only version metadata, and pushes
+the release commit to dev and main with a new tag in one atomic push.
+Use `--no-wait` to leave publication for manual review. Older copies of the
+helper may stage unrelated files or publish an incomplete release.
+
 ## Smoke test before publishing
 
 1. Install the generated bundle on a clean machine/account.
@@ -215,6 +239,13 @@ read-only check on the tracked files. Verify the tag is unused separately.
 11. On Android, verify the bottom tabs, hardware back, rotation/safe areas and
     downloaded-media playback. Confirm the release APK is signed with the
     production key before publishing.
+12. On iOS and Android, lock the screen during playback. Test Bluetooth
+    controls, an interruption, the next track and a return from picture-in-picture.
+13. On desktop, seek while paused in Native mode and check Automatic fallback.
+    Test the packaged Linux media plugins and the Windows and macOS installers.
+14. Interrupt a stream and reconnect. Check that playback resumes at the
+    last confirmed position. Disconnect and reconnect a test download drive
+    and verify the completed file and any pre-existing files.
 
 ## Manual release builds
 

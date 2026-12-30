@@ -62,9 +62,8 @@ reuse the local SQLite copy and refresh it automatically when it is at least
   explicitly asks for a release or a release task requires it.
 - Tags use `vX.Y.Z` or `vX.Y.Z.W`. Do not move or reuse a published tag.
 - Do not run `scripts/push.py` or `scripts/push.sh` unless the user explicitly
-  asks for a release. The script runs `git add -A`, commits everything, and
-  pushes the local `main` ref to `origin/main`, even when another branch is
-  checked out. It does not protect uncommitted work.
+  asks for a release. These helpers are local and excluded from Git. Inspect
+  the local copy first because older copies stage everything and push main.
 - Keep unrelated changes out of feature commits. Stage explicit paths, not
   `git add -A`.
 - If the checkout is dirty and a task needs a clean branch, use a separate
@@ -454,8 +453,8 @@ Version locations that must agree:
 
 Cargo and Tauri accept three-part versions. A four-part release such as
 `1.0.6.1` uses `1.0.7` internally. The release helper adds the fourth
-segment to the patch number and renames the assets. `scripts/push.py` updates most version files, but
-verify the generated iOS files by hand.
+segment to the patch number and renames the assets. Verify the generated iOS
+files with `python3 scripts/check-versions.py` before tagging.
 
 Release steps:
 
@@ -466,7 +465,8 @@ Release steps:
    `main` is an ancestor of `dev`.
 5. Tag `vX.Y.Z`, push `main` and the tag.
 6. Wait for both the `Release` and `Mobile Release` workflows.
-7. Verify all expected assets exist. The normal set is 10: macOS DMG, macOS app
+7. Run `python3 scripts/release.py` from the tagged checkout to check the draft.
+   Verify all expected assets exist. The normal set is 10: macOS DMG, macOS app
    tarball, Windows EXE and MSI, Linux AppImage, deb and rpm, Android arm64 and
    armv7 APKs, iOS IPA.
 8. Publish the draft with the established title and body style:
@@ -484,8 +484,7 @@ move a tag after publishing. Publish a patch release instead.
 
 ## Known traps
 
-- `scripts/push.py` stages every change and pushes `main`. Never run it as a
-  normal commit helper.
+- Never run the local release scripts as normal commit helpers.
 - Reqwest request-builder timeouts include the response body. Do not add a
   total timeout to streaming media. Use a per-read idle timeout.
 - The persistent `<video>` element emits events for the previous item after a
