@@ -19,11 +19,13 @@ project follows [Semantic Versioning](https://semver.org/).
 - See why a filtered post is hidden when Show filtered posts is enabled.
 
 - Choose Automatic, Native (Experimental) or WebView under Settings → Player. Native playback uses Pawchive’s existing controls on macOS, Windows, Linux, iOS and Android.
-- Use picture-in-picture for supported videos. On mobile, double-tap to skip or lock the controls to prevent accidental taps.
+- Use picture-in-picture for supported videos. On mobile, double-tap to skip.
 - Check playback statistics, cloud transfer speed and dropped frames when available.
 - Check downloads for missing, incomplete, changed or duplicate files. Reconnect a drive, locate a file or download a fresh copy while keeping the damaged original.
 
 ### Changed
+
+- Remove the lock button from the mobile player.
 
 - Prepare the next audio track and refresh expired provider streams automatically at the last confirmed playback position.
 

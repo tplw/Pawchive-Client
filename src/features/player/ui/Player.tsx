@@ -7,7 +7,7 @@ import { canFloat, togglePicture } from "../model/picture";
 import { useNativePlayback, wantsNativePlayback } from "../model/useNativePlayback";
 import { useNextMetadata } from "../model/useNextMetadata";
 import { useMediaLease } from "../../../shared/lib/useMediaLease";
-import { Lock, Unlock, Music2, X } from "lucide-react";
+import { Music2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIsLandscape } from "../../../shared/lib/orientation";
 import { useStatusBarHidden } from "../../../shared/lib/useStatusBarHidden";
@@ -69,7 +69,6 @@ export function Player() {
   const [videoReady, setVideoReady] = useState(false);
   const [stageBounds, setStageBounds] = useState({ width: 0, height: 0 });
   const [controlsVisible, setControlsVisible] = useState(true);
-  const [locked, setLocked] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const isLandscape = useIsLandscape();
   const [playlistItem, setPlaylistItem] = useState<PlaylistItemInput | null>(null);
@@ -254,7 +253,6 @@ export function Player() {
 
   useEffect(() => {
     setControlsVisible(true);
-    setLocked(false);
   }, [expanded, item?.id]);
   useEffect(() => {
     if (!autoHideControls) setControlsVisible(true);
@@ -683,29 +681,13 @@ export function Player() {
 
         {expanded ? (
           <>
-            {!locked && (
-              <GestureSurface
-                key={item.id}
-                gestures={isMobile && !isAudio && !showQueue}
-                onDismiss={isMobile && !showQueue ? collapse : undefined}
-                onClick={onVideoClick}
-              />
-            )}
-            {isMobile && !isAudio && (controlsVisible || locked) && (
-              <IconButton
-                label={locked ? "Unlock controls" : "Lock controls"}
-                icon={locked ? Unlock : Lock}
-                size="md"
-                className="absolute left-3 z-30 h-10 w-10 rounded-full bg-black/55 text-white"
-                style={{top:"calc(env(safe-area-inset-top, 0px) + 0.75rem)"}}
-                onClick={() => {
-                  setLocked(!locked);
-                  setControlsVisible(true);
-                  setShowQueue(false);
-                }}
-              />
-            )}
-            {controlsVisible && !locked ? (
+            <GestureSurface
+              key={item.id}
+              gestures={isMobile && !isAudio && !showQueue}
+              onDismiss={isMobile && !showQueue ? collapse : undefined}
+              onClick={onVideoClick}
+            />
+            {controlsVisible ? (
               <IconButton
                 label="Minimize player"
                 icon={X}
@@ -750,7 +732,7 @@ export function Player() {
         ) : null}
       </div>
 
-      {expanded && controlsVisible && !locked ? expandedControls : null}
+      {expanded && controlsVisible ? expandedControls : null}
 
       {expanded && showQueue ? <QueuePanel /> : null}
       {!expanded && showQueue ? (

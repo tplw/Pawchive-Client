@@ -1426,18 +1426,16 @@ describe("player", () => {
     expect(video.src).toBe(item.url);
   });
 
-  it("locks mobile gestures and controls without stopping playback", async () => {
+  it("keeps mobile playback controls accessible without a lock button", async () => {
     device.mobile = true;
-    usePlayerStore.setState({expanded:true});
+    usePlayerStore.setState({ expanded: true });
     render(<Player />);
     await waitFor(() => expect(document.querySelector("video")?.src).toBe(item.url));
-    fireEvent.click(screen.getByLabelText("Lock controls"));
-    expect(screen.queryByLabelText("Toggle player controls")).toBeNull();
-    expect(screen.queryByLabelText("Pause")).toBeNull();
-    expect(usePlayerStore.getState().playing).toBe(true);
-    fireEvent.click(screen.getByLabelText("Unlock controls"));
-    expect(screen.getByLabelText("Pause")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Lock controls")).toBeNull();
+    expect(screen.queryByLabelText("Unlock controls")).toBeNull();
     expect(screen.getByLabelText("Toggle player controls")).toBeInTheDocument();
+    expect(screen.getByLabelText("Pause")).toBeInTheDocument();
+    expect(usePlayerStore.getState().playing).toBe(true);
   });
 
   it("hides and restores the player ui when the media is pressed", async () => {
