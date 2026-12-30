@@ -25,6 +25,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Load more Offline library groups and files automatically while scrolling.
+
 - Remove the lock button from the mobile player.
 
 - Prepare the next audio track and refresh expired provider streams automatically at the last confirmed playback position.

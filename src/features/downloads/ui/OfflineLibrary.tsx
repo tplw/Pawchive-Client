@@ -1,8 +1,9 @@
 import { useDownloadVerification } from "../model/useDownloadVerification";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAppStore } from "../../../app/store";
 import { api } from "../../../shared/api";
+import { useInView } from "../../../shared/lib/useInView";
 import { isCreatorBlocked } from "../../../shared/lib/blockedCreators";
 import { queryKeys } from "../../../shared/query/keys";
 import { Button } from "../../../shared/ui";
@@ -24,6 +25,14 @@ function savedGrouping(): Grouping {
   } catch {
     return "none";
   }
+}
+
+function OfflineLoadMore({ setCount }: { setCount: Dispatch<SetStateAction<number>> }) {
+  const { ref, inView } = useInView<HTMLDivElement>("480px");
+  useEffect(() => {
+    if (inView) setCount(count => count + PAGE);
+  }, [inView, setCount]);
+  return <div ref={ref} className="h-px" aria-hidden="true" />;
 }
 
 export function OfflineLibrary({ onClose }: { onClose: () => void }) {
@@ -136,7 +145,7 @@ export function OfflineLibrary({ onClose }: { onClose: () => void }) {
         </details>
       );
     })}
-    {count < entries.length && <Button onClick={() => setCount(count + PAGE)}>Show more</Button>}
+    {count < entries.length && <OfflineLoadMore key={count} setCount={setCount} />}
     {viewer && <ImageViewer offlineOnly images={viewer.images}
       index={viewer.index} onIndexChange={index => setViewer(current => current ? { ...current, index } : null)}
       onClose={() => setViewer(null)} />}
@@ -156,6 +165,6 @@ function OfflineGroup({ files, onOpenImage }: { files: DownloadRecord[]; onOpenI
     {creator.data && <p className="text-xs text-muted">{creator.data.name} · {creator.data.public_id ?? creator.data.id}
       {creator.data.favorited != null && " · " + creator.data.favorited + " favorites"}</p>}
     {files.slice(0, count).map(record => <DownloadRow key={record.id} record={record} offline onOpenImage={onOpenImage} />)}
-    {count < files.length && <Button size="sm" onClick={() => setCount(count + PAGE)}>Show more files</Button>}
+    {count < files.length && <OfflineLoadMore key={count} setCount={setCount} />}
   </div>;
 }

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -284,6 +285,56 @@ describe("downloads page", () => {
     expect(screen.getByText("This image could not be loaded")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Previous image" }));
     await waitFor(() => expect(screen.getByAltText("Trip two")).toHaveAttribute("src", "http://127.0.0.1/media/tmp/b.jpg"));
+  });
+
+  it("reveals more offline files and groups without a button", async () => {
+    vi.mocked(api.listDownloads).mockResolvedValue(Array.from({ length: 35 }, (_, index) =>
+      record({ id: String(index), title: "Local file " + index, postId: String(index),
+        mediaKind: "audio", status: "completed", createdAt: index }),
+    ));
+    wrapper(<DownloadsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Offline library" }));
+    expect(await screen.findByText("Local file 0")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Show more/ })).toBeNull();
+
+    const grouping = screen.getByLabelText("Group by");
+    fireEvent.change(grouping, { target: { value: "post" } });
+    await waitFor(() => expect(document.querySelectorAll("summary")).toHaveLength(35));
+    fireEvent.change(grouping, { target: { value: "creator" } });
+    fireEvent.click(screen.getByText(/patreon · 35 files/));
+    expect(await screen.findByText("Local file 0")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Show more/ })).toBeNull();
+  });
+
+  it("loads the next offline batch when its scroll sentinel approaches the viewport", async () => {
+    const observers = new Map<Element, IntersectionObserverCallback>();
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) { observers.set(target, this.callback); }
+      unobserve(target: Element) { observers.delete(target); }
+      disconnect() {}
+    });
+    vi.mocked(api.listDownloads).mockResolvedValue(Array.from({ length: 35 }, (_, index) =>
+      record({ id: String(index), title: "Scroll file " + index,
+        mediaKind: "audio", status: "completed", createdAt: index }),
+    ));
+    try {
+      const view = wrapper(<DownloadsPage />);
+      fireEvent.click(await screen.findByRole("button", { name: "Offline library" }));
+      await screen.findByText("Scroll file 34");
+      expect(screen.queryByText("Scroll file 0")).toBeNull();
+      const sentinel = view.container.querySelector("section > div.h-px[aria-hidden=true]")!;
+      expect(sentinel).toBeInTheDocument();
+      act(() => observers.get(sentinel)?.(
+        [{ target: sentinel, isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      ));
+      expect(await screen.findByText("Scroll file 0")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Show more/ })).toBeNull();
+      view.unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("groups offline files by service and creator, or filters and sorts a flat list", async () => {
