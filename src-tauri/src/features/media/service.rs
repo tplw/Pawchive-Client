@@ -41,7 +41,7 @@ pub(crate) struct MediaDimensions {
 /// Media resolution, size and dimension probing behind one feature seam.
 /// Tauri commands stay thin wrappers around this service.
 pub(crate) struct MediaService {
-    state: AppState,
+    pub(super) state: AppState,
 }
 
 impl MediaService {
@@ -165,7 +165,20 @@ impl MediaService {
         Ok(stream)
     }
 
+    #[cfg(not(mobile))]
     pub(crate) async fn play_native(
+        &self,
+        request_id: &str,
+        source: &str,
+        position: f64,
+        volume: f64,
+        speed: f64,
+    ) -> AppResult<crate::infra::native_playback::PlaybackResult> {
+        self.play_one(request_id, source, position, volume, speed)
+            .await
+    }
+
+    pub(super) async fn play_one(
         &self,
         request_id: &str,
         source: &str,
@@ -214,6 +227,9 @@ impl MediaService {
         request_id: &str,
         controls: crate::infra::native_playback::Controls,
     ) -> AppResult<Option<crate::infra::native_playback::Snapshot>> {
+        #[cfg(mobile)]
+        return super::mobile::sync(request_id, controls).await;
+        #[cfg(not(mobile))]
         crate::infra::native_playback::sync(request_id, controls).await
     }
 

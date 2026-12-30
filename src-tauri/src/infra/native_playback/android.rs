@@ -3,7 +3,14 @@ use jni::{
     JavaVM,
 };
 
-fn call(id: u64, source: &str, args: [f64; 9], title: &str, artist: &str) -> Option<[f64; 7]> {
+fn call(
+    id: u64,
+    source: &str,
+    args: [f64; 9],
+    title: &str,
+    artist: &str,
+    artwork: &[u8],
+) -> Option<[f64; 7]> {
     let context = ndk_context::android_context();
     // SAFETY: Android owns the VM and the global application context.
     let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }.ok()?;
@@ -29,19 +36,21 @@ fn call(id: u64, source: &str, args: [f64; 9], title: &str, artist: &str) -> Opt
     let url = env.new_string(source).ok()?;
     let title = env.new_string(title).ok()?;
     let artist = env.new_string(artist).ok()?;
+    let artwork = env.byte_array_from_slice(artwork).ok()?;
     let params = env.new_double_array(9).ok()?;
     env.set_double_array_region(&params, 0, &args).ok()?;
     let output = env
         .call_static_method(
             class,
             "update",
-            "(JLjava/lang/String;[DLjava/lang/String;Ljava/lang/String;)[D",
+            "(JLjava/lang/String;[DLjava/lang/String;Ljava/lang/String;[B)[D",
             &[
                 JValue::Long(id as i64),
                 JValue::Object(&url),
                 JValue::Object(&params),
                 JValue::Object(&title),
                 JValue::Object(&artist),
+                JValue::Object(&artwork),
             ],
         )
         .ok()?
@@ -59,6 +68,7 @@ pub(super) async fn update(
     args: [f64; 9],
     title: Option<String>,
     artist: Option<String>,
+    artwork: Vec<u8>,
 ) -> Option<[f64; 7]> {
     tokio::task::spawn_blocking(move || {
         call(
@@ -67,6 +77,7 @@ pub(super) async fn update(
             args,
             title.as_deref().unwrap_or(""),
             artist.as_deref().unwrap_or(""),
+            &artwork,
         )
     })
     .await
@@ -74,5 +85,5 @@ pub(super) async fn update(
     .flatten()
 }
 pub(super) fn stop(id: u64) {
-    tauri::async_runtime::spawn_blocking(move || call(id, "stop", [0.; 9], "", ""));
+    tauri::async_runtime::spawn_blocking(move || call(id, "stop", [0.; 9], "", "", &[]));
 }

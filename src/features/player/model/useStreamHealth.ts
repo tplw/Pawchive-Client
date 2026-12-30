@@ -211,8 +211,15 @@ export function useStreamHealth(options: Options) {
     updateTimer();
     document.addEventListener("visibilitychange", updateTimer);
     const network = connection && (navigator as Navigator & { connection?: EventTarget }).connection;
-    if (connection) window.addEventListener("online", reconnect);
-    network?.addEventListener?.("change", reconnect);
+    let handoffTimer: number | undefined;
+    const networkChanged = () => {
+      reconnect();
+      // WebKit may still report progress from the old buffer during a handoff.
+      window.clearTimeout(handoffTimer);
+      handoffTimer = window.setTimeout(reconnect, 3500);
+    };
+    if (connection) window.addEventListener("online", networkChanged);
+    network?.addEventListener?.("change", networkChanged);
     const unsubscribe = usePlayerStore.subscribe((current, previous) => {
       if (current.playing === previous.playing) return;
       reset();
@@ -226,8 +233,9 @@ export function useStreamHealth(options: Options) {
       window.clearInterval(timer);
       unsubscribe();
       document.removeEventListener("visibilitychange", updateTimer);
-      window.removeEventListener("online", reconnect);
-      network?.removeEventListener?.("change", reconnect);
+      window.clearTimeout(handoffTimer);
+      window.removeEventListener("online", networkChanged);
+      network?.removeEventListener?.("change", networkChanged);
       window.removeEventListener("pawchive:rebound", refresh);
       window.removeEventListener("pawchive:seek", reset);
     };

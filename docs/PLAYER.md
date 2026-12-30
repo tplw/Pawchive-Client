@@ -79,8 +79,22 @@ enabled. AVPlayer temporarily requests the maximum forward buffer above
 and restores the adaptive target on resume. Each engine can limit further
 reads based on memory, network conditions or the remaining media duration.
 The buffer indicator reflects reported data even while paused.
-On iOS and Android, native playback publishes the title, creator, duration
-and position to system media controls. Play, pause and seek act directly on
+On iOS and Android, native playback publishes the title, creator, duration,
+position and available archive cover art to system media controls. Bluetooth
+headsets and cars can send standard play, pause, previous and next commands.
+A disconnected headset pauses playback. A temporary interruption resumes
+only when the system permits it and the track was playing.
+
+With Autoplay next enabled, the Rust playback task can continue the queue
+after the WebView suspends. It resolves one item at a time through the same
+download checks and loopback server. While locked, subsequent video items
+play as audio. Returning to the app restores the selected track and position
+and reopens the foreground player. Android keeps a media playback foreground
+service during playback. iOS uses a short background task between tracks.
+Remote playback can retry twice at the last confirmed position after a
+connection failure. Offline-only items always require the local file.
+
+Play, pause and seek act directly on
 the native player while the WebView is suspended. A paused mobile session
 checks for remote changes once per second while the WebView is running.
 A fully buffered, paused desktop session stops polling for position. Background

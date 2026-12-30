@@ -97,6 +97,8 @@ pub(crate) async fn play(
             .any(|name| std::env::var_os(name).is_some_and(|value| value == "1"))
         {
             return Ok(PlaybackResult {
+                queue_index: None,
+                playing: None,
                 reason: "failed",
                 failure: Some("surface"),
                 position,
@@ -120,7 +122,14 @@ pub(crate) async fn play(
             f64::from(c.diagnostics),
         ];
         #[cfg(target_os = "android")]
-        let update = driver::update(session.0, initial.take(), args, c.title, c.artist);
+        let update = driver::update(
+            session.0,
+            initial.take(),
+            args,
+            c.title,
+            c.artist,
+            c.artwork,
+        );
         #[cfg(not(target_os = "android"))]
         let update = driver::update(session.0, initial.take(), args);
         let result = tokio::time::timeout(Duration::from_secs(8), update)
@@ -132,10 +141,17 @@ pub(crate) async fn play(
             return Err(disconnected());
         }
         // Android adds 4 for a remote pause or 8 for a remote resume.
-        let remote_playing = (status >= 4.).then_some(status >= 8.);
+        let skip = match status as u32 & 48 {
+            16 => 1,
+            32 => -1,
+            _ => 0,
+        };
+        let remote_playing = (status as u32 & 12 != 0).then_some(status as u32 & 8 != 0);
         let status = status % 4.;
         if status == 3. {
             return Ok(PlaybackResult {
+                queue_index: None,
+                playing: None,
                 reason: "ended",
                 failure: None,
                 position: time,
@@ -152,6 +168,7 @@ pub(crate) async fn play(
             return Err(disconnected());
         }
         let _ = reply.send(Some(Snapshot {
+            skip,
             remote_playing,
             waiting: status != 2.,
             position: time,

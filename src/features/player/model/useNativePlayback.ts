@@ -1,3 +1,4 @@
+import { playbackProgressKey } from "./queue";
 import { isSignedMedia } from "./signedMedia";
 import { bufferReporter } from "./bufferReporter";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
@@ -106,7 +107,7 @@ export function useNativePlayback({
     let controller: AbortController | undefined;
     let requestId: string | undefined;
     const item = isMobile ? usePlayerStore.getState().queue.find(entry => entry.id === itemId) : undefined;
-    let metadataSent = false;
+    let sentQueue: ReturnType<typeof usePlayerStore.getState>["queue"] | undefined;
     let syncing = false;
     let queued = false;
     let registrationDelay = 20;
@@ -180,7 +181,18 @@ export function useNativePlayback({
         const togglePicture = pictureRequest.current;
         pictureRequest.current = false;
         const snapshot = await api.syncNative(id, {
-          ...(!metadataSent && item && { title: item.title || item.fileName, artist: item.creatorName }),
+          ...(isMobile && { background: document.hidden, autoplay: useAppStore.getState().settings.autoplayNext }),
+          ...(item && sentQueue !== player.queue && {
+            title: item.title || item.fileName, artist: item.creatorName,
+            queue: {
+              index: player.queue.findIndex(entry => entry.id === itemId),
+              items: player.queue.map(entry => ({
+                url: entry.url, localPath: entry.localPath, offlineOnly: entry.offlineOnly,
+                title: entry.title || entry.fileName, creatorName: entry.creatorName,
+                artwork: entry.offlineOnly ? null : entry.artwork, progressKey: playbackProgressKey(entry),
+              })),
+            },
+          }),
           ...(togglePicture && { togglePicture }),
           rate: player.playing ? player.speed : 0,
           volume: player.muted ? 0 : player.volume,
@@ -196,7 +208,16 @@ export function useNativePlayback({
           registrationDelay = Math.min(250, registrationDelay * 3);
           return;
         }
-        metadataSent = true;
+        sentQueue = player.queue;
+        if (snapshot.skip) {
+          const index = player.queue.findIndex(entry => entry.id === itemId);
+          if (snapshot.skip > 0) player.next();
+          else if (index > 0) {
+            usePlayerStore.setState({ currentId: player.queue[index - 1].id, playing: true,
+              currentTime: 0, duration: 0, buffered: 0 });
+          } else player.seek(0);
+          return;
+        }
         registrationDelay = 250;
         // Revealing the page before WebKit applies native transparency can
         // leave its opaque backing over the video until the next navigation.
@@ -283,7 +304,7 @@ export function useNativePlayback({
       if (position !== usePlayerStore.getState().currentTime) player.setPosition(position, player.duration);
       const state = usePlayerStore.getState();
       const result = await api.playNative(source, position, state.muted ? 0 : state.volume, state.speed, signal, id => {
-        metadataSent = false;
+        sentQueue = undefined;
         registrationDelay = 20;
         requestId = id;
         void sync();
@@ -294,6 +315,20 @@ export function useNativePlayback({
       setPictureAvailable(false);
       setAspect(0);
       setWaiting(false);
+      if (result.queueIndex != null) {
+        const target = (sentQueue ?? player.queue)[result.queueIndex];
+        controller = undefined;
+        if (!target || !usePlayerStore.getState().queue.some(entry => entry.id === target.id)) {
+          player.setPlaying(false);
+          return;
+        }
+        latest = undefined;
+        const playing = result.playing === true;
+        usePlayerStore.setState({ currentId: target.id, playing, currentTime: result.position,
+          duration: result.duration, buffered: 0 });
+        if (target.id === itemId && playing) void run().catch(() => fail());
+        return;
+      }
       if (result.reason === "failed") return fail(result.failure);
       latest = result;
       player.setPosition(result.position, result.duration);
@@ -310,7 +345,7 @@ export function useNativePlayback({
         if (!state.playing) save();
         else if (!controller) void run().catch(() => fail());
       }
-      if (state.playing !== previous.playing || state.speed !== previous.speed ||
+      if ((isMobile && state.queue !== previous.queue) || state.playing !== previous.playing || state.speed !== previous.speed ||
           state.muted !== previous.muted || state.volume !== previous.volume) void sync();
     });
     refresh.current = sync;

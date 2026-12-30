@@ -795,6 +795,27 @@ describe("player", () => {
     }
   });
 
+  it("restores the track and position reached during locked playback", async () => {
+    device.mobile = device.native = true;
+    const song = { ...item, mediaKind: "audio" as const, artwork: "https://pawchive.pw/icons/test/1" };
+    const next = { ...song, id: "second", title: "Second" };
+    usePlayerStore.setState({ queue: [song, next], currentId: song.id });
+    useAppStore.setState({ settings: { ...useAppStore.getState().settings, playbackEngine: "native" } });
+    vi.mocked(api.syncNative).mockResolvedValue(null);
+    vi.mocked(api.playNative).mockImplementationOnce(async (_, _time, _vol, _rate, _signal, start) => {
+      start("locked");
+      return { reason: "closed", queueIndex: 1, position: 19, duration: 80, playing: true };
+    }).mockImplementationOnce(() => new Promise(() => {}));
+    render(<Player />);
+    await waitFor(() => expect(usePlayerStore.getState().currentId).toBe("second"));
+    expect(usePlayerStore.getState().currentTime).toBe(19);
+    expect(api.syncNative).toHaveBeenCalledWith("locked", expect.objectContaining({
+      queue: expect.objectContaining({ index: 0, items: expect.arrayContaining([
+        expect.objectContaining({ title: song.title, artwork: song.artwork }),
+      ]) }),
+    }));
+  });
+
   it("publishes mobile now playing metadata and accepts a lock-screen pause", async () => {
     device.native = true;
     device.mobile = true;

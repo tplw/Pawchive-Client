@@ -8,6 +8,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Use cover art, previous and next controls on mobile lock screens and control native playback from a Bluetooth headset or car.
+- Continue the queue while locked with Autoplay next enabled. Native playback pauses for interruptions and retries interrupted network streams.
+
 - Turn on OLED black and customize the order and visibility of mobile navigation tabs in Settings.
 - Quote a hidden keyword or phrase for a whole match. Filtered cards now list all matching rules.
 

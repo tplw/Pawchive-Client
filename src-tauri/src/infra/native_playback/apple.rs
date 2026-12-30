@@ -23,6 +23,8 @@ extern "C" {
         toggle_picture: i32,
         title: *const c_char,
         artist: *const c_char,
+        artwork: *const u8,
+        length: usize,
         reply: extern "C" fn(*mut c_void, i32, f64, f64, f64, f64, f64, f64, f64, u32),
         context: *mut c_void,
     );
@@ -42,6 +44,8 @@ extern "C" fn done(context: *mut c_void, reason: i32, position: f64, duration: f
     // SAFETY: the bridge returns the boxed sender exactly once.
     let sender = unsafe { Box::from_raw(context.cast::<oneshot::Sender<PlaybackResult>>()) };
     let _ = sender.send(PlaybackResult {
+        queue_index: None,
+        playing: None,
         failure: match reason {
             3 => Some("seek"),
             4 => Some("frame"),
@@ -107,6 +111,13 @@ extern "C" fn snapshot(
     let sender = unsafe { Box::from_raw(context.cast::<Reply>()) };
     let _ = sender.send(
         (status != 0).then_some(Snapshot {
+            skip: if status & 256 != 0 {
+                1
+            } else if status & 512 != 0 {
+                -1
+            } else {
+                0
+            },
             remote_playing: (status & 64 != 0).then_some(status & 128 != 0),
             waiting: status & 1 != 0,
             picture_available: status & 4 != 0,
@@ -142,6 +153,10 @@ pub(crate) async fn sync(id: &str, controls: Controls) -> AppResult<Option<Snaps
     let [title, artist] = metadata
         .each_ref()
         .map(|s| s.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()));
+    #[cfg(target_os = "ios")]
+    let artwork = controls.artwork.as_slice();
+    #[cfg(not(target_os = "ios"))]
+    let artwork: &[u8] = &[];
     // SAFETY: the bridge copies the strings synchronously and owns the reply.
     unsafe {
         pawchive_native_sync(
@@ -157,6 +172,8 @@ pub(crate) async fn sync(id: &str, controls: Controls) -> AppResult<Option<Snaps
             controls.toggle_picture.into(),
             title,
             artist,
+            artwork.as_ptr(),
+            artwork.len(),
             snapshot,
             Box::into_raw(Box::new(sender)).cast(),
         );

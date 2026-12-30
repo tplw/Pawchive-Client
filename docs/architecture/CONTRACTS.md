@@ -69,6 +69,14 @@ one picture-in-picture transition. Snapshots report `pictureAvailable`,
 `pictureFailed` and nullable `picturePlaying` for system playback changes. Mobile clients send optional `title` and
 `artist` until the first accepted layout. Optional `remotePlaying` reports a
 system play or pause request until the client acknowledges it via `rate`.
+Mobile sync also accepts `background`, `autoplay` and an in-memory `queue`
+with `index` and `items` when the queue changes. Each item carries the media
+reference, optional local path and offline flag, title, creator name, artwork
+and progress key. The native task resolves sources through MediaService.
+A nonzero `skip` requests a previous or next track. After a background
+transition, `play_native` can return `queueIndex` and `playing` with the
+position and duration for foreground restoration. Older callers can omit
+the queue and continue using single-item playback.
 The optional `diagnostics` control
 requests track inspection. Snapshots include `width`, `height`, `bitrate`
 (bits per second, zero when unknown) and nullable FourCC `codec`.

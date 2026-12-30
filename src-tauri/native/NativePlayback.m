@@ -55,6 +55,10 @@ static WKWebView *appWebView(void) {
 @property(nonatomic) HostView *surface;
 @property(nonatomic, weak) WKWebView *web;
 #if TARGET_OS_IPHONE
+@property(nonatomic) MPMediaItemArtwork *cover;
+@property(nonatomic) int skip;
+@property(nonatomic) BOOL interrupted;
+@property(nonatomic) BOOL resumeAfterInterruption;
 @property(nonatomic) NSString *title;
 @property(nonatomic) NSString *artist;
 @property(nonatomic) float resumeSpeed;
@@ -96,6 +100,30 @@ static WKWebView *appWebView(void) {
 @end
 
 static PawchivePlayback *current;
+
+#if TARGET_OS_IPHONE
+// Keep Rust runnable while the next provider resolves after audio stops.
+static UIBackgroundTaskIdentifier transition;
+static BOOL transitionActive;
+static void endTransition(void) {
+    if (!transitionActive) return;
+    transitionActive = NO;
+    [UIApplication.sharedApplication endBackgroundTask:transition];
+    transition = UIBackgroundTaskInvalid;
+}
+
+static void beginTransition(void) {
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return;
+    endTransition();
+    transition = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Playback transition"
+        expirationHandler:^{ endTransition(); }];
+    transitionActive = transition != UIBackgroundTaskInvalid;
+    UIBackgroundTaskIdentifier task = transition;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (task == transition) endTransition();
+    });
+}
+#endif
 
 @implementation PawchivePlayback
 // WebKit stays on top to receive all input and composite the React controls.
@@ -184,6 +212,7 @@ static PawchivePlayback *current;
 #if TARGET_OS_IPHONE
 - (void)publishNowPlaying {
     if (!self.title || current != self) return;
+    if (self.player.timeControlStatus == AVPlayerTimeControlStatusPlaying) endTransition();
     float rate = self.player.timeControlStatus == AVPlayerTimeControlStatusPlaying ? self.player.rate : 0;
     double now = NSProcessInfo.processInfo.systemUptime;
     if (self.publishedAt && self.publishedRate == rate && now - self.publishedAt < 5) return;
@@ -197,14 +226,56 @@ static PawchivePlayback *current;
         MPNowPlayingInfoPropertyPlaybackRate: @(rate),
         MPNowPlayingInfoPropertyElapsedPlaybackTime: @(isfinite(time) ? time : self.position)
     } mutableCopy];
+    if (self.cover) info[MPMediaItemPropertyArtwork] = self.cover;
     if (isfinite(duration) && duration > 0) info[MPMediaItemPropertyPlaybackDuration] = @(duration);
     MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = info;
+}
+
+- (void)audioInterrupted:(NSNotification *)note {
+    NSDictionary *info = note.userInfo;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (current != self) return;
+        if ([info[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan) {
+            if (!self.interrupted) self.resumeAfterInterruption = self.speed > 0;
+            self.interrupted = YES;
+            self.speed = 0;
+        } else {
+            self.interrupted = NO;
+            BOOL resume = [info[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue] &
+                AVAudioSessionInterruptionOptionShouldResume;
+            if (resume && self.resumeAfterInterruption && [AVAudioSession.sharedInstance setActive:YES error:nil]) {
+                self.speed = self.resumeSpeed;
+            }
+            self.resumeAfterInterruption = NO;
+        }
+        self.remotePending = YES;
+        self.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
+        [self applyRate];
+        [self publishNowPlaying];
+    });
+}
+
+- (void)routeChanged:(NSNotification *)note {
+    if ([note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue] !=
+        AVAudioSessionRouteChangeReasonOldDeviceUnavailable) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (current != self) return;
+        self.resumeAfterInterruption = NO;
+        self.speed = 0;
+        self.remotePending = YES;
+        [self applyRate];
+        [self publishNowPlaying];
+    });
 }
 
 - (MPRemoteCommandHandlerStatus)handleCommand:(MPRemoteCommandEvent *)event {
     MPRemoteCommandCenter *center = MPRemoteCommandCenter.sharedCommandCenter;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (current != self) return;
+        if (event.command == center.nextTrackCommand || event.command == center.previousTrackCommand) {
+            self.skip = event.command == center.nextTrackCommand ? 1 : -1;
+            return;
+        }
         if (event.command == center.changePlaybackPositionCommand) {
             double time = ((MPChangePlaybackPositionCommandEvent *)event).positionTime;
             if (!isfinite(time) || time < 0) return;
@@ -213,6 +284,8 @@ static PawchivePlayback *current;
         } else {
             BOOL play = event.command == center.playCommand ||
                 (event.command == center.togglePlayPauseCommand && self.speed == 0);
+            self.resumeAfterInterruption = NO;
+            if (play && ![AVAudioSession.sharedInstance setActive:YES error:nil]) return;
             self.speed = play ? self.resumeSpeed : 0;
             self.remotePending = YES;
             [self applyRate];
@@ -227,6 +300,7 @@ static PawchivePlayback *current;
 - (void)setRemoteCommandsActive:(BOOL)active {
     MPRemoteCommandCenter *center = MPRemoteCommandCenter.sharedCommandCenter;
     for (MPRemoteCommand *command in @[center.playCommand, center.pauseCommand,
+            center.nextTrackCommand, center.previousTrackCommand,
             center.togglePlayPauseCommand, center.changePlaybackPositionCommand]) {
         if (active) {
             command.enabled = YES;
@@ -380,6 +454,9 @@ static PawchivePlayback *current;
 - (void)finish:(int)reason {
     if (current != self) return;
     PawchivePlayback *session = current;
+#if TARGET_OS_IPHONE
+    if (session.speed > 0) beginTransition();
+#endif
     current = nil;
     if (reason == 0) [session confirmPausedPosition];
     double time = CMTimeGetSeconds(session.player.currentTime);
@@ -395,6 +472,7 @@ static PawchivePlayback *current;
     session.video.player = nil;
     [session.surface removeFromSuperview];
 #if TARGET_OS_IPHONE
+    [NSNotificationCenter.defaultCenter removeObserver:session];
     [session setRemoteCommandsActive:NO];
     MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = nil;
     [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
@@ -417,11 +495,14 @@ static PawchivePlayback *current;
 void pawchive_native_sync(const char *identifier, double requestedRate, double volume, double seek,
                           double x, double y, double width, double height,
                           int diagnostics, int togglePicture, const char *title, const char *artist,
-                          Snapshot reply, void *context) {
+                          const uint8_t *artwork, size_t length, Snapshot reply, void *context) {
 #if TARGET_OS_IPHONE
+    NSData *cover = length ? [NSData dataWithBytes:artwork length:length] : nil;
     NSString *name = title ? [NSString stringWithUTF8String:title] : nil;
     NSString *creator = artist ? [NSString stringWithUTF8String:artist] : nil;
 #else
+    (void)artwork;
+    (void)length;
     (void)title;
     (void)artist;
 #endif
@@ -454,9 +535,26 @@ void pawchive_native_sync(const char *identifier, double requestedRate, double v
             [session setRemoteCommandsActive:YES];
             [session publishNowPlaying];
         }
+        if (cover) {
+            __weak PawchivePlayback *weakSession = session;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                UIImage *image = [[UIImage imageWithData:cover] imageByPreparingThumbnailOfSize:CGSizeMake(640, 640)];
+                if (!image) return;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    PawchivePlayback *owner = weakSession;
+                    if (!owner || current != owner) return;
+                    owner.cover = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size
+                        requestHandler:^UIImage *(CGSize requested) { (void)requested; return image; }];
+                    owner.publishedAt = 0;
+                    [owner publishNowPlaying];
+                });
+            });
+        }
         // Ignore stale WebView polls until it acknowledges the system control.
         if (session.remotePending && (rate > 0) == (session.speed > 0)) session.remotePending = NO;
         if (session.remotePending) rate = session.speed;
+        if (session.interrupted) rate = 0;
+        if (rate > 0 && session.speed == 0) [AVAudioSession.sharedInstance setActive:YES error:nil];
         if (rate > 0) session.resumeSpeed = rate;
         if (seek >= 0) session.publishedAt = 0;
 #endif
@@ -518,6 +616,10 @@ void pawchive_native_sync(const char *identifier, double requestedRate, double v
             if (paused) status |= 32;
         }
 #if TARGET_OS_IPHONE
+        if (session.skip) {
+            status |= session.skip > 0 ? 256 : 512;
+            session.skip = 0;
+        }
         if (session.remotePending) status |= 64 | (session.speed > 0 ? 128 : 0);
 #endif
         reply(context, status, time, isfinite(duration) ? duration : 0,
@@ -548,6 +650,10 @@ void pawchive_native_play(const char *identifier, const char *source, double pos
         AVAudioSession *audio = AVAudioSession.sharedInstance;
         [audio setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
         [audio setActive:YES error:nil];
+        [NSNotificationCenter.defaultCenter addObserver:session selector:@selector(audioInterrupted:)
+            name:AVAudioSessionInterruptionNotification object:audio];
+        [NSNotificationCenter.defaultCenter addObserver:session selector:@selector(routeChanged:)
+            name:AVAudioSessionRouteChangeNotification object:audio];
 #endif
         AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
         session.deliveryRate = speed;

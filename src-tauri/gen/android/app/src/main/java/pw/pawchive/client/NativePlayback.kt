@@ -1,6 +1,15 @@
 package pw.pawchive.client
 
 import android.app.Notification
+import android.app.Service
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.IBinder
+import java.lang.ref.WeakReference
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -25,10 +34,31 @@ import android.widget.FrameLayout
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
+private const val playbackId = 5127
+
+class PlaybackService : Service() {
+  override fun onBind(intent: Intent?): IBinder? = null
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val notification = NativePlayback.notification
+    if (notification == null) stopSelf()
+    else startForeground(playbackId, notification)
+    return START_NOT_STICKY
+  }
+}
+
 /** JNI enters from the blocking pool. All player and surface work stays on the UI thread. */
 object NativePlayback {
   private val main = Handler(Looper.getMainLooper())
   private var active: Session? = null
+  private var host = WeakReference<MainActivity>(null)
+  var notification: Notification? = null
+    private set
+  private val stopPlayback = Runnable {
+    if (active == null) {
+      notification = null
+      host.get()?.let { it.stopService(Intent(it, PlaybackService::class.java)) }
+    }
+  }
   private var retired = 0L
 
   fun resize(inPicture: Boolean) {
@@ -37,6 +67,11 @@ object NativePlayback {
 
   fun destroy(activity: MainActivity) {
     if (active?.activity === activity) close()
+    if (host.get() === activity) {
+      main.removeCallbacks(stopPlayback)
+      stopPlayback.run()
+      host.clear()
+    }
   }
 
   private fun close() {
@@ -50,12 +85,16 @@ object NativePlayback {
     override fun onReceive(context: Context, intent: Intent) {
       val session = active ?: return
       if (session.id == intent.getLongExtra("session", -1)) {
-        session.remotePlayback(intent.action == "play")
+        when (intent.action) {
+          "next" -> session.skip = 16
+          "previous" -> session.skip = 32
+          "play", "pause" -> session.remotePlayback(intent.action == "play")
+        }
       }
     }
   }
 
-  @JvmStatic fun update(id: Long, url: String, args: DoubleArray, title: String, artist: String): DoubleArray {
+  @JvmStatic fun update(id: Long, url: String, args: DoubleArray, title: String, artist: String, artwork: ByteArray): DoubleArray {
     val failure = doubleArrayOf(-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     val task = FutureTask {
       try {
@@ -68,12 +107,16 @@ object NativePlayback {
         if (url.isNotEmpty()) {
           if ((active?.id ?: 0) >= id) return@FutureTask failure
           close()
-          val activity = MainActivity.current ?: return@FutureTask failure
+          val activity = MainActivity.current ?: host.get() ?: return@FutureTask failure
+          host = WeakReference(activity)
+          main.removeCallbacks(stopPlayback)
           val session = Session(id, activity, title.ifBlank { "Pawchive" }, artist)
           active = session
           session.start(url, args[5] > 0)
         }
-        active?.takeIf { it.id == id }?.sync(args) ?: failure
+        val session = active?.takeIf { it.id == id } ?: return@FutureTask failure
+        if (artwork.isNotEmpty()) session.loadArtwork(artwork)
+        session.sync(args)
       } catch (_: Exception) {
         if (active?.id == id) close()
         failure
@@ -99,7 +142,69 @@ object NativePlayback {
 
     private val media = MediaSession(activity, "Pawchive")
     private val notifications = activity.getSystemService(NotificationManager::class.java)
-    private val notificationId = 5127
+    var skip = 0
+    private var cover: Bitmap? = null
+    private var resumeOnGain = false
+    private var hasFocus = false
+    private val audio = activity.getSystemService(AudioManager::class.java)
+    private val noisy = object : BroadcastReceiver() {
+      override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) remotePlayback(false)
+      }
+    }
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+      if (active === this && ready && !failed && !ended) {
+        hasFocus = change == AudioManager.AUDIOFOCUS_GAIN
+        if (hasFocus) {
+          if (resumeOnGain) remotePlayback(true)
+        } else {
+          resumeOnGain = change != AudioManager.AUDIOFOCUS_LOSS && (resumeOnGain || rate > 0)
+          remotePending = true
+          setRate(0f)
+        }
+      }
+    }
+    private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+      .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+    private val focus = if (Build.VERSION.SDK_INT >= 26) AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+      .setAudioAttributes(attributes).setWillPauseWhenDucked(true)
+      .setOnAudioFocusChangeListener(focusListener, main).build() else null
+
+    @Suppress("DEPRECATION")
+    private fun acquireFocus(): Boolean {
+      if (!hasFocus) {
+        val result = if (Build.VERSION.SDK_INT >= 26 && focus != null) audio.requestAudioFocus(focus)
+          else audio.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+        hasFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+      }
+      return hasFocus
+    }
+
+    private fun publishMetadata() {
+      val metadata = MediaMetadata.Builder()
+        .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+        .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+        .putLong(MediaMetadata.METADATA_KEY_DURATION, player.duration.toLong())
+      cover?.let { metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+      media.setMetadata(metadata.build())
+    }
+
+    fun loadArtwork(bytes: ByteArray) {
+      Thread {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        bounds.inJustDecodeBounds = false
+        bounds.inSampleSize = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / bounds.inSampleSize > 512) bounds.inSampleSize *= 2
+        val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds) ?: return@Thread
+        main.post {
+          if (active === this && !failed && !ended) {
+            cover = image
+            if (ready) { publishMetadata(); publishState() }
+          }
+        }
+      }.start()
+    }
     private val channel = "playback"
     private var resumeRate = 1f
     private var remotePending = false
@@ -109,30 +214,52 @@ object NativePlayback {
       val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
       media.setPlaybackState(PlaybackState.Builder()
         .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
-          PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SEEK_TO)
+          PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SEEK_TO or
+          PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SKIP_TO_NEXT)
         .setState(state, player.currentPosition.toLong(), rate).build())
       val action = if (playing) "pause" else "play"
       val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-      val intent = Intent(activity, TransportReceiver::class.java).setAction(action).putExtra("session", id)
-      val button = PendingIntent.getBroadcast(activity, id.toInt(), intent, PendingIntent.FLAG_IMMUTABLE)
+      fun button(command: String): PendingIntent {
+        val intent = Intent(activity, TransportReceiver::class.java).setAction(command).putExtra("session", id)
+        return PendingIntent.getBroadcast(activity, id.toInt(), intent, PendingIntent.FLAG_IMMUTABLE)
+      }
       val open = PendingIntent.getActivity(activity, 0, Intent(activity, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
       @Suppress("DEPRECATION")
       val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(activity, channel)
         else Notification.Builder(activity)
       @Suppress("DEPRECATION")
-      val notification = builder.setSmallIcon(android.R.drawable.ic_media_play)
+      val updated = builder.setSmallIcon(android.R.drawable.ic_media_play)
         .setContentTitle(title).setContentText(artist).setContentIntent(open)
         .setOnlyAlertOnce(true).setOngoing(playing).setShowWhen(false)
-        .addAction(icon, if (playing) "Pause" else "Play", button)
-        .setStyle(Notification.MediaStyle().setMediaSession(media.sessionToken).setShowActionsInCompactView(0))
+        .setLargeIcon(cover)
+        .addAction(android.R.drawable.ic_media_previous, "Previous", button("previous"))
+        .addAction(icon, if (playing) "Pause" else "Play", button(action))
+        .addAction(android.R.drawable.ic_media_next, "Next", button("next"))
+        .setStyle(Notification.MediaStyle().setMediaSession(media.sessionToken).setShowActionsInCompactView(0, 1, 2))
         .build()
-      runCatching { notifications.notify(notificationId, notification) }
+      val start = notification == null
+      notification = updated
+      if (start) {
+        val service = Intent(activity, PlaybackService::class.java)
+        runCatching {
+          if (Build.VERSION.SDK_INT >= 26) activity.startForegroundService(service)
+          else activity.startService(service)
+        }.onFailure { notification = null }
+      }
+      runCatching { notifications.notify(playbackId, updated) }
     }
 
     private fun setRate(speed: Float) {
       if (speed == 0f) player.pause()
       else {
+        if (!acquireFocus()) {
+          remotePending = true
+          player.pause()
+          rate = 0f
+          publishState()
+          return
+        }
         resumeRate = speed
         player.playbackParams = player.playbackParams.setSpeed(speed)
         player.start()
@@ -143,6 +270,7 @@ object NativePlayback {
 
     fun remotePlayback(play: Boolean) {
       if (active !== this || !ready || ended || failed) return
+      resumeOnGain = false
       remotePending = true
       setRate(if (play) resumeRate else 0f)
     }
@@ -166,7 +294,13 @@ object NativePlayback {
       if (Build.VERSION.SDK_INT >= 26) {
         notifications.createNotificationChannel(NotificationChannel(channel, "Playback", NotificationManager.IMPORTANCE_LOW))
       }
+      player.setAudioAttributes(attributes)
+      val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+      if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(noisy, filter, Context.RECEIVER_NOT_EXPORTED)
+      else activity.registerReceiver(noisy, filter)
       media.setCallback(object : MediaSession.Callback() {
+        override fun onSkipToNext() { skip = 16 }
+        override fun onSkipToPrevious() { skip = 32 }
         override fun onPlay() = remotePlayback(true)
         override fun onPause() = remotePlayback(false)
         override fun onSeekTo(pos: Long) {
@@ -175,10 +309,7 @@ object NativePlayback {
       }, main)
       player.setOnPreparedListener {
         ready = true
-        media.setMetadata(MediaMetadata.Builder()
-          .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-          .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
-          .putLong(MediaMetadata.METADATA_KEY_DURATION, player.duration.toLong()).build())
+        publishMetadata()
         media.isActive = true
       }
       player.setOnCompletionListener { ended = true }
@@ -217,7 +348,12 @@ object NativePlayback {
         (it.parent as? ViewGroup)?.removeView(it)
       }
       media.release()
-      notifications.cancel(notificationId)
+      runCatching { activity.unregisterReceiver(noisy) }
+      @Suppress("DEPRECATION")
+      if (Build.VERSION.SDK_INT >= 26 && focus != null) audio.abandonAudioFocusRequest(focus)
+      else audio.abandonAudioFocus(focusListener)
+      // Keep the foreground service across a queue transition.
+      main.postDelayed(stopPlayback, 10000)
       player.release()
       surface?.release()
     }
@@ -290,7 +426,9 @@ object NativePlayback {
       // Some Android devices rewind before onCompletion is delivered.
       val position = if (ended && duration > 0) duration else player.currentPosition / 1000.0
       val remote = if (!remotePending) 0.0 else if (rate > 0) 8.0 else 4.0
-      return doubleArrayOf(status + remote, position, duration, buffer.end(position, duration),
+      val command = skip
+      skip = 0
+      return doubleArrayOf(status + remote + command, position, duration, buffer.end(position, duration),
         w.toDouble(), h.toDouble(), picture)
     }
   }

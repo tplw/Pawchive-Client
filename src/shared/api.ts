@@ -413,7 +413,7 @@ export const api = {
     call<void>("unlock_provider_link", { url }),
   playNative: (source: string, position: number, volume: number, speed: number, signal: AbortSignal, onStart: (id: string) => void) =>
     cancellable(signal, requestId => {
-      const result = call<{ reason: "closed" | "ended" | "failed"; failure?: NativeFailure; position: number; duration: number }>(
+      const result = call<{ reason: "closed" | "ended" | "failed"; queueIndex?: number; playing?: boolean; failure?: NativeFailure; position: number; duration: number }>(
         "play_native", { source, position, volume, speed, requestId },
       );
       onStart(requestId);

@@ -534,6 +534,12 @@ export interface MediaCacheUsage {
 export type NativeFailure = "seek" | "frame" | "buffer" | "surface" | "startup";
 
 export interface NativeControls {
+  background?: boolean;
+  autoplay?: boolean;
+  queue?: {
+    index: number;
+    items: Array<Pick<QueueItem, "url" | "localPath" | "offlineOnly" | "title" | "creatorName" | "artwork"> & { progressKey: string }>;
+  };
   title?: string;
   artist?: string;
   togglePicture?: boolean;
@@ -545,6 +551,7 @@ export interface NativeControls {
 }
 
 export interface NativeSnapshot {
+  skip?: number;
   pictureAvailable?: boolean;
   pictureFailed?: boolean;
   remotePlaying?: boolean | null;
