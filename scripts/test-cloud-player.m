@@ -127,7 +127,8 @@ int main(int argc, const char **argv) {
             } else if (CACurrentMediaTime() - began > 40) finish(NULL,0,lastTime,0);
             BOOL jump = seek;
             seek = NO;
-            if (native) pawchive_native_sync("test",paused ? 0 : 1,0,jump?6:-1,0,0,480,270,1,0,sample,NULL);
+            if (native) pawchive_native_sync("test", paused ? 0 : 1, 0, jump ? 6 : -1, 0, 0, 480, 270, 1, 0,
+                                            NULL, NULL, NULL, 0, sample, NULL);
             else [web evaluateJavaScript:jump ? @"v.currentTime=6;null" :
                     [NSString stringWithFormat:@"%@;[v.currentTime,v.ended,!v.seeking && v.readyState>=2,"
                         @"v.error?.code,v.duration,v.buffered.length?v.buffered.end(0):0]",

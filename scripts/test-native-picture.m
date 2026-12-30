@@ -52,7 +52,8 @@ int main(int argc, char **argv) {
         [window orderFront:nil];
         pawchive_native_play("probe", url.absoluteString.UTF8String, 0, 0, 1, finished, NULL);
         [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
-            pawchive_native_sync("probe", requested, 0, -1, 0, 0, 320, 180, 1, toggle, sample, NULL);
+            pawchive_native_sync("probe", requested, 0, -1, 0, 0, 320, 180, 1, toggle,
+                                 NULL, NULL, NULL, 0, sample, NULL);
             toggle = NO;
         }];
         [NSApp run];
