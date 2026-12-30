@@ -8,7 +8,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Swipe down on the expanded mobile player to minimize it while playback continues. Compact and expanded controls now animate between layouts.
+- Swipe down on the expanded mobile player to minimize it while playback continues. Mobile controls stay still during swipes and layout changes.
 
 - Use cover art, previous and next controls on mobile lock screens and control native playback from a Bluetooth headset or car.
 - Continue the queue while locked with Autoplay next enabled. Native playback pauses for interruptions and retries interrupted network streams.
@@ -46,6 +46,9 @@ project follows [Semantic Versioning](https://semver.org/).
 - Adapt image preloading to reading speed, share pending requests and release distant pages. Show fetching progress beside the image name again.
 
 ### Fixed
+
+- Show creator profile pictures in the download picker when artwork caching is enabled.
+- Keep local media visible after clearing download history. Offline library scans the downloads folder and its subfolders every 15 seconds while open, or immediately with Refresh library.
 
 - Show native playback on the iOS and Android lock screens with title, creator, progress, play, pause and seeking.
 

@@ -1418,6 +1418,7 @@ describe("player", () => {
     vi.spyOn(surface, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 800));
     fireEvent.touchStart(surface, { touches: [{ clientX: 184, clientY: 120 }] });
     fireEvent.touchMove(surface, { touches: [{ clientX: 188, clientY: 300 }] });
+    expect(surface.closest<HTMLElement>("[data-player]")!.style.getPropertyValue("--player-drag")).toBe("");
     fireEvent.touchEnd(surface, { changedTouches: [{ clientX: 188, clientY: 300 }] });
     expect(usePlayerStore.getState().expanded).toBe(false);
     expect(usePlayerStore.getState().playing).toBe(true);

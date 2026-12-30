@@ -317,7 +317,7 @@ export const DownloadRow = memo(function DownloadRow({
           )}
           {active && <IconButton label="Pause download" icon={Pause} size="sm"
             disabled={control.isPending || cancel.isPending} onClick={() => control.mutate("pause")} />}
-          {issue ? null : active ? (
+          {issue || record.id.startsWith("local:") ? null : active ? (
             <IconButton
               label="Cancel download"
               icon={X}

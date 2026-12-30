@@ -8,7 +8,8 @@ type Pool = {
 const pools = new Map<HTMLElement | null, Map<string, Pool>>();
 
 function observe(node: Element, margin: string, update: (visible: boolean) => void) {
-  const root = document.getElementById("main-scroll");
+  // Portaled dialogs are outside the main scroller. Observe them against the viewport.
+  const root = node.closest<HTMLElement>("#main-scroll");
   const group = pools.get(root) ?? new Map<string, Pool>();
   pools.set(root, group);
   let pool = group.get(margin);

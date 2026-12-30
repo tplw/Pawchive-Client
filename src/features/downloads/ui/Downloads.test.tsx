@@ -229,6 +229,19 @@ describe("downloads page", () => {
     expect(screen.queryByText("Failed file")).toBeNull();
   });
 
+  it("refreshes folder-only files without offering history deletion", async () => {
+    const file = record({ status: "completed", id: "local:1", url: "local:1", title: "Folder audio", mediaKind: "audio" });
+    vi.mocked(api.listDownloads).mockResolvedValue([]);
+    wrapper(<DownloadsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Offline library" }));
+    await screen.findByText("No downloaded files match.");
+    vi.mocked(api.listDownloads).mockResolvedValue([file]);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh library" }));
+    await screen.findByText("Folder audio");
+    expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Delete file" })).toBeNull();
+  });
+
   it("remembers each offline grouping across remounts and ignores invalid values", async () => {
     localStorage.setItem("pawchive-offline-grouping", "invalid");
     let view = wrapper(<DownloadsPage />);

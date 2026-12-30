@@ -436,24 +436,15 @@ input[type="range"]::-webkit-slider-thumb {
 /* Native video has its own surface below the WebView. Move its controls
    independently so the transparent cutout stays aligned with the decoder. */
 @media (prefers-reduced-motion: no-preference) {
-  [data-player="expanded"]:not([data-native-stage]),
-  [data-player="expanded"][data-native-stage] > :not(:first-child),
-  [data-native-stage] .player-top-close {
+  :root:not([data-platform="ios"], [data-platform="android"]) [data-player="expanded"]:not([data-native-stage]),
+  :root:not([data-platform="ios"], [data-platform="android"]) [data-player="expanded"][data-native-stage] > :not(:first-child),
+  :root:not([data-platform="ios"], [data-platform="android"]) [data-native-stage] .player-top-close {
     animation: player-expand 230ms cubic-bezier(.2,.75,.25,1);
-    translate: 0 var(--player-drag, 0px);
-    transition: translate 180ms ease-out;
   }
 
-  [data-player="compact"]:not([data-native-stage]),
-  [data-player="compact"][data-native-stage] .player-stage + div {
+  :root:not([data-platform="ios"], [data-platform="android"]) [data-player="compact"]:not([data-native-stage]),
+  :root:not([data-platform="ios"], [data-platform="android"]) [data-player="compact"][data-native-stage] .player-stage + div {
     animation: player-minimize 190ms ease-out;
-  }
-
-  [data-player][data-dragging]:not([data-native-stage]),
-  [data-native-stage][data-dragging] > :not(:first-child),
-  [data-native-stage][data-dragging] .player-top-close {
-    animation: none;
-    transition: none;
   }
 }
 

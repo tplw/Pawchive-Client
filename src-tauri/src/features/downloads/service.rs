@@ -184,13 +184,13 @@ impl DownloadService {
         let root = self.state.download_dir();
         let db = Arc::clone(&self.state.db);
         let records = blocking(move || {
-            let mut records = if active_only && !offline {
+            let records = if active_only && !offline {
                 db.active_downloads()?
             } else {
                 db.list_downloads()?
             };
             if offline {
-                records.retain(|row| row.status == "completed");
+                return offline_rows(&db, &root, records);
             }
             inspect_rows(&db, &root, records)
         })
@@ -233,6 +233,29 @@ impl DownloadService {
         tauri_plugin_opener::open_path(dir, None::<&str>)
             .map_err(|e| AppError::Io(format!("could not open downloads folder: {e}")))
     }
+}
+
+fn offline_rows(
+    db: &crate::infra::sqlite::Db,
+    root: &Path,
+    mut records: Vec<DownloadRecord>,
+) -> AppResult<Vec<DownloadRow>> {
+    // Active and interrupted transfers can already have nonempty destination files.
+    let mut tracked = std::collections::HashSet::new();
+    records.retain(|row| {
+        if row.status == "completed" {
+            return true;
+        }
+        tracked.insert(std::path::PathBuf::from(&row.file_path));
+        false
+    });
+    let mut rows = inspect_rows(db, root, records)?;
+    tracked.extend(
+        rows.iter()
+            .map(|row| std::path::PathBuf::from(&row.record.file_path)),
+    );
+    crate::infra::downloads::offline::append_files(root, tracked, &mut rows);
+    Ok(rows)
 }
 
 fn inspect_rows(
@@ -295,6 +318,45 @@ mod tests {
     use super::*;
     use crate::infra::downloads::integrity::stamp;
     use crate::infra::sqlite::Db;
+
+    #[test]
+    fn offline_scans_files_without_history_and_skips_tracked_paths() {
+        let db = Db::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let folder = root.join("Ada/Album");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("clip.MP4");
+        std::fs::write(&path, b"video").unwrap();
+        let record = DownloadRecord {
+            id: "saved".into(),
+            file_path: path.to_str().unwrap().into(),
+            status: "completed".into(),
+            ..Default::default()
+        };
+        let rows = offline_rows(&db, root, vec![record.clone()]).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].record.id, "saved");
+        std::fs::write(root.join("empty.mp3"), []).unwrap();
+        std::fs::write(root.join("tmp.mp4.part"), b"x").unwrap();
+        std::fs::write(root.join("settings.json"), b"x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&path, root.join("link.mp4")).unwrap();
+        let rows = offline_rows(&db, root, vec![]).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].record.media_kind, "video");
+        assert_eq!(rows[0].record.creator_name, "Ada");
+        assert!(!rows[0].needs_verification);
+        std::fs::write(root.join("cover.jpg"), b"image").unwrap();
+        assert_eq!(offline_rows(&db, root, vec![]).unwrap().len(), 2);
+        let partial = DownloadRecord {
+            status: "downloading".into(),
+            ..record
+        };
+        let rows = offline_rows(&db, root, vec![partial]).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].record.file_name, "cover.jpg");
+    }
 
     #[test]
     fn displayed_rows_request_only_needed_checks_and_hide_changed_duplicates() {

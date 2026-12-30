@@ -118,3 +118,24 @@ it("promotes a visible image ahead of pending overscan previews", async () => {
   view.rerender(cards([2, 3, 4, 5, 6]));
   await waitFor(() => expect(api.getCardArtwork).toHaveBeenNthCalledWith(5, url + 6, expect.any(AbortSignal)));
 });
+
+it("loads creator icons in a dialog outside the main scroll area", async () => {
+  vi.stubGlobal("indexedDB", {});
+  vi.stubGlobal("createImageBitmap", vi.fn());
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, {
+    createObjectURL: () => "blob:avatar", revokeObjectURL: vi.fn(),
+  }));
+  vi.spyOn(artworkCache, "readArtwork").mockResolvedValue(new Blob(["icon"]));
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private callback: IntersectionObserverCallback, private options: IntersectionObserverInit) {}
+    observe(target: Element) {
+      const isIntersecting = !this.options.root || this.options.root.contains(target);
+      this.callback([{ target, isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  useAppStore.setState({ settings: { ...settings, cacheMedia: true } });
+  const view = render(<><main id="main-scroll" /><div role="dialog"><CardImage src={url} alt="creator" /></div></>);
+  await waitFor(() => expect(view.getByAltText("creator")).toHaveAttribute("src", "blob:avatar"));
+});

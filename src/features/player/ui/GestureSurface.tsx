@@ -16,12 +16,6 @@ export function GestureSurface({ gestures, onClick, onDismiss }: {
   onClick: () => void;
   onDismiss?: () => void;
 }) {
-  const dragging = useRef<HTMLElement | null>(null);
-  const resetDrag = () => {
-    dragging.current?.style.removeProperty("--player-drag");
-    dragging.current?.removeAttribute("data-dragging");
-    dragging.current = null;
-  };
   const start = useRef<TouchPoint | null>(null);
   const tap = useRef<{ direction: number; timer: number } | null>(null);
   const suppress = useRef(false);
@@ -34,13 +28,11 @@ export function GestureSurface({ gestures, onClick, onDismiss }: {
   useEffect(() => {
     return () => {
       start.current = null;
-      resetDrag();
       clearTap();
       window.clearTimeout(fade.current);
     };
   }, [gestures, onDismiss]);
   const cancel = () => {
-    resetDrag();
     start.current = null;
     clearTap();
     setHint("");
@@ -82,13 +74,6 @@ export function GestureSurface({ gestures, onClick, onDismiss }: {
         if (!onDismiss || dy <= 0 || dy < Math.abs(dx) * 1.4) return cancel();
         clearTap();
         point.distance = dy;
-        if (useAppStore.getState().settings.reduceMotion) return;
-        const root = event.currentTarget.closest<HTMLElement>("[data-player]");
-        if (root) {
-          dragging.current = root;
-          root.dataset.dragging = "true";
-          root.style.setProperty("--player-drag", Math.min(150, dy * 0.66) + "px");
-        }
       }}
       onTouchCancel={cancel}
       onTouchEnd={(event) => {
@@ -100,7 +85,6 @@ export function GestureSurface({ gestures, onClick, onDismiss }: {
           if (end) point.distance = end.clientY - point.y;
           const threshold = Math.max(64, Math.min(125, point.height * 0.18));
           const flick = point.distance >= 48 && event.timeStamp - point.started < 220;
-          resetDrag();
           if (point.distance >= threshold || flick) onDismiss?.();
           return;
         }

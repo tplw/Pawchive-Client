@@ -367,7 +367,12 @@ Changing any shape requires an explicit migration.
   run when file metadata changes. A mismatch disables local playback and
   the existing repair actions remain available. Never delete a duplicate.
 - `list_downloads(offline: true)` returns completed records without remote
-  thumbnail lookups. The offline view groups creator and post identifiers,
+  thumbnail lookups. It also scans the current download root recursively for
+  nonempty audio, video and image files outside tracked paths. These rows
+  have a local: identifier and URL derived from the relative path, use the
+  first folder as the creator name, and have no history or delete action.
+  Offline refreshes on open, focus, manual refresh and every 15 seconds
+  while visible. The offline view groups creator and post identifiers,
   looks up creator details in SQLite and uses local images and video frames.
   The offline viewer navigates within the selected group. With no grouping
   it follows all filtered images in sort order, including rows beyond Show more.

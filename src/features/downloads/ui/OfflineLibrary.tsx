@@ -43,8 +43,8 @@ export function OfflineLibrary({ onClose }: { onClose: () => void }) {
     queryKey: queryKeys.offlineLibrary(), queryFn: () => api.listDownloads(true),
     networkMode: "always",
     refetchOnWindowFocus: "always",
-    refetchInterval: query =>
-      query.state.data?.some(row => row.fileHealth === "disconnected") ? 15_000 : false,
+    refetchOnMount: "always",
+    refetchInterval: 15_000,
   });
   const { entries, matches } = useMemo(() => {
     const query = filter.trim().toLowerCase();
@@ -82,8 +82,10 @@ export function OfflineLibrary({ onClose }: { onClose: () => void }) {
   }
 
   return <section className="mx-auto max-w-5xl space-y-4 pb-10">
-    <div className="flex items-center justify-between gap-3">
-      <h2 className="font-bold">Offline library</h2>
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 className="mr-auto font-bold">Offline library</h2>
+      <Button size="sm" variant="secondary" disabled={downloads.isFetching}
+        onClick={() => void downloads.refetch()}>Refresh library</Button>
       <Button size="sm" variant="secondary" onClick={onClose}>Back to downloads</Button>
     </div>
     <input aria-label="Search offline library" placeholder="Search creators, posts and files…"
@@ -127,7 +129,7 @@ export function OfflineLibrary({ onClose }: { onClose: () => void }) {
           }}>
             <strong>{grouping === "creator" ? name : first.title || first.fileName}</strong>
             <span className="ml-2 text-muted">
-              {grouping === "post" && name + " · "}{first.service} · {files.length} {files.length === 1 ? "file" : "files"}
+              {grouping === "post" && name + " · "}{first.service && first.service + " · "}{files.length} {files.length === 1 ? "file" : "files"}
             </span>
           </summary>
           {open === key && <OfflineGroup files={files} onOpenImage={record => openImage(record, files)} />}

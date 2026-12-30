@@ -8,6 +8,7 @@ pub(crate) use destination::{Destination, InterruptedFile, WAITING};
 mod gate;
 pub(crate) mod integrity;
 pub(crate) use gate::DownloadGate;
+pub(crate) mod offline;
 mod paths;
 mod planner;
 mod resume;
