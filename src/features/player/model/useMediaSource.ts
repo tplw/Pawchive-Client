@@ -236,6 +236,7 @@ export function useMediaSource({
     } else if (!retrying && !item.offlineOnly && prepared) {
       // Queue preparation already checked both disk keys. Metadata probes
       // are eligible only when the backend won't record the stream.
+      if (prepared.cached || !needsMediaResolution(item.url)) cacheStream.current = prepared.url;
       loadSource(prepared.url);
     } else if (retrying || encrypted) {
       // Retry bypasses a potentially broken cache entry. Encrypted sources never use it.

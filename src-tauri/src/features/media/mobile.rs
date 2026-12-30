@@ -1,7 +1,10 @@
 // Mobile WebViews can suspend between two tracks. The native task owns the
 // decoder and keeps polling it until the visible player can take over.
 use super::service::MediaService;
-use crate::infra::native_playback::{self, Controls, NativeQueue, PlaybackResult, Snapshot};
+use crate::infra::archive_links;
+use crate::infra::native_playback::{
+    self, Controls, NativeQueue, PlaybackResult, QueueTrack, Snapshot,
+};
 use crate::shared::error::{AppError, AppResult};
 use crate::shared::models::{now_ts, PlaybackProgress};
 use std::sync::Mutex;
@@ -49,6 +52,8 @@ struct Session {
     speed: f64,
     last_ui: Instant,
     pending_play: Option<bool>,
+    save_data: bool,
+    prepared: Option<(Instant, String)>,
 }
 
 impl Session {
@@ -74,8 +79,15 @@ impl Session {
         if self.detached {
             return;
         }
+        if let Some(save_data) = input.save_data {
+            self.save_data = save_data;
+        }
         if let Some(queue) = input.queue.take().filter(|q| q.index < q.items.len()) {
+            self.prepared = None;
             self.queue = queue;
+        }
+        if !input.autoplay {
+            self.prepared = None;
         }
         if let Some(play) = self.pending_play {
             if (input.rate > 0.) == play {
@@ -122,6 +134,8 @@ impl MediaService {
             speed,
             last_ui: Instant::now(),
             pending_play: None,
+            save_data: false,
+            prepared: None,
         };
         let mut url = source.to_owned();
         let mut retries = 0;
@@ -217,23 +231,62 @@ impl MediaService {
             session.controls.artist = Some(track.creator_name.clone());
             session.controls.seek = None;
             session.controls.toggle_picture = false;
-            url = match &track.local_path {
-                Some(path) => match self.local_url(path.clone()).await {
-                    Ok(local) => local,
-                    Err(_) if !track.offline_only => track.url.clone(),
-                    Err(_) => return Ok(session.handoff(false)),
-                },
-                None if track.offline_only => return Ok(session.handoff(false)),
-                None if self.state.settings().cache_media && retries == 0 => {
-                    crate::infra::media_cache::cached_url(&self.state, &track.url)
-                        .await
-                        .ok()
-                        .flatten()
-                        .unwrap_or_else(|| track.url.clone())
+            session.controls.next_audio = None;
+            let prepared = session.prepared.take().filter(|(at, url)| {
+                direction == 1
+                    && at.elapsed() < Duration::from_secs(25)
+                    && self.state.media_server.owns_url(url)
+            });
+            url = if let Some((_, warmed)) = prepared {
+                warmed
+            } else {
+                match self.queue_source(track, retries > 0).await {
+                    Ok(source) => source,
+                    Err(_) if session.detached => return Ok(session.handoff(false)),
+                    Err(error) => return Err(error),
                 }
-                None => track.url.clone(),
             };
         }
+    }
+
+    async fn queue_source(&self, track: &QueueTrack, refresh: bool) -> AppResult<String> {
+        if let Some(path) = &track.local_path {
+            match self.local_url(path.clone()).await {
+                Ok(local) => return Ok(local),
+                Err(error) if track.offline_only => return Err(error),
+                Err(_) => {}
+            }
+        }
+        if track.offline_only {
+            return Err(AppError::NotFound);
+        }
+        let cache = self.state.settings().cache_media;
+        if cache && !refresh {
+            if let Ok(Some(url)) =
+                crate::infra::media_cache::cached_url(&self.state, &track.url).await
+            {
+                return Ok(url);
+            }
+        }
+        let reference = archive_links::reference(&track.url);
+        let source = if archive_links::is_reference(&reference) && !track.post_id.is_empty() {
+            let origin = archive_links::Origin {
+                service: track.service.clone(),
+                creator: track.creator_id.clone(),
+                post: track.post_id.clone(),
+                kind: track.media_kind.clone(),
+            };
+            archive_links::renew(&self.state, &reference, &origin, true, None)
+                .await?
+                .url
+        } else {
+            track.url.clone()
+        };
+        // HLS needs the playlist registration held by play_one.
+        if url::Url::parse(&source).is_ok_and(|url| url.path().ends_with(".m3u8")) {
+            return Ok(source);
+        }
+        Ok(self.resolve(&source, refresh, cache && !refresh).await?.url)
     }
 
     async fn drive(
@@ -252,11 +305,18 @@ impl MediaService {
         );
         tokio::pin!(play);
         let mut configured = false;
+        let mut preparing = tokio::task::JoinSet::<AppResult<String>>::new();
+        let mut attempted = false;
         let mut artwork = None;
         let mut artwork_requested = false;
         loop {
-            let interval = if !configured {
+            let remaining = (session.duration - session.position) / session.speed.max(0.25);
+            let interval = if !configured && session.detached {
+                10
+            } else if !configured {
                 100
+            } else if session.controls.rate > 0. && remaining > 0. && remaining < 0.8 {
+                50
             } else if session.detached {
                 500
             } else {
@@ -264,6 +324,15 @@ impl MediaService {
             };
             let request = tokio::select! {
                 result = &mut play => return result.map(Exit::Done),
+                Some(result) = preparing.join_next(), if !preparing.is_empty() => {
+                    if let Ok(Ok(url)) = result {
+                        if session.controls.autoplay && self.state.media_server.owns_url(&url) {
+                            session.prepared = Some((Instant::now(), url.clone()));
+                            session.controls.next_audio = Some(url);
+                        }
+                    }
+                    None
+                }
                 input = rx.recv() => Some(input.ok_or_else(|| AppError::Playback("Native queue replaced".into()))?),
                 _ = tokio::time::sleep(Duration::from_millis(interval)) => None,
             };
@@ -271,6 +340,10 @@ impl MediaService {
             if let Some((input, tx)) = request {
                 if session.detached && !input.background {
                     return Ok(Exit::Handoff);
+                }
+                if !session.detached && (input.queue.is_some() || !input.autoplay) {
+                    preparing = tokio::task::JoinSet::new();
+                    attempted = false;
                 }
                 session.accept(input);
                 if !session.detached {
@@ -321,7 +394,8 @@ impl MediaService {
             configured = true;
             session.controls.seek = None;
             session.controls.toggle_picture = false;
-            session.controls.artwork.clear();
+            session.controls.artwork = Vec::new();
+            session.controls.next_audio = None;
             if let Some(playing) = snapshot.remote_playing {
                 session.pending_play = Some(playing);
                 session.controls.rate = if playing { session.speed } else { 0. };
@@ -330,6 +404,41 @@ impl MediaService {
             if !snapshot.waiting {
                 session.position = snapshot.position;
                 session.duration = snapshot.duration;
+            }
+            // While WebKit sleeps the frontend cannot prepare the next track.
+            // Start one bounded job and cancel it when this session changes.
+            let left = (session.duration - session.position) / session.speed.max(0.25);
+            if !attempted
+                && session.background()
+                && session.controls.autoplay
+                && session.controls.rate > 0.
+                && !snapshot.waiting
+                && left > 0.
+                && left <= 15.
+            {
+                if let Some(track) = session
+                    .queue
+                    .items
+                    .get(session.queue.index + 1)
+                    .filter(|t| {
+                        t.media_kind == "audio" && (!session.save_data || t.local_path.is_some())
+                    })
+                {
+                    attempted = true;
+                    let mut next = track.clone();
+                    // A missing download must not start a speculative network
+                    // request while the user has data saving enabled.
+                    next.offline_only |= session.save_data;
+                    let service = MediaService::new(self.state.clone());
+                    preparing.spawn(async move {
+                        tokio::time::timeout(
+                            Duration::from_secs(12),
+                            service.queue_source(&next, false),
+                        )
+                        .await
+                        .map_err(|_| AppError::Timeout)?
+                    });
+                }
             }
             if snapshot.skip != 0 && !session.queue.items.is_empty() {
                 let index = session.queue.index;

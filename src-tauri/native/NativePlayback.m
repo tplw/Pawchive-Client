@@ -100,6 +100,25 @@ static WKWebView *appWebView(void) {
 @end
 
 static PawchivePlayback *current;
+static AVPlayer *standby;
+
+// A single silent, paused decoder can be adopted by the next request.
+// Standby never owns audio focus, remote commands or the visible surface.
+void pawchive_prepare_audio(const char *identifier, const char *source) {
+    NSString *key = [NSString stringWithUTF8String:identifier];
+    NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:source]];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!url || ![current.identifier isEqualToString:key]) return;
+        AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+        item.preferredForwardBufferDuration = 4;
+        standby = [AVPlayer playerWithPlayerItem:item];
+        standby.muted = YES;
+        __weak AVPlayer *pending = standby;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (pending == standby) standby = nil;
+        });
+    });
+}
 
 #if TARGET_OS_IPHONE
 // Keep Rust runnable while the next provider resolves after audio stops.
@@ -458,6 +477,7 @@ static void beginTransition(void) {
     if (session.speed > 0) beginTransition();
 #endif
     current = nil;
+    if (reason != 1) standby = nil;
     if (reason == 0) [session confirmPausedPosition];
     double time = CMTimeGetSeconds(session.player.currentTime);
     double duration = CMTimeGetSeconds(session.player.currentItem.duration);
@@ -559,6 +579,7 @@ void pawchive_native_sync(const char *identifier, double requestedRate, double v
         if (seek >= 0) session.publishedAt = 0;
 #endif
         BOOL changed = !session.configured || session.speed != (float)rate;
+        BOOL firstLayout = !session.configured;
         session.configured = YES;
         if (changed || seek >= 0) {
             session.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
@@ -581,7 +602,9 @@ void pawchive_native_sync(const char *identifier, double requestedRate, double v
             session.position = seek;
             if (session.started) [session seekWithRecovery:NO];
         }
-        if (changed) [session applyRate];
+        if (firstLayout && !session.video && item.status == AVPlayerItemStatusReadyToPlay) {
+            [session tick];
+        } else if (changed) [session applyRate];
         double time = CMTimeGetSeconds(player.currentTime);
         if (!session.started || session.seeking || !isfinite(time)) time = session.position;
         double duration = CMTimeGetSeconds(item.duration);
@@ -655,10 +678,17 @@ void pawchive_native_play(const char *identifier, const char *source, double pos
         [NSNotificationCenter.defaultCenter addObserver:session selector:@selector(routeChanged:)
             name:AVAudioSessionRouteChangeNotification object:audio];
 #endif
-        AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+        AVURLAsset *preparedAsset = (AVURLAsset *)standby.currentItem.asset;
+        if ([preparedAsset.URL isEqual:url] && standby.currentItem.status == AVPlayerItemStatusReadyToPlay) {
+            session.player = standby;
+            session.player.muted = NO;
+        } else {
+            session.player = [AVPlayer playerWithURL:url];
+        }
+        standby = nil;
+        AVPlayerItem *item = session.player.currentItem;
         session.deliveryRate = speed;
         item.preferredForwardBufferDuration = 12;
-        session.player = [AVPlayer playerWithPlayerItem:item];
         session.player.volume = volume;
 #if TARGET_OS_IPHONE
         session.player.audiovisualBackgroundPlaybackPolicy = AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible;

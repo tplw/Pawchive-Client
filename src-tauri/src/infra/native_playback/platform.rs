@@ -129,6 +129,7 @@ pub(crate) async fn play(
             c.title,
             c.artist,
             c.artwork,
+            c.next_audio,
         );
         #[cfg(not(target_os = "android"))]
         let update = driver::update(session.0, initial.take(), args);

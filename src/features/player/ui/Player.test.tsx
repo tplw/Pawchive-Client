@@ -921,6 +921,58 @@ describe("player", () => {
     }
   });
 
+  it("stages the next native audio decoder when local playback has no buffer estimate", async () => {
+    device.native = true;
+    device.mobile = true;
+    const song = { ...item, mediaKind: "audio" as const };
+    const next = { ...localItem, mediaKind: "audio" as const, offlineOnly: true };
+    usePlayerStore.setState({ queue: [song, next], currentId: song.id });
+    useAppStore.setState({ settings: { ...useAppStore.getState().settings, playbackEngine: "native", autoplayNext: true } });
+    const url = "http://127.0.0.1:1/media/ready";
+    vi.mocked(api.localMediaUrl).mockResolvedValue(url);
+    vi.mocked(api.playNative).mockImplementationOnce((_url, _time, _vol, _rate, _signal, start) => {
+      start("staging");
+      return new Promise(() => {});
+    });
+    vi.mocked(api.syncNative).mockResolvedValue({ waiting: false, position: 45, duration: 60, buffered: 45, aspect: 0 });
+    const view = render(<Player />);
+    try {
+      await waitFor(() => expect(api.syncNative).toHaveBeenCalledWith("staging", expect.objectContaining({ nextAudio: url })));
+      expect(api.playNative).toHaveBeenCalledTimes(1);
+      expect(usePlayerStore.getState().currentId).toBe(song.id);
+    } finally {
+      view.unmount();
+      vi.mocked(api.localMediaUrl).mockReset();
+    }
+  });
+
+  it("prepares the next downloaded track before the current one finishes", async () => {
+    const settings = useAppStore.getState().settings;
+    useAppStore.setState({ settings: { ...settings, autoplayNext: true } });
+    usePlayerStore.setState({ queue: [item, { ...localItem, offlineOnly: true }] });
+    vi.mocked(api.localMediaUrl).mockResolvedValue("http://127.0.0.1:1234/media/next-local");
+    const view = render(<Player />);
+    try {
+      const video = document.querySelector("video")!;
+      await waitFor(() => expect(video.src).toBe(item.url));
+      Object.defineProperties(video, {
+        duration: { value: 60 }, paused: { value: false, configurable: true },
+        buffered: { value: { length: 1, start: () => 0, end: () => 60 } },
+      });
+      video.currentTime = 53;
+      fireEvent.timeUpdate(video);
+      expect(api.localMediaUrl).toHaveBeenCalledWith(localItem.localPath);
+      expect(video.src).toBe(item.url);
+      act(() => usePlayerStore.getState().next(true));
+      await waitFor(() => expect(video.src).toContain("/next-local"));
+      expect(api.resolveMedia).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      vi.mocked(api.localMediaUrl).mockReset();
+      useAppStore.setState({ settings });
+    }
+  });
+
   it("warms the next provider only with enough contiguous playback ahead", async () => {
     const settings = useAppStore.getState().settings;
     useAppStore.setState({ settings: { ...settings, autoplayNext: true } });
@@ -1354,6 +1406,23 @@ describe("player", () => {
     expect(video).not.toBeNull();
     fireEvent.click(video);
     expect(usePlayerStore.getState().expanded).toBe(true);
+  });
+
+  it.each(["video", "audio"] as const)("minimizes mobile %s with a downward swipe and keeps the decoder", async mediaKind => {
+    device.mobile = true;
+    usePlayerStore.setState({ expanded: true, queue: [{ ...item, mediaKind }] });
+    render(<Player />);
+    const video = document.querySelector("video")!;
+    await waitFor(() => expect(video.src).toBe(item.url));
+    const surface = screen.getByLabelText("Toggle player controls");
+    vi.spyOn(surface, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 800));
+    fireEvent.touchStart(surface, { touches: [{ clientX: 184, clientY: 120 }] });
+    fireEvent.touchMove(surface, { touches: [{ clientX: 188, clientY: 300 }] });
+    fireEvent.touchEnd(surface, { changedTouches: [{ clientX: 188, clientY: 300 }] });
+    expect(usePlayerStore.getState().expanded).toBe(false);
+    expect(usePlayerStore.getState().playing).toBe(true);
+    expect(document.querySelector("video")).toBe(video);
+    expect(video.src).toBe(item.url);
   });
 
   it("locks mobile gestures and controls without stopping playback", async () => {

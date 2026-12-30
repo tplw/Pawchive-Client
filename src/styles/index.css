@@ -423,6 +423,40 @@ input[type="range"]::-webkit-slider-thumb {
   background: rgb(255 255 255 / 0.85);
 }
 
+@keyframes player-expand {
+  from { opacity: 0.4; translate: 0 8vh; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes player-minimize {
+  from { opacity: 0.55; translate: 0 -18px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+/* Native video has its own surface below the WebView. Move its controls
+   independently so the transparent cutout stays aligned with the decoder. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-player="expanded"]:not([data-native-stage]),
+  [data-player="expanded"][data-native-stage] > :not(:first-child),
+  [data-native-stage] .player-top-close {
+    animation: player-expand 230ms cubic-bezier(.2,.75,.25,1);
+    translate: 0 var(--player-drag, 0px);
+    transition: translate 180ms ease-out;
+  }
+
+  [data-player="compact"]:not([data-native-stage]),
+  [data-player="compact"][data-native-stage] .player-stage + div {
+    animation: player-minimize 190ms ease-out;
+  }
+
+  [data-player][data-dragging]:not([data-native-stage]),
+  [data-native-stage][data-dragging] > :not(:first-child),
+  [data-native-stage][data-dragging] .player-top-close {
+    animation: none;
+    transition: none;
+  }
+}
+
 .player-bar {
   min-height: 76px;
   background: rgb(var(--surface) / 0.98);

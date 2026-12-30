@@ -227,6 +227,14 @@ impl MediaService {
         request_id: &str,
         controls: crate::infra::native_playback::Controls,
     ) -> AppResult<Option<crate::infra::native_playback::Snapshot>> {
+        #[cfg(any(mobile, target_vendor = "apple"))]
+        let controls = {
+            let mut controls = controls;
+            controls.next_audio = controls
+                .next_audio
+                .filter(|url| self.state.media_server.owns_url(url));
+            controls
+        };
         #[cfg(mobile)]
         return super::mobile::sync(request_id, controls).await;
         #[cfg(not(mobile))]

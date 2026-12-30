@@ -206,7 +206,11 @@ export function Player() {
     const index = queue.findIndex(entry => entry.id === itemId);
     return index >= 0 ? queue[index+1] : undefined;
   }, [queue,itemId]);
-  useNextMetadata(videoRef.current, source, following, settings.autoplayNext && playing && (!useNative || !nativePlayback.waiting), useNative, settings.cacheMedia);
+  useNextMetadata(
+    videoRef.current, source, following,
+    settings.autoplayNext && playing && (!useNative || !nativePlayback.waiting),
+    useNative, settings.cacheMedia, nativePlayback.prepareAudio,
+  );
   useMediaLease(source ?? codecFailure?.url ?? null);
   const playVlc = useVlc(
     codecFailure?.url ?? null, item, settings.showVlcButton, () => dismissVlc(codecFailure),
@@ -653,9 +657,10 @@ export function Player() {
   return (
     <div
       data-player={expanded ? "expanded" : "compact"}
+      data-native-stage={useNative && !isAudio ? "true" : undefined}
       className={
         expanded
-          ? "fixed inset-0 z-[80] bg-[#0d0f10] text-white animate-fade-in"
+          ? "fixed inset-0 z-[80] bg-[#0d0f10] text-white"
           : "player-bar relative z-40 flex shrink-0 items-center gap-3 border-t border-line/70 bg-surface px-4 py-2.5"
       }
     >
@@ -678,7 +683,14 @@ export function Player() {
 
         {expanded ? (
           <>
-            {!locked && <GestureSurface key={item.id} gestures={isMobile && !isAudio && !showQueue} onClick={onVideoClick} />}
+            {!locked && (
+              <GestureSurface
+                key={item.id}
+                gestures={isMobile && !isAudio && !showQueue}
+                onDismiss={isMobile && !showQueue ? collapse : undefined}
+                onClick={onVideoClick}
+              />
+            )}
             {isMobile && !isAudio && (controlsVisible || locked) && (
               <IconButton
                 label={locked ? "Unlock controls" : "Lock controls"}

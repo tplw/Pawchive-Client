@@ -84,6 +84,7 @@ export function useStreamHealth(options: Options) {
     let rate: number | undefined;
     let position = usePlayerStore.getState().currentTime;
     let advanced = Date.now();
+    let lastDelivery = advanced;
     let lowReported = 0;
     const refresh = () => {
       if (!active || usePlayerStore.getState().currentId !== id) return;
@@ -129,6 +130,13 @@ export function useStreamHealth(options: Options) {
       const stalled = state.playing && idle >= 2000;
       // A network outage must not spend either the retry or the watchdog.
       if (connection && navigator.onLine === false && !blocked()) return;
+      // Give the range reader a chance to renew a rejected request. Only
+      // replace the registration if playback and byte delivery both stopped.
+      if (connection && stalled && idle >= 3000 && now - lastDelivery >= 2000 && [401, 403, 410].includes(issue) &&
+          !connection.pending && !recovery.current.attempted && !element?.seeking) {
+        reconnect();
+        return;
+      }
       // WebKitGTK can stall at HAVE_CURRENT_DATA even after the entire
       // MP4 has arrived. Restart decoding once without dropping the source
       // or changing the deadline for the normal network recovery.
@@ -164,6 +172,7 @@ export function useStreamHealth(options: Options) {
           .then((result) => {
             if (!active || !result) return;
             const [bytes, status] = result;
+            if (sample && bytes > sample.bytes) lastDelivery = now;
             issue = status;
             if (sample && now > sample.at)
               rate = (Math.max(0, bytes - sample.bytes) * 8) / (now - sample.at) / 1000;

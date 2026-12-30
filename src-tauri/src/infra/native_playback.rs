@@ -19,6 +19,14 @@ pub(crate) struct PlaybackResult {
 #[derive(serde::Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct QueueTrack {
+    #[serde(default)]
+    pub service: String,
+    #[serde(default)]
+    pub creator_id: String,
+    #[serde(default)]
+    pub post_id: String,
+    #[serde(default)]
+    pub media_kind: String,
     pub title: String,
     pub creator_name: String,
     pub artwork: Option<String>,
@@ -38,6 +46,12 @@ pub(crate) struct NativeQueue {
 
 #[derive(serde::Deserialize, Clone, Default)]
 pub(crate) struct Controls {
+    #[cfg(any(mobile, target_vendor = "apple"))]
+    #[serde(rename = "nextAudio")]
+    pub next_audio: Option<String>,
+    #[cfg(mobile)]
+    #[serde(rename = "saveData")]
+    pub save_data: Option<bool>,
     #[cfg(mobile)]
     pub queue: Option<NativeQueue>,
     #[cfg(mobile)]

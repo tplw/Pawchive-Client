@@ -50,6 +50,35 @@ class PlaybackService : Service() {
 object NativePlayback {
   private val main = Handler(Looper.getMainLooper())
   private var active: Session? = null
+  private class Standby(val url: String) {
+    val player = MediaPlayer()
+    var ready = false
+  }
+  private var standby: Standby? = null
+
+  private fun discardStandby() {
+    standby?.player?.release()
+    standby = null
+  }
+
+  private fun prepareAudio(url: String) {
+    if (standby?.url == url) return
+    discardStandby()
+    val pending = Standby(url)
+    standby = pending
+    try {
+      pending.player.setOnPreparedListener { pending.ready = true }
+      pending.player.setOnErrorListener { _, _, _ ->
+        if (standby === pending) discardStandby()
+        true
+      }
+      pending.player.setDataSource(url)
+      pending.player.prepareAsync()
+      main.postDelayed({ if (standby === pending) discardStandby() }, 25000)
+    } catch (_: Exception) {
+      discardStandby()
+    }
+  }
   private var host = WeakReference<MainActivity>(null)
   var notification: Notification? = null
     private set
@@ -68,6 +97,7 @@ object NativePlayback {
   fun destroy(activity: MainActivity) {
     if (active?.activity === activity) close()
     if (host.get() === activity) {
+      discardStandby()
       main.removeCallbacks(stopPlayback)
       stopPlayback.run()
       host.clear()
@@ -94,7 +124,7 @@ object NativePlayback {
     }
   }
 
-  @JvmStatic fun update(id: Long, url: String, args: DoubleArray, title: String, artist: String, artwork: ByteArray): DoubleArray {
+  @JvmStatic fun update(id: Long, url: String, args: DoubleArray, title: String, artist: String, artwork: ByteArray, nextAudio: String): DoubleArray {
     val failure = doubleArrayOf(-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     val task = FutureTask {
       try {
@@ -110,11 +140,14 @@ object NativePlayback {
           val activity = MainActivity.current ?: host.get() ?: return@FutureTask failure
           host = WeakReference(activity)
           main.removeCallbacks(stopPlayback)
-          val session = Session(id, activity, title.ifBlank { "Pawchive" }, artist)
+          val prepared = standby?.takeIf { it.url == url && it.ready && args[5] == 0.0 }
+          if (prepared != null) standby = null else discardStandby()
+          val session = Session(id, activity, title.ifBlank { "Pawchive" }, artist, prepared?.player)
           active = session
           session.start(url, args[5] > 0)
         }
         val session = active?.takeIf { it.id == id } ?: return@FutureTask failure
+        if (nextAudio.isNotEmpty()) prepareAudio(nextAudio)
         if (artwork.isNotEmpty()) session.loadArtwork(artwork)
         session.sync(args)
       } catch (_: Exception) {
@@ -126,11 +159,11 @@ object NativePlayback {
     return try { task.get(4, TimeUnit.SECONDS) } catch (_: Exception) { failure }
   }
 
-  private class Session(val id: Long, val activity: MainActivity, val title: String, val artist: String) : TextureView.SurfaceTextureListener {
-    private val player = MediaPlayer()
+  private class Session(val id: Long, val activity: MainActivity, val title: String, val artist: String, prepared: MediaPlayer?) : TextureView.SurfaceTextureListener {
+    private val player = prepared ?: MediaPlayer()
     private var view: TextureView? = null
     private var surface: Surface? = null
-    private var ready = false
+    private var ready = prepared != null
     private var rendering = false
     private var ended = false
     private var failed = false
@@ -294,7 +327,7 @@ object NativePlayback {
       if (Build.VERSION.SDK_INT >= 26) {
         notifications.createNotificationChannel(NotificationChannel(channel, "Playback", NotificationManager.IMPORTANCE_LOW))
       }
-      player.setAudioAttributes(attributes)
+      if (!ready) player.setAudioAttributes(attributes)
       val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
       if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(noisy, filter, Context.RECEIVER_NOT_EXPORTED)
       else activity.registerReceiver(noisy, filter)
@@ -308,9 +341,12 @@ object NativePlayback {
         }
       }, main)
       player.setOnPreparedListener {
-        ready = true
-        publishMetadata()
-        media.isActive = true
+        if (active === this && !failed) {
+          ready = true
+          publishMetadata()
+          media.isActive = true
+          if (view == null) runCatching { playback(bounds, 0, 0, 0.0) }.onFailure { failed = true }
+        }
       }
       player.setOnCompletionListener { ended = true }
       player.setOnErrorListener { _, _, _ -> failed = true; true }
@@ -325,8 +361,13 @@ object NativePlayback {
         if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) rendering = true
         false
       }
-      player.setDataSource(url)
-      player.prepareAsync()
+      if (ready) {
+        publishMetadata()
+        media.isActive = true
+      } else {
+        player.setDataSource(url)
+        player.prepareAsync()
+      }
     }
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, w: Int, h: Int) {

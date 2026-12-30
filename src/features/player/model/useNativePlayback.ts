@@ -75,6 +75,11 @@ export function useNativePlayback({
   const [waiting, setWaiting] = useState(false);
   const [track, setTrack] = useState<TrackInfo>({});
   const [pictureAvailable, setPictureAvailable] = useState(false);
+  const nextAudio = useRef<string | undefined>(undefined);
+  const prepareAudio = useCallback((url: string) => {
+    nextAudio.current = url;
+    refresh.current();
+  }, []);
   const pictureRequest = useRef(false);
   const togglePicture = useCallback(() => {
     pictureRequest.current = true;
@@ -87,6 +92,7 @@ export function useNativePlayback({
   useEffect(() => { refresh.current(); }, [expanded, diagnostics]);
 
   useEffect(() => {
+    nextAudio.current = undefined;
     setAspect(0);
     setTrack({});
     setPictureAvailable(false);
@@ -151,7 +157,8 @@ export function useNativePlayback({
         return;
       }
       const signed = isSignedMedia(source);
-      const loopback = engine === "native" && player.playing && source.startsWith("http://127.0.0.1:");
+      const loopback = (engine === "native" || connection) && player.playing &&
+        source.startsWith("http://127.0.0.1:");
       if ((signed || loopback) && !refreshed.current && recover.current &&
           (!cause || cause === "buffer" || cause === "startup" || (signed && cause === "seek"))) {
         refreshed.current = true;
@@ -180,13 +187,17 @@ export function useNativePlayback({
         if (!audio && (!rect[2] || !rect[3])) return;
         const togglePicture = pictureRequest.current;
         pictureRequest.current = false;
+        const prepared = nextAudio.current;
         const snapshot = await api.syncNative(id, {
+          ...(prepared && { nextAudio: prepared }),
           ...(isMobile && { background: document.hidden, autoplay: useAppStore.getState().settings.autoplayNext }),
           ...(item && sentQueue !== player.queue && {
             title: item.title || item.fileName, artist: item.creatorName,
+            saveData: (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData,
             queue: {
               index: player.queue.findIndex(entry => entry.id === itemId),
               items: player.queue.map(entry => ({
+                service: entry.service, creatorId: entry.creatorId, postId: entry.postId, mediaKind: entry.mediaKind,
                 url: entry.url, localPath: entry.localPath, offlineOnly: entry.offlineOnly,
                 title: entry.title || entry.fileName, creatorName: entry.creatorName,
                 artwork: entry.offlineOnly ? null : entry.artwork, progressKey: playbackProgressKey(entry),
@@ -208,6 +219,7 @@ export function useNativePlayback({
           registrationDelay = Math.min(250, registrationDelay * 3);
           return;
         }
+        if (nextAudio.current === prepared) nextAudio.current = undefined;
         sentQueue = player.queue;
         if (snapshot.skip) {
           const index = player.queue.findIndex(entry => entry.id === itemId);
@@ -375,7 +387,7 @@ export function useNativePlayback({
   }, [audio, recover, connection, engine, failed, itemId, native, pendingSeek, progressKeys, resumeRef, source, videoRef]);
 
   return {
-    native, waiting, aspect, track, retry,
+    prepareAudio, native, waiting, aspect, track, retry,
     togglePicture: pictureAvailable ? togglePicture : undefined,
     error: native && failed ? "The native player could not play this item." : null,
     frameFallback: engine === "automatic" && failed && failure?.cause === "frame",

@@ -45,6 +45,25 @@ describe("stream recovery", () => {
     vi.useRealTimers();
   });
 
+  it.each([401, 403, 410])("refreshes a stalled expired stream once on HTTP %i", async code => {
+    vi.mocked(api.streamStats).mockResolvedValue([1234, code]);
+    const view = mount(true);
+    await advance(4000);
+    expect(view.retry).toHaveBeenCalledOnce();
+    await advance(8000);
+    expect(view.retry).toHaveBeenCalledOnce();
+  });
+
+  it("does not replace a stream that is still advancing after a rejected range", async () => {
+    vi.mocked(api.streamStats).mockResolvedValue([1234, 403]);
+    const view = mount(true);
+    for (let second = 1; second <= 6; second++) {
+      view.video.current.currentTime = second;
+      await advance(1000);
+    }
+    expect(view.retry).not.toHaveBeenCalled();
+  });
+
   it("restarts a frozen Linux decoder once without dropping the buffered file", async () => {
     const view = mount();
     const video = view.video.current;

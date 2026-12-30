@@ -8,6 +8,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Swipe down on the expanded mobile player to minimize it while playback continues. Compact and expanded controls now animate between layouts.
+
 - Use cover art, previous and next controls on mobile lock screens and control native playback from a Bluetooth headset or car.
 - Continue the queue while locked with Autoplay next enabled. Native playback pauses for interruptions and retries interrupted network streams.
 
@@ -22,6 +24,8 @@ project follows [Semantic Versioning](https://semver.org/).
 - Check downloads for missing, incomplete, changed or duplicate files. Reconnect a drive, locate a file or download a fresh copy while keeping the damaged original.
 
 ### Changed
+
+- Prepare the next audio track and refresh expired provider streams automatically at the last confirmed playback position.
 
 - Simplify Settings by removing the playback troubleshooting report and disk usage panels.
 - Preview edge swipes before releasing, see loading placeholders sized for the results, and get clearer network errors.

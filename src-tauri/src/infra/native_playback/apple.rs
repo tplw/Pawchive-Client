@@ -28,6 +28,7 @@ extern "C" {
         reply: extern "C" fn(*mut c_void, i32, f64, f64, f64, f64, f64, f64, f64, u32),
         context: *mut c_void,
     );
+    fn pawchive_prepare_audio(id: *const c_char, source: *const c_char);
     fn pawchive_native_stop(id: *const c_char);
 }
 
@@ -157,6 +158,10 @@ pub(crate) async fn sync(id: &str, controls: Controls) -> AppResult<Option<Snaps
     let artwork = controls.artwork.as_slice();
     #[cfg(not(target_os = "ios"))]
     let artwork: &[u8] = &[];
+    if let Some(url) = controls.next_audio.and_then(|s| CString::new(s).ok()) {
+        // SAFETY: both strings are copied before dispatch to the main queue.
+        unsafe { pawchive_prepare_audio(id.as_ptr(), url.as_ptr()) };
+    }
     // SAFETY: the bridge copies the strings synchronously and owns the reply.
     unsafe {
         pawchive_native_sync(

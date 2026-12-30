@@ -2,7 +2,8 @@ import type { ResolvedMedia } from "../../../shared/types";
 
 // A registration is single-use. Keep the next queue item separate so
 // browsing a large post cannot evict an already primed stream.
-type Entry = { media: ResolvedMedia; created: number };
+type PreparedMedia = ResolvedMedia & { cached?: boolean };
+type Entry = { media: PreparedMedia; created: number };
 const probes = new Map<string, Entry>();
 let next: (Entry & { url: string; cache: boolean }) | undefined;
 
@@ -12,7 +13,7 @@ export function rememberProbe(url: string, media: ResolvedMedia) {
   if (probes.size > 12) probes.delete(probes.keys().next().value!);
 }
 
-export function prepareNext(url: string, media: ResolvedMedia, cache: boolean) {
+export function prepareNext(url: string, media: PreparedMedia, cache: boolean) {
   next = { url, media, cache, created: Date.now() };
 }
 

@@ -10,6 +10,7 @@ fn call(
     title: &str,
     artist: &str,
     artwork: &[u8],
+    next_audio: &str,
 ) -> Option<[f64; 7]> {
     let context = ndk_context::android_context();
     // SAFETY: Android owns the VM and the global application context.
@@ -37,13 +38,14 @@ fn call(
     let title = env.new_string(title).ok()?;
     let artist = env.new_string(artist).ok()?;
     let artwork = env.byte_array_from_slice(artwork).ok()?;
+    let next_audio = env.new_string(next_audio).ok()?;
     let params = env.new_double_array(9).ok()?;
     env.set_double_array_region(&params, 0, &args).ok()?;
     let output = env
         .call_static_method(
             class,
             "update",
-            "(JLjava/lang/String;[DLjava/lang/String;Ljava/lang/String;[B)[D",
+            "(JLjava/lang/String;[DLjava/lang/String;Ljava/lang/String;[BLjava/lang/String;)[D",
             &[
                 JValue::Long(id as i64),
                 JValue::Object(&url),
@@ -51,6 +53,7 @@ fn call(
                 JValue::Object(&title),
                 JValue::Object(&artist),
                 JValue::Object(&artwork),
+                JValue::Object(&next_audio),
             ],
         )
         .ok()?
@@ -69,6 +72,7 @@ pub(super) async fn update(
     title: Option<String>,
     artist: Option<String>,
     artwork: Vec<u8>,
+    next_audio: Option<String>,
 ) -> Option<[f64; 7]> {
     tokio::task::spawn_blocking(move || {
         call(
@@ -78,6 +82,7 @@ pub(super) async fn update(
             title.as_deref().unwrap_or(""),
             artist.as_deref().unwrap_or(""),
             &artwork,
+            next_audio.as_deref().unwrap_or(""),
         )
     })
     .await
@@ -85,5 +90,5 @@ pub(super) async fn update(
     .flatten()
 }
 pub(super) fn stop(id: u64) {
-    tauri::async_runtime::spawn_blocking(move || call(id, "stop", [0.; 9], "", "", &[]));
+    tauri::async_runtime::spawn_blocking(move || call(id, "stop", [0.; 9], "", "", &[], ""));
 }

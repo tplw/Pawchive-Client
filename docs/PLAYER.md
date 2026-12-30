@@ -101,12 +101,16 @@ A fully buffered, paused desktop session stops polling for position. Background
 playback polls once per second after startup, except during a seek or
 picture-in-picture. Controls and visibility changes still sync immediately.
 
-With autoplay enabled, both players can prepare the next cloud item in
-the last 20 seconds. WebView looks up the next file size with five seconds
+With autoplay enabled, both players can prepare the next download or
+remote stream in the last 20 seconds. WebView looks up the next file size with five seconds
 of continuous playback ahead and only primes the next stream once the
 current video has buffered to the end. Native can prime at five seconds of
-headroom. Data saving, hidden pages, local items and HLS skip this work.
-A successful handoff reuses the same registered stream for up to 25 seconds.
+headroom. Local downloads can be prepared without a buffer estimate.
+Data saving skips speculative network requests. HLS keeps its own playlist
+registration. Apple and Android can prepare one paused audio decoder and
+reuse it for the matching loopback URL for up to 25 seconds. When the
+WebView sleeps, the mobile playback task prepares the next audio track
+in the last 15 seconds. A slow network or decoder startup can still cause a gap.
 
 Android reports buffering in whole percentages. A single percentage point
 can span over a minute on a long video. When seeking, the player discards
@@ -135,7 +139,9 @@ files remain protected until the player releases them.
 Click or tap the timeline to seek. Keyboard seeking remains available.
 Dragging the timeline or the video does not change playback or volume.
 On mobile, double-tap a side to skip by the configured interval or lock
-the controls to prevent accidental input.
+the controls to prevent accidental input. Swipe down on the media to
+minimize the player. Close the queue or unlock the controls first.
+Reduce motion disables the slide animation.
 
 ## Playback diagnostics
 
@@ -252,6 +258,11 @@ still stops the relevant request.
 The loopback range reader resumes a broken response at the first missing
 byte. Its first retry is immediate. Two further attempts use a short
 backoff and require forward progress and a matching validator.
+
+If an HTTP 401, 403 or 410 persists while both playback and byte delivery
+stall, the player requests a fresh source once and resumes at the last
+confirmed position. It waits for sustained progress before allowing another
+automatic recovery.
 
 For signed Pawchive links, the player requests a fresh post when opening
 a link due to expire within 30 seconds or recovering from a playback error.

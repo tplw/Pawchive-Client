@@ -534,11 +534,16 @@ export interface MediaCacheUsage {
 export type NativeFailure = "seek" | "frame" | "buffer" | "surface" | "startup";
 
 export interface NativeControls {
+  nextAudio?: string;
+  saveData?: boolean;
   background?: boolean;
   autoplay?: boolean;
   queue?: {
     index: number;
-    items: Array<Pick<QueueItem, "url" | "localPath" | "offlineOnly" | "title" | "creatorName" | "artwork"> & { progressKey: string }>;
+    items: Array<Pick<QueueItem,
+      "url" | "localPath" | "offlineOnly" | "title" | "creatorName" | "artwork" |
+      "service" | "creatorId" | "postId" | "mediaKind"
+    > & { progressKey: string }>;
   };
   title?: string;
   artist?: string;

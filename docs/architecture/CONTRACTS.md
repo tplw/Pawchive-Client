@@ -72,7 +72,11 @@ system play or pause request until the client acknowledges it via `rate`.
 Mobile sync also accepts `background`, `autoplay` and an in-memory `queue`
 with `index` and `items` when the queue changes. Each item carries the media
 reference, optional local path and offline flag, title, creator name, artwork
-and progress key. The native task resolves sources through MediaService.
+and progress key. Optional service, creatorId, postId and mediaKind identify
+the original attachment for signed-link renewal. The optional `nextAudio`
+must identify a live loopback registration. The `saveData` flag suppresses
+speculative network requests for background playback. The native task
+resolves sources through MediaService.
 A nonzero `skip` requests a previous or next track. After a background
 transition, `play_native` can return `queueIndex` and `playing` with the
 position and duration for foreground restoration. Older callers can omit
