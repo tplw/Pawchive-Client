@@ -8,7 +8,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Swipe down on the expanded mobile player to minimize it while playback continues. Mobile controls stay still during swipes and layout changes.
+- Swipe down on the expanded mobile player to minimize it while playback continues. The player stays still during swipes and layout changes on mobile and desktop.
 
 - Use cover art, previous and next controls on mobile lock screens and control native playback from a Bluetooth headset or car.
 - Continue the queue while locked with Autoplay next enabled. Native playback pauses for interruptions and retries interrupted network streams.
