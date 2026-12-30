@@ -343,6 +343,11 @@ Changing any shape requires an explicit migration.
   missing full flag retain preview behavior.
 - Unimported posts only disable Pawchive-hosted non-image attachments. Their
   cloud-drive, direct and Pawchive image attachments stay visible and usable.
+- Hide AI-generated posts uses Pawchive's `hide=ai` on `/posts` for Recent
+  and Search, including subsequent pages. Skip local AI matching on those
+  results. Popular and creator feeds use local matching. Showing filtered
+  posts in general feeds also uses local matching because the archive
+  omits hidden rows and does not return a per-post AI flag.
 - When Show filtered posts applies, general feeds, Popular and Search keep
   content-filtered posts in the page with `filteredOut: true`; the card is
   dimmed but still opens. The optional `filterReason` lists matching filters separated by a middle dot. Double-quoted keywords require whole words or phrases within a single field. Creator pages apply the same flag and reason from their

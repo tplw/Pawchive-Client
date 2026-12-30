@@ -35,6 +35,7 @@ impl ApiClient {
         &self,
         offset: i64,
         query: Option<&str>,
+        hide_ai: bool,
         cancel: Option<&CancellationToken>,
     ) -> AppResult<Vec<Post>> {
         let offset = validate_offset(offset)?;
@@ -44,6 +45,9 @@ impl ApiClient {
         }
         if let Some(q) = query {
             params.push(("q", validate_search_query(q)?));
+        }
+        if hide_ai {
+            params.push(("hide", "ai".into()));
         }
         self.get_json("posts", &params, Duration::from_secs(45), cancel)
             .await

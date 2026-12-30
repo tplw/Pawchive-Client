@@ -176,7 +176,12 @@ impl PostService {
         let result = self
             .state
             .api
-            .recent_posts(offset, None, token.as_ref())
+            .recent_posts(
+                offset,
+                None,
+                self.state.settings().use_archive_ai_filter(),
+                token.as_ref(),
+            )
             .await;
         if let Some(id) = request_id {
             self.state.finish_cancel(id);
@@ -1384,6 +1389,55 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn archive_ai_filter_applies_to_recent_and_search_but_preserves_dimmed_results() {
+        use crate::features::search::service::SearchService;
+        use crate::shared::models::FilteredPostDisplay;
+        let server = MockServer::start().await;
+        for (filtered, title) in [(false, "AI-generated"), (true, "No AI art used")] {
+            let mock = Mock::given(method("GET")).and(path("/api/v1/posts"));
+            let mock = if filtered {
+                mock.and(query_param("hide", "ai"))
+            } else {
+                mock.and(query_param_is_missing("hide"))
+            };
+            mock.respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"id":"1","user":"42","service":"patreon","title":title,"attachments":[]}
+            ])))
+            .mount(&server)
+            .await;
+        }
+        let state = state_with_api(&server.uri());
+        let posts = PostService::new(state.clone());
+        assert_eq!(
+            posts.recent(0, None).await.unwrap().items[0].title,
+            "AI-generated"
+        );
+        state.settings.write().unwrap().hide_ai_posts = true;
+        let recent = posts.recent(0, None).await.unwrap();
+        assert_eq!(recent.items.len(), 1);
+        assert_eq!(recent.items[0].title, "No AI art used");
+        let search = SearchService::new(state.clone())
+            .search("art".into(), 50, None, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(search.posts[0].title, "No AI art used");
+        let requests = server.received_requests().await.unwrap();
+        assert!(requests.iter().any(|r| {
+            let params: std::collections::HashMap<_, _> = r.url.query_pairs().collect();
+            params.get("q").is_some_and(|v| v == "art")
+                && params.get("o").is_some_and(|v| v == "50")
+                && params.get("hide").is_some_and(|v| v == "ai")
+        }));
+        state.settings.write().unwrap().show_filtered_posts = FilteredPostDisplay::General;
+        let dimmed = posts.recent(0, None).await.unwrap();
+        assert!(dimmed.items[0].filtered_out);
+        assert_eq!(
+            dimmed.items[0].filter_reason.as_deref(),
+            Some("Looks AI-generated")
+        );
     }
 
     #[tokio::test]

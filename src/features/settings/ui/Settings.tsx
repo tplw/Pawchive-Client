@@ -726,6 +726,7 @@ export function SettingsPage() {
                 void saveSettings({ hideAiPosts: checked }).then(invalidateFilters);
               }}
               label="Hide AI-generated posts"
+              description="Recent and Search use Pawchive’s AI filter. Popular, creator feeds and dimmed results use local detection."
             />
             <label className="flex items-center justify-between gap-3 py-1.5 text-xs font-medium text-ink">
               Post media

@@ -172,6 +172,11 @@ impl AppSettings {
         }
     }
 
+    // The archive omits matches entirely, so dimmed results need local detection.
+    pub fn use_archive_ai_filter(&self) -> bool {
+        self.hide_ai_posts && !self.shows_filtered_posts_general()
+    }
+
     pub fn shows_filtered_posts_general(&self) -> bool {
         self.show_filtered_posts == FilteredPostDisplay::General
     }

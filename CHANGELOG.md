@@ -25,6 +25,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Use Pawchive’s AI filter for Recent and Search. Popular, creator feeds and dimmed results use local detection.
+
 - Load more Offline library groups and files automatically while scrolling.
 
 - Remove the lock button from the mobile player.

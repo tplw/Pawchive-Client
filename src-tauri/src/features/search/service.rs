@@ -39,11 +39,13 @@ impl SearchService {
             .filter_map(|value| MediaKind::from_str_value(value))
             .collect();
 
+        let mut content_settings = self.state.settings();
+        let hide_ai = content_settings.use_archive_ai_filter();
         let token = request_id.map(|id| self.state.register_cancel(id));
         let posts_result = self
             .state
             .api
-            .recent_posts(offset, Some(&query), token.as_ref())
+            .recent_posts(offset, Some(&query), hide_ai, token.as_ref())
             .await;
         if let Some(id) = request_id {
             self.state.finish_cancel(id);
@@ -52,7 +54,9 @@ impl SearchService {
         let has_more = raw_posts.len() as i64 >= PAGE_SIZE;
 
         let mut limitations = Vec::new();
-        let content_settings = self.state.settings();
+        if hide_ai {
+            content_settings.hide_ai_posts = false;
+        }
         let show_filtered = content_settings.shows_filtered_posts_general();
         let mut filtered: Vec<PostSummary> = {
             let names = creator_lookup_blocking(Arc::clone(&self.state.db), &raw_posts).await;

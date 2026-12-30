@@ -124,6 +124,9 @@ fn filtered_post_page(
         settings.media_filter = MediaFilter::All;
         settings.hide_no_media = false;
         settings.hide_unavailable_posts = false;
+    } else if settings.use_archive_ai_filter() {
+        // Recent already excludes archive matches. Avoid a second keyword pass.
+        settings.hide_ai_posts = false;
     }
     let show_filtered = !creator_feed && settings.shows_filtered_posts_general();
     let items = posts

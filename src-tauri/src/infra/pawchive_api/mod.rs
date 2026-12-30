@@ -507,8 +507,8 @@ mod tests {
             .await;
 
         let client = test_client(&server.uri());
-        let first = client.recent_posts(0, None, None).await.unwrap();
-        let second = client.recent_posts(0, None, None).await.unwrap();
+        let first = client.recent_posts(0, None, false, None).await.unwrap();
+        let second = client.recent_posts(0, None, false, None).await.unwrap();
         assert_eq!(first.len(), 1);
         assert_eq!(second.len(), 1);
     }
@@ -524,7 +524,10 @@ mod tests {
             .mount(&server)
             .await;
         let client = test_client(&server.uri());
-        let posts = client.recent_posts(50, Some("dragon"), None).await.unwrap();
+        let posts = client
+            .recent_posts(50, Some("dragon"), false, None)
+            .await
+            .unwrap();
         assert!(posts.is_empty());
     }
 
@@ -532,11 +535,11 @@ mod tests {
     async fn validates_before_sending() {
         let client = test_client("http://127.0.0.1:9");
         assert!(matches!(
-            client.recent_posts(25, None, None).await,
+            client.recent_posts(25, None, false, None).await,
             Err(AppError::Validation(_))
         ));
         assert!(matches!(
-            client.recent_posts(0, Some("ab"), None).await,
+            client.recent_posts(0, Some("ab"), false, None).await,
             Err(AppError::Validation(_))
         ));
     }
@@ -578,7 +581,7 @@ mod tests {
             .mount(&server)
             .await;
         let client = test_client(&server.uri());
-        let posts = client.recent_posts(0, None, None).await.unwrap();
+        let posts = client.recent_posts(0, None, false, None).await.unwrap();
         assert!(posts.is_empty());
     }
 
@@ -594,7 +597,7 @@ mod tests {
             .await;
         let client = test_client(&server.uri());
         assert!(matches!(
-            client.recent_posts(0, None, None).await,
+            client.recent_posts(0, None, false, None).await,
             Err(AppError::InvalidResponse(_))
         ));
     }
@@ -614,7 +617,7 @@ mod tests {
             .mount(&server)
             .await;
         let client = test_client(&server.uri());
-        let posts = client.recent_posts(0, None, None).await.unwrap();
+        let posts = client.recent_posts(0, None, false, None).await.unwrap();
         assert!(posts.is_empty());
     }
 
@@ -634,7 +637,7 @@ mod tests {
         let token = CancellationToken::new();
         token.cancel();
         assert!(matches!(
-            client.recent_posts(0, None, Some(&token)).await,
+            client.recent_posts(0, None, false, Some(&token)).await,
             Err(AppError::Cancelled)
         ));
     }
