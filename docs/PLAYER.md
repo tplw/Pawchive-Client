@@ -150,12 +150,6 @@ dropped frames when the WebView supplies the counter. Network throughput
 is sampled in bursts and can fall to zero when the player has enough data.
 Only the contiguous range at the current playhead counts as buffered.
 
-Open **Settings → Player → Playback troubleshooting report** after an error
-or automatic fallback. Only the latest failure is kept in memory. The report
-includes time, version, provider category, playback position and available
-statistics. It omits titles, paths, URLs and raw errors. Copy it manually to
-share it, or dismiss it. Quitting also clears it.
-
 ## Options considered
 
 ### Platform WebView

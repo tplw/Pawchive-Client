@@ -153,8 +153,8 @@ Cards share intersection observers by scroll container and margin. Cached
 previews can load within 420 CSS pixels during a fast jump. When network
 requests resume, visible cards take priority over queued offscreen cards.
 Unmounting releases object URLs and cancels requests without subscribers.
-Settings → Storage reports completed media and temporary files separately.
-Refresh the count after a transfer. Clear also refreshes the count.
+Use Settings → Storage to adjust cache limits or clear cached media.
+Cleanup keeps active and recently opened files.
 
 Use the grid benchmark with `--long --posts` for 10,000 posts. Use
 `--long` alone for 12,000 creators followed by 100 profile visits and
