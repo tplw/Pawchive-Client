@@ -16,7 +16,7 @@ project follows [Semantic Versioning](https://semver.org/).
 - Turn on OLED black and customize the order and visibility of mobile navigation tabs in Settings.
 - Quote a hidden keyword or phrase for a whole match. Filtered cards now list all matching rules.
 
-- See why a filtered post is hidden when Show filtered posts is enabled.
+- See why a filtered post is hidden inside the opened post when Show filtered posts is enabled.
 
 - Choose Automatic, Native (Experimental) or WebView under Settings → Player. Native playback uses Pawchive’s existing controls on macOS, Windows, Linux, iOS and Android.
 - Use picture-in-picture for supported videos. On mobile, double-tap to skip.

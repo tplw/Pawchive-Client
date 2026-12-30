@@ -503,6 +503,8 @@ export interface Route {
   service?: string;
   creatorId?: string;
   postId?: string;
+  /** Reason shown for a filtered post opened from a feed. */
+  filterReason?: string;
   query?: string;
   playlistId?: number;
 }

@@ -108,6 +108,15 @@ describe("post detail", () => {
     expect(screen.getAllByText("Grace Hopper").length).toBeGreaterThan(0);
     expect(screen.getByText("image.jpg")).toBeInTheDocument();
     expect(screen.getByText("archive")).toBeInTheDocument();
+    expect(screen.queryByText("Hidden post")).toBeNull();
+  });
+
+  it("displays the filter explanation inside the opened post", async () => {
+    wrapper(<PostDetailPage service="fanbox" creatorId="7" postId="99"
+      filterReason="Images only · Hidden keyword: preview" />);
+    expect(await screen.findByText("Hidden post")).toBeInTheDocument();
+    expect(screen.getByText("Images only · Hidden keyword: preview")).toBeInTheDocument();
+    expect(screen.getByText("Detailed post")).toBeInTheDocument();
   });
 
   it("hides the source tag when configured", async () => {

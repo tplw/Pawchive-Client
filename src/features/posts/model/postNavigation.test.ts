@@ -3,6 +3,7 @@ import type { PostSummary } from "../../../shared/types";
 import {
   activeFeedHasMore,
   clearPostFeeds,
+  filterReasonInActiveFeed,
   comicWindow,
   neighborForPost,
   nextPostsInActiveFeed,
@@ -23,6 +24,13 @@ function post(id: string): PostSummary {
 
 describe("filtered post navigation", () => {
   beforeEach(() => clearPostFeeds());
+
+  it("finds the filter reason for the exact post in the active feed", () => {
+    rememberActivePostFeed([{ ...post("a"), filteredOut: true, filterReason: "No audio" }, post("b")], false);
+    expect(filterReasonInActiveFeed({ service: "patreon", creatorId: "creator", postId: "a" })).toBe("No audio");
+    expect(filterReasonInActiveFeed({ service: "patreon", creatorId: "creator", postId: "b" })).toBeUndefined();
+    expect(filterReasonInActiveFeed({ service: "fanbox", creatorId: "creator", postId: "a" })).toBeUndefined();
+  });
 
   it("releases distant comic pages at whole-post boundaries in either direction", () => {
     const groups = Array.from({ length: 1500 }, (_, i) => ({

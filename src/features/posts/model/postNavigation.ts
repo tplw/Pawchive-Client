@@ -75,6 +75,14 @@ export function previousPostsInActiveFeed(anchor: ComicAnchor, limit = Infinity)
   return activeWindow(anchor, -1, limit);
 }
 
+/** Preserve the selected feed's explanation when browsing adjacent posts. */
+export function filterReasonInActiveFeed(anchor: ComicAnchor): string | undefined {
+  const post = activeFeed?.visible.find(post =>
+    post.id === anchor.postId && post.service === anchor.service && post.user === anchor.creatorId,
+  );
+  return post?.filteredOut ? post.filterReason ?? "Hidden by content filters" : undefined;
+}
+
 /** Whether the active feed has unloaded pages after its visible list. */
 export function activeFeedHasMore(): boolean {
   return activeFeed?.hasMore ?? false;

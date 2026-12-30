@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Download,
   ExternalLink,
+  Info,
   Play,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -48,6 +49,7 @@ import { PostAttachments } from "./PostAttachments";
 import { PostDiscussion } from "./PostDiscussion";
 import {
   activeFeedHasMore,
+  filterReasonInActiveFeed,
   neighborForPost,
   type ComicAnchor,
   comicWindow,
@@ -69,10 +71,12 @@ export function PostDetailPage({
   service,
   creatorId,
   postId,
+  filterReason,
 }: {
   service: string;
   creatorId: string;
   postId: string;
+  filterReason?: string;
 }) {
   const blocked = useAppStore((state) =>
     isCreatorBlocked(state.settings.blockedCreators ?? [], service, creatorId),
@@ -85,6 +89,7 @@ export function PostDetailPage({
       service={service}
       creatorId={creatorId}
       postId={postId}
+      filterReason={filterReason}
     />
   );
 }
@@ -93,10 +98,12 @@ function PostDetailContent({
   service,
   creatorId,
   postId,
+  filterReason,
 }: {
   service: string;
   creatorId: string;
   postId: string;
+  filterReason?: string;
 }) {
   const toast = useAppStore((state) => state.toast);
   const reportError = useAppStore((state) => state.reportError);
@@ -211,11 +218,13 @@ function PostDetailContent({
     setNavigating(true);
     // Previous/Next should replace the current post so the original back
     // context and label survive post-to-post browsing.
+    const nextFilterReason = filterReasonInActiveFeed({ service, creatorId, postId: nextPostId });
     replaceRoute({
       name: "post",
       service,
       creatorId,
       postId: nextPostId,
+      ...(nextFilterReason ? { filterReason: nextFilterReason } : {}),
     });
   };
 
@@ -855,6 +864,16 @@ function PostDetailContent({
             ) : null}
           </div>
         </div>
+
+        {filterReason ? (
+          <div className="mt-4 flex items-start gap-2 rounded-lg border border-line/70 bg-base/30 px-4 py-3 text-xs text-muted">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="font-semibold text-ink">Hidden post</p>
+              <p className="mt-1 break-words">{filterReason}</p>
+            </div>
+          </div>
+        ) : null}
 
         {isNotImportedPost ? (
           <div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-line/70 bg-base/30 px-4 py-3 text-xs text-muted">

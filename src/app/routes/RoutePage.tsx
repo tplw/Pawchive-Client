@@ -59,6 +59,7 @@ function PageContent({ route }: { route: Route }) {
             service={route.service}
             creatorId={route.creatorId}
             postId={route.postId}
+            filterReason={route.filterReason}
           />
         );
       }

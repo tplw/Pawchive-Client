@@ -3,7 +3,6 @@ import {
   FileText,
   Film,
   Headphones,
-  Info,
   Layers,
   LoaderCircle,
   Play,
@@ -137,16 +136,7 @@ function PostCardBody({
   const attachmentCount = post.attachmentCount;
   const hasCloudLinks = post.hasCloudLinks === true;
   const filteredOut = post.filteredOut === true;
-  const filterReason = post.filterReason ?? "Hidden by content filters";
-  const filterNotice = filteredOut ? (
-    <div className="flex items-start gap-1.5 rounded-md border border-line bg-base p-1.5 text-[10px] leading-snug text-ink">
-      <Info className="mt-px h-3 w-3 shrink-0" aria-hidden="true" />
-      <div className="min-w-0">
-        <span className="font-semibold">Hidden post</span>
-        <p className="max-h-10 overflow-y-auto overscroll-contain break-words">{filterReason}</p>
-      </div>
-    </div>
-  ) : null;
+  const filterReason = filteredOut ? post.filterReason ?? "Hidden by content filters" : undefined;
 
   useEffect(() => {
     setImageLoaded(false);
@@ -163,6 +153,7 @@ function PostCardBody({
       service: post.service,
       creatorId: post.user,
       postId: post.id,
+      ...(filterReason ? { filterReason } : {}),
     });
 
   const thumbnail = (
@@ -227,12 +218,7 @@ function PostCardBody({
             "Password required",
             "Open the post to unlock this media.",
           );
-          navigate({
-            name: "post",
-            service: post.service,
-            creatorId: post.user,
-            postId: post.id,
-          });
+          open();
           return;
         }
         toast("info", "Nothing to play", "This post has no playable media.");
@@ -333,7 +319,6 @@ function PostCardBody({
         aria-label={`Open ${post.title}`}
         data-card-size={cardSize}
         data-filtered-out={filteredOut ? "true" : undefined}
-        title={filteredOut ? filterReason : undefined}
         onClick={open}
         onKeyDown={(event) => activate(event, open)}
         className={cn(
@@ -350,7 +335,6 @@ function PostCardBody({
           </div>
         </div>
         <div className="absolute inset-x-0 bottom-0 space-y-1 p-2.5">
-          {filterNotice}
           <h3 className="line-clamp-2 text-xs font-bold leading-snug text-white drop-shadow">
             {post.title || "Untitled post"}
           </h3>
@@ -378,7 +362,6 @@ function PostCardBody({
       aria-label={`Open ${post.title}`}
       data-card-size={cardSize}
       data-filtered-out={filteredOut ? "true" : undefined}
-      title={filteredOut ? filterReason : undefined}
       onClick={open}
       onKeyDown={(event) => activate(event, open)}
       className={cn(
@@ -424,7 +407,6 @@ function PostCardBody({
         >
           {post.title || "Untitled post"}
         </h3>
-        {filterNotice}
         {post.excerpt ? (
           <p
             className={cn(

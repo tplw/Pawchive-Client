@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS } from "../../../shared/lib/constants";
 import { useAppStore } from "../../../app/store";
 import type { PostSummary } from "../../../shared/types";
 import { PostCard } from "./PostCard";
+import * as router from "../../../shared/lib/router";
 
 vi.mock("../../../shared/api", () => ({
   api: {
@@ -98,22 +99,27 @@ describe("post card media state", () => {
     expect(api.getPostSummary).not.toHaveBeenCalled();
   });
 
-  it.each(["small", "medium", "large"] as const)("explains a filtered %s card without disabling it", (postCardSize) => {
+  it.each(["small", "medium", "large"] as const)("opens a filtered %s card with its reason without displaying the notice", (postCardSize) => {
     useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, postCardSize } });
     renderCard({ ...basePost, filteredOut: true, filterReason: "Images only" });
-    expect(screen.getByText("Images only")).toBeInTheDocument();
+    expect(screen.queryByText("Images only")).toBeNull();
+    expect(screen.queryByText("Hidden post")).toBeNull();
+    expect(screen.queryByTitle("Images only")).toBeNull();
 
     const card = screen.getByRole("link", { name: "Open Poster" });
     expect(card).toHaveAttribute("data-filtered-out", "true");
     expect(card).toHaveClass("opacity-50");
     expect(card).toHaveClass("grayscale");
 
+    const navigate = vi.spyOn(router, "navigate");
     const previousHash = window.location.hash;
     try {
       window.location.hash = "#/home";
       fireEvent.click(card);
       expect(window.location.hash).toBe("#/post/patreon/7825680/176606992");
+      expect(navigate).toHaveBeenCalledWith({ name: "post", service: "patreon", creatorId: "7825680", postId: "176606992", filterReason: "Images only" });
     } finally {
+      navigate.mockRestore();
       window.location.hash = previousHash;
     }
   });
@@ -234,8 +240,15 @@ describe("post card media state", () => {
         ),
       );
       if (showFilteredPosts === "general") {
-        expect(await screen.findByText("Media is unavailable")).toBeInTheDocument();
-        expect(screen.getByRole("link")).toHaveAttribute("data-filtered-out", "true");
+        await waitFor(() => expect(screen.getByRole("link")).toHaveAttribute("data-filtered-out", "true"));
+        expect(screen.queryByText("Media is unavailable")).toBeNull();
+        const navigate = vi.spyOn(router, "navigate").mockImplementation(() => undefined);
+        try {
+          fireEvent.click(screen.getByRole("link"));
+          expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ filterReason: "Media is unavailable" }));
+        } finally {
+          navigate.mockRestore();
+        }
       } else {
         await waitFor(() => expect(container.querySelector("article")).toBeNull());
       }
