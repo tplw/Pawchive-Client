@@ -41,6 +41,20 @@ pub enum PlaybackEngine {
     WebView,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum AsmrMode {
+    BadgeOnly,
+    #[default]
+    PreferAudio,
+    AudioVideo,
+    AudioOnly,
+}
+
+fn legacy_asmr_mode() -> AsmrMode {
+    AsmrMode::AudioOnly
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -77,6 +91,8 @@ pub struct AppSettings {
     /// post to open. Lazy by default.
     pub fetch_drive_info: DriveInfoFetch,
     pub auto_detect_asmr: bool,
+    #[serde(default = "legacy_asmr_mode")]
+    pub asmr_mode: AsmrMode,
     pub auto_sync_favorites: bool,
     pub cache_size_mb: u64,
     pub media_cache_size_mb: u64,
@@ -140,6 +156,7 @@ impl Default for AppSettings {
             show_filtered_posts: FilteredPostDisplay::Off,
             fetch_drive_info: DriveInfoFetch::Off,
             auto_detect_asmr: true,
+            asmr_mode: AsmrMode::default(),
             auto_sync_favorites: false,
             cache_size_mb: 64,
             media_cache_size_mb: 512,
@@ -274,6 +291,13 @@ impl AppSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_settings_keep_audio_only_while_new_profiles_prefer_audio() {
+        let old: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.asmr_mode, AsmrMode::AudioOnly);
+        assert_eq!(AppSettings::default().asmr_mode, AsmrMode::PreferAudio);
+    }
 
     #[test]
     fn automatic_is_the_default_without_overriding_a_saved_engine() {

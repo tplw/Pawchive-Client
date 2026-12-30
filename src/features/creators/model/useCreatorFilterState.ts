@@ -32,10 +32,11 @@ export function useCreatorFilterState({
     setFilter(next);
     saveCreatorFilter(service, creatorId, next);
   };
-  const markAutoAsmr = useCallback(() => {
+  const markAutoAsmr = useCallback((detected: boolean) => {
     setFilter((current) => {
-      if (current.asmr !== undefined) return current;
-      const next = { ...current, asmr: true };
+      const asmr = detected || undefined;
+      if (current.asmr === asmr) return current;
+      const next = { ...current, asmr };
       saveCreatorFilter(service, creatorId, next);
       return next;
     });

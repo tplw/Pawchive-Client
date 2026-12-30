@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 /// Marker stored in exported settings backups. Import rejects other files so a
 /// random JSON document cannot partially overwrite the app settings.
 pub const SETTINGS_BUNDLE_FORMAT: &str = "pawchive-settings";
-pub const SETTINGS_BUNDLE_VERSION: u32 = 6;
+pub const SETTINGS_BUNDLE_VERSION: u32 = 7;
 /// Imports larger than this are rejected before parsing. A backup with 5,000
 /// creator filters is far below the limit.
 pub const MAX_SETTINGS_BUNDLE_BYTES: usize = 5 * 1024 * 1024;
@@ -88,6 +88,8 @@ pub struct CreatorFilterSnapshot {
     pub keywords: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asmr: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asmr_override: Option<bool>,
 }
 
 impl CreatorFilterSnapshot {
@@ -238,6 +240,7 @@ mod tests {
             fetch_drive_info: Some(true),
             keywords: keywords.iter().map(|value| value.to_string()).collect(),
             asmr: Some(true),
+            asmr_override: Some(false),
         }
     }
 

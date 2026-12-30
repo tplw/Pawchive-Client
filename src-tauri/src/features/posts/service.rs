@@ -510,6 +510,44 @@ impl PostService {
         let oldest = matches!(sort, Some("oldest"));
         let token = request_id.map(|id| self.state.register_cancel(id));
         let result = async {
+            // The archive's text search does not match IDs. Check the exact
+            // creator-scoped endpoint once, before oldest-first pagination.
+            let first = offset == if oldest { -1 } else { 0 };
+            if let Some(term) = query.map(str::trim).filter(|_| first) {
+                let explicit = term.starts_with('#');
+                let id = term.strip_prefix('#').unwrap_or(term);
+                let candidate = !id.is_empty()
+                    && id.len() <= 128
+                    && id.bytes().all(|c| {
+                        c.is_ascii_digit()
+                            || (explicit && (c.is_ascii_alphabetic() || matches!(c, b'-' | b'_')))
+                    });
+                if candidate {
+                    let result = self
+                        .state
+                        .api
+                        .post(service, creator_id, id, token.as_ref())
+                        .await;
+                    match result {
+                        Ok(post)
+                            if post.service == service
+                                && post.user == creator_id
+                                && post.id == id =>
+                        {
+                            return build_post_page_blocking(&self.state, &[post], 0, true).await;
+                        }
+                        Ok(_) | Err(AppError::NotFound) if explicit || term.len() < 3 => {
+                            return Ok(PostPage {
+                                items: vec![],
+                                offset: 0,
+                                has_more: false,
+                            });
+                        }
+                        Ok(_) | Err(AppError::NotFound) => {} // A year may be a text query.
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
             if oldest {
                 self.oldest_creator_posts_page(service, creator_id, offset, query, token.as_ref())
                     .await
@@ -1490,6 +1528,65 @@ mod tests {
         let pictures = PostService::new(state).popular(0, None).await.unwrap();
         let ids: Vec<&str> = pictures.items.iter().map(|post| post.id.as_str()).collect();
         assert_eq!(ids, vec!["p1", "p2"]);
+    }
+
+    #[tokio::test]
+    async fn creator_search_finds_an_exact_post_id_in_either_sort_order() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/patreon/user/42/post/123456"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id":"123456", "user":"42", "service":"patreon", "title":"Unrelated title"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let service = PostService::new(state_with_api(&server.uri()));
+        for (offset, sort, query) in [(0, "newest", "123456"), (-1, "oldest", "#123456")] {
+            let page = service
+                .creator_posts("patreon", "42", offset, Some(query), Some(sort), None)
+                .await
+                .unwrap();
+            assert_eq!(page.items.len(), 1);
+            assert_eq!(page.items[0].id, "123456");
+            assert!(!page.has_more);
+        }
+    }
+
+    #[tokio::test]
+    async fn creator_search_preserves_numeric_text_and_rejects_mismatched_posts() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/patreon/user/42/post/2025"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/patreon/user/42/post/1234"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id":"1234", "user":"999", "service":"patreon", "title":"Other creator"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/patreon/user/42"))
+            .and(query_param("q", "2025"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(feed_page(0, 1)))
+            .mount(&server)
+            .await;
+        let service = PostService::new(state_with_api(&server.uri()));
+        let page = service
+            .creator_posts("patreon", "42", 0, Some("2025"), None, None)
+            .await
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        let other = service
+            .creator_posts("patreon", "42", 0, Some("#1234"), None, None)
+            .await
+            .unwrap();
+        assert!(other.items.is_empty());
     }
 
     #[tokio::test]

@@ -5,7 +5,8 @@ import { queryKeys } from "../../../shared/query/keys";
 import { acknowledgeFavorite, hasFavoriteUpdate, previousFavoriteUpdate } from "../model/favoriteUpdates";
 import { memo, useEffect } from "react";
 import { Users } from "lucide-react";
-import { creatorNameLooksAsmr, loadCreatorFilter } from "../../../shared/lib/creatorFilters";
+import { creatorNameLooksAsmr } from "../../../shared/lib/asmr";
+import { loadCreatorFilter } from "../../../shared/lib/creatorFilters";
 import { cn, formatRelative, shortNumber } from "../../../shared/lib/format";
 import { activate } from "../../../shared/lib/a11y";
 import { navigate } from "../../../shared/lib/router";
@@ -69,8 +70,9 @@ function CreatorCardBody({ creator }: { creator: CreatorSummary }) {
       service: creator.service,
       creatorId: creator.id,
     });
-  const savedAsmr = loadCreatorFilter(creator.service, creator.id).asmr;
-  const isAsmr = savedAsmr ?? creatorNameLooksAsmr(creator.name);
+  const autoDetect = useAppStore(state => state.settings.autoDetectAsmr);
+  const filter = loadCreatorFilter(creator.service, creator.id);
+  const isAsmr = filter.asmrOverride ?? (autoDetect && (filter.asmr || creatorNameLooksAsmr(creator.name)));
 
   if (cardSize === "small") {
     return (

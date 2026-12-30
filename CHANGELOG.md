@@ -8,6 +8,10 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Choose Badge only, Prefer audio, Audio and video, or Audio only for ASMR creators. Creator filters explain the match and let you mark a creator as Always, Never or Automatic.
+- Automatically match creators with ASMR in their name or audio in more than 30% of their latest 40 posts. Multilingual profile and post signals also contribute.
+- Find a creator’s post by entering its numeric ID or #ID in the creator search box.
+
 - Swipe down on the expanded mobile player to minimize it while playback continues. The player stays still during swipes and layout changes on mobile and desktop.
 
 - Use cover art, previous and next controls on mobile lock screens and control native playback from a Bluetooth headset or car.

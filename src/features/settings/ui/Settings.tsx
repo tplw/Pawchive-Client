@@ -46,6 +46,7 @@ import {
   parseFilterKeywords,
 } from "../../../shared/lib/creatorFilters";
 import type {
+  AsmrMode,
   BlockedCreator,
   DriveInfoFetch,
   FilteredPostDisplay,
@@ -811,8 +812,22 @@ export function SettingsPage() {
                 void saveSettings({ autoDetectAsmr: checked })
               }
               label="Auto-detect ASMR creators"
-              description="Detect ASMR creators from their name, profile and posts, then enable audio-only automatically."
+              description="ASMR in the name or audio in more than 30% of up to 40 recent posts guarantees a match. Override matches in Creator filters."
             />
+            <label className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-ink">
+              ASMR posts
+              <select
+                aria-label="ASMR posts"
+                value={settings.asmrMode}
+                onChange={event => void saveSettings({ asmrMode: event.target.value as AsmrMode })}
+                className="h-9 rounded-lg border border-line bg-base px-2.5 text-xs text-ink"
+              >
+                <option value="badgeOnly">Badge only</option>
+                <option value="preferAudio">Prefer audio</option>
+                <option value="audioVideo">Audio and video</option>
+                <option value="audioOnly">Audio only</option>
+              </select>
+            </label>
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-ink">
                 Hidden keywords

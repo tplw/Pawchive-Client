@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showFilteredPosts: "off",
   fetchDriveInfo: "off",
   autoDetectAsmr: true,
+  asmrMode: "preferAudio",
   autoSyncFavorites: false,
   cacheSizeMb: 64,
   mediaCacheSizeMb: 512,

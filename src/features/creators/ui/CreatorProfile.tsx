@@ -31,10 +31,10 @@ import {
 } from "../../../shared/query/invalidation";
 import {
   creatorFilterActive,
-  detectAsmrCreator,
   creatorPostFilterReason,
   resolveCreatorFilter,
 } from "../../../shared/lib/creatorFilters";
+import { assessAsmr, creatorNameLooksAsmr } from "../../../shared/lib/asmr";
 import { cn, formatRelative, shortNumber } from "../../../shared/lib/format";
 import { creatorGridMetrics, postGridMetrics } from "../../../shared/lib/layout";
 import { goBack, routeTitle } from "../../../shared/lib/router";
@@ -100,7 +100,8 @@ function CreatorProfileContent({
   const [postSearch, setPostSearch] = useState("");
   const [postSort, setPostSort] = useCreatorSort(service, creatorId);
   const debouncedPostSearch = useDebouncedValue(postSearch.trim(), 300);
-  const postQuery = debouncedPostSearch.length >= 3 ? debouncedPostSearch : "";
+  const postQuery = debouncedPostSearch.length >= 3 || /^#?\d+$/.test(debouncedPostSearch)
+    ? debouncedPostSearch : "";
   const settings = useAppStore((state) => state.settings);
   const postCardSize = settings.postCardSize;
   const hideSourceTags = settings.hideSourceTags;
@@ -222,29 +223,29 @@ function CreatorProfileContent({
       })
       .catch((error) => reportError(error, "Could not block creator"));
   };
-  const detectedAsmr = useMemo(
-    () =>
-      postQuery
-        ? false
-        : detectAsmrCreator(name, details?.description, postItems),
-    [postQuery, name, details?.description, postItems],
+  // Only an unsearched newest-first feed is representative of recent work.
+  const canAssess = autoDetectAsmr && !postQuery && postSort === "newest" && posts.isSuccess;
+  const assessment = useMemo(
+    () => canAssess ? assessAsmr(name, details?.description, postItems) : undefined,
+    [canAssess, name, details?.description, postItems],
   );
   useEffect(() => {
-    if (detectedAsmr) markAutoAsmr();
-  }, [detectedAsmr, markAutoAsmr]);
-  const isAsmr = filter.asmr ?? detectedAsmr;
-  const autoAudioOnly = isAsmr && autoDetectAsmr && filter.asmr !== false;
+    if (assessment && profile.isSuccess) markAutoAsmr(assessment.detected);
+  }, [assessment, profile.isSuccess, markAutoAsmr]);
+  const detected = assessment?.detected ?? filter.asmr ?? creatorNameLooksAsmr(name);
+  const isAsmr = filter.asmrOverride ?? (autoDetectAsmr && detected);
+  const asmrMode = isAsmr ? settings.asmrMode : "badgeOnly";
   const effectiveFilter = useMemo(
-    () => resolveCreatorFilter({ filter, settings, autoAudioOnly }),
-    [filter, settings, autoAudioOnly],
+    () => resolveCreatorFilter({ filter, settings, asmrMode }),
+    [filter, settings, asmrMode],
   );
   const resolvedPostItems = useResolvedPostSummaries(
     postItems,
     effectiveFilter.resolveDriveInfo,
   );
   const filteredPostItems = useMemo(
-    () =>
-      resolvedPostItems.flatMap<PostSummary>((post) => {
+    () => {
+      const visible = resolvedPostItems.flatMap<PostSummary>((post) => {
         const filterReason = creatorPostFilterReason(
           post,
           effectiveFilter,
@@ -254,8 +255,13 @@ function CreatorProfileContent({
         return effectiveFilter.showFilteredPosts === true
           ? [{ ...post, filteredOut: true, filterReason }]
           : [];
-      }),
-    [resolvedPostItems, effectiveFilter],
+      });
+      if (asmrMode === "preferAudio" && !filter.audioOnly) {
+        visible.sort((a, b) => Number(b.mediaKinds.includes("audio")) - Number(a.mediaKinds.includes("audio")));
+      }
+      return visible;
+    },
+    [resolvedPostItems, effectiveFilter, asmrMode, filter.audioOnly],
   );
   useEffect(() => {
     rememberPostFeed({
@@ -447,7 +453,7 @@ function CreatorProfileContent({
               <input
                 value={postSearch}
                 onChange={(event) => setPostSearch(event.target.value)}
-                placeholder="Search this creator's posts…"
+                placeholder="Search posts by text or ID…"
                 spellCheck={false}
                 aria-label="Search this creator's posts"
                 className="h-10 w-full rounded-xl border border-line/70 bg-surface/55 pl-9 pr-9 text-sm text-ink outline-none placeholder:text-muted/60 focus:border-accent/45 focus:ring-2 focus:ring-accent/10"
@@ -493,7 +499,7 @@ function CreatorProfileContent({
           </div>
           {postSearch.trim().length > 0 && postQuery === "" ? (
             <p className="mb-3 text-[10px] text-muted">
-              Type at least 3 characters to search.
+              Enter a post ID or at least 3 characters of text.
             </p>
           ) : null}
           {posts.isLoading ? (
@@ -646,7 +652,14 @@ function CreatorProfileContent({
         name={name}
         filter={filter}
         keywordText={keywordText}
-        autoAudioOnly={autoAudioOnly}
+        asmrExplanation={assessment
+          ? [assessment.detected ? `ASMR match (${assessment.score}%)` : "No ASMR match", ...assessment.signals].join(" · ")
+          : autoDetectAsmr ? "Detection uses the newest posts outside search." : "Automatic detection is off."}
+        asmrMode={isAsmr ? asmrMode : undefined}
+        asmrHiddenCount={filterOpen && (asmrMode === "audioOnly" || asmrMode === "audioVideo")
+          ? resolvedPostItems.filter(post => !post.mediaKinds.includes("audio") &&
+            (asmrMode === "audioOnly" || !post.mediaKinds.includes("video"))).length
+          : undefined}
         effectiveFilter={effectiveFilter}
         onUpdateFilter={updateFilter}
         onClear={clearFilter}

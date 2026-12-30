@@ -490,7 +490,9 @@ describe("creator profile", () => {
   it("persists auto-detected ASMR for creator previews", async () => {
     window.localStorage.removeItem("pawchive-creator-filter:patreon:42");
     vi.mocked(api.getCreatorPosts).mockResolvedValue({
-      items: [{ ...post, title: "ASMR whisper session" }],
+      items: ["ASMR whisper session", "ASMR tapping", "Music"].map((title, i) => ({
+        ...post, id: String(i), title, mediaKinds: ["audio"],
+      })),
       offset: 0,
       hasMore: false,
     });
@@ -500,6 +502,50 @@ describe("creator profile", () => {
       expect(loadCreatorFilter("patreon", "42").asmr).toBe(true),
     );
     window.localStorage.removeItem("pawchive-creator-filter:patreon:42");
+  });
+
+  it.each([
+    ["badgeOnly", ["Picture", "Video", "Audio"]],
+    ["preferAudio", ["Audio", "Picture", "Video"]],
+    ["audioVideo", ["Video", "Audio"]],
+    ["audioOnly", ["Audio"]],
+  ] as const)("applies %s to mixed ASMR posts", async (asmrMode, expected) => {
+    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, asmrMode } });
+    vi.mocked(api.getCreatorProfile).mockResolvedValue({ ...creator, name: "Ada ASMR" });
+    vi.mocked(api.getCreatorPosts).mockResolvedValue({
+      items: [
+        { ...post, id: "1", title: "Picture", mediaKinds: ["image"], attachmentCount: 1 },
+        { ...post, id: "2", title: "Video", mediaKinds: ["video"], attachmentCount: 1 },
+        { ...post, id: "3", title: "Audio", mediaKinds: ["audio"], attachmentCount: 1 },
+      ], offset: 0, hasMore: false,
+    });
+    wrapper(<CreatorProfilePage service="patreon" creatorId="42" />);
+    await screen.findByText("ASMR");
+    await waitFor(() => expect(Array.from(document.querySelectorAll("article h3"), node => node.textContent)).toEqual(expected));
+    fireEvent.click(screen.getByRole("button", { name: "Filter posts" }));
+    expect(screen.getByText(/ASMR match .*100%.*ASMR in creator name/)).toBeInTheDocument();
+  });
+
+  it("skips automatic classification when disabled", async () => {
+    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, autoDetectAsmr: false } });
+    vi.mocked(api.getCreatorProfile).mockResolvedValue({ ...creator, name: "Ada ASMR" });
+    wrapper(<CreatorProfilePage service="patreon" creatorId="42" />);
+    await screen.findByText("First post");
+    expect(screen.queryByText("ASMR")).toBeNull();
+    expect(loadCreatorFilter("patreon", "42").asmr).toBeUndefined();
+  });
+
+  it("rechecks old automatic ASMR labels and respects a manual correction", async () => {
+    saveCreatorFilter("patreon", "42", { audioOnly: false, asmr: true, mediaFilter: "all",
+      hideUnavailable: false, overrideGlobalKeywords: false, keywords: [] });
+    wrapper(<CreatorProfilePage service="patreon" creatorId="42" />);
+    await screen.findByText("First post");
+    await waitFor(() => expect(loadCreatorFilter("patreon", "42").asmr).toBeUndefined());
+    fireEvent.click(screen.getByRole("button", { name: "Filter posts" }));
+    fireEvent.change(screen.getByLabelText("ASMR creator"), { target: { value: "always" } });
+    expect(screen.getByText("ASMR")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("ASMR creator"), { target: { value: "never" } });
+    expect(screen.queryByText("ASMR")).toBeNull();
   });
 
   it("does not mark a creator as ASMR from filtered search results", async () => {
@@ -735,6 +781,21 @@ describe("creator profile", () => {
     expect(await screen.findByText("Video post")).toBeInTheDocument();
     expect(screen.queryByText("Image post")).not.toBeInTheDocument();
     window.localStorage.removeItem("pawchive-creator-filter:patreon:42");
+  });
+
+  it("looks up short post IDs and keeps search results out of ASMR detection", async () => {
+    vi.mocked(api.getCreatorPosts).mockImplementation(async ({ query }) => ({
+      items: query === "42"
+        ? [{ ...post, id: "42", title: "Unrelated title", mediaKinds: ["audio"], attachmentCount: 1 }]
+        : [post],
+      offset: 0, hasMore: false,
+    }));
+    wrapper(<CreatorProfilePage service="patreon" creatorId="42" />);
+    await screen.findByText("First post");
+    fireEvent.change(screen.getByLabelText("Search this creator's posts"), { target: { value: "42" } });
+    expect(await screen.findByRole("link", { name: "Open Unrelated title" })).toBeInTheDocument();
+    expect(screen.queryByText("ASMR")).toBeNull();
+    expect(loadCreatorFilter("patreon", "42").asmr).toBeUndefined();
   });
 
   it("searches this creator's posts", async () => {

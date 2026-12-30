@@ -182,7 +182,7 @@ current device's `downloadDir`. `restore_favorite_creators` replaces the local
 account. Importing still goes through `save_settings` and the frontend filter
 helpers.
 
-The JSON envelope is `format: "pawchive-settings"`, `version: 5`, `exportedAt`,
+The JSON envelope is `format: "pawchive-settings"`, `version: 7`, `exportedAt`,
 `appVersion`, `settings`, `creatorFilters` keyed by `<service>:<creatorId>`,
 and `favorites` as a newest-first list of
 `{ service, creatorId, name, publicId, addedAt }`. Backups never contain
@@ -193,7 +193,7 @@ keywords per filter. Duplicate favorite creators are rejected. Version 2 adds
 `skipSeconds`. The importer fills in 10 seconds for a missing interval in
 version 1. Version 3 adds `showOfflineLibrary`. Version 4 adds
 `playbackEngine` and migrates older backups to WebView. Version 5 adds
-`playbackStats` with a default of false. Version 6 adds `oledBlack` (off) and `mobileTabs` (all five tabs in the original order). After migration, every `AppSettings` field is required. Adding a field to
+`playbackStats` with a default of false. Version 6 adds `oledBlack` (off) and `mobileTabs` (all five tabs in the original order). Version 7 adds `asmrMode` (new installs prefer audio, earlier settings and backups keep audio only). After migration, every `AppSettings` field is required. Adding a field to
 `AppSettings` requires a bundle version bump and a migration. The optional
 `favorites` list keeps older v1 backups compatible.
 
@@ -287,6 +287,16 @@ these previews too.
   `showFilteredPosts` overrides the main Show filtered posts mode. Creator
   feeds apply the effective values client-side; the backend skips the global
   media, unavailable and keyword filters for creator pages.
+  The optional `asmrOverride` forces or rejects the ASMR label. Legacy
+  `asmr: false` means a manual rejection. Positive `asmr` values are cached
+  automatic matches, refreshed from the newest 40 unsearched posts on
+  profile visits. ASMR in the name or an audio share strictly above 30%
+  scores 100. Other automatic detection
+  uses a 60-point threshold with name, profile, recurring ASMR and trigger
+  terms, audio share and image-only signals. Prefer audio groups loaded
+  audio posts first, retaining feed order within each group. Badge only
+  preserves the feed. Audio and video accepts either kind. Audio only
+  requires an audio attachment. Manual creator audio filters take priority.
 - `localStorage["pawchive-creator-download-schedules"]` — recurring creator
   download schedules. Rows without `scanRetryAt` have no pending retry. An
   enabled schedule can retry a transient scan once, 15 minutes after its
@@ -455,4 +465,7 @@ Changing any shape requires an explicit migration.
   media files stay on disk. Only partial files from non-completed records are
   removed.
 - DB writes stay on `spawn_blocking`; migrations are append-only.
+- Creator search checks numeric IDs on the first page before text search.
+  A leading # requests an exact ID. Matches must belong to the requested
+  creator and service and pass normal feed filters.
 - Pagination remains 50 posts / 60 creators until a deliberate behavior change.

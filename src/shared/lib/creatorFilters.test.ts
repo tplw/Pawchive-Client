@@ -1,3 +1,4 @@
+import { assessAsmr } from "./asmr";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CreatorFilter, PostSummary } from "../types";
 import {
@@ -5,7 +6,6 @@ import {
   creatorPostFilterReason,
   emptyCreatorFilter,
   autoComicModeForCreator,
-  detectAsmrCreator,
   exportCreatorFilters,
   firstImageOnlyForCreator,
   importCreatorFilters,
@@ -118,13 +118,33 @@ describe("creator filters", () => {
   });
 
   it("detects ASMR creators from names and post text", () => {
-    expect(detectAsmrCreator("ASMR Haven", "", [])).toBe(true);
+    expect(assessAsmr("ASMR Haven", "", []).detected).toBe(true);
     expect(
-      detectAsmrCreator("Quiet Artist", "", [
+      assessAsmr("Quiet Artist", "", [
         post({ title: "ASMR whisper practice" }),
-      ]),
-    ).toBe(true);
-    expect(detectAsmrCreator("Ai", "", [])).toBe(false);
+      ]).detected,
+    ).toBe(false);
+    expect(assessAsmr("Ai", "", []).detected).toBe(false);
+  });
+
+  it("guarantees a match for ASMR names or strictly more than 30 percent audio", () => {
+    const feed = (n: number) => Array.from({ length: 10 }, (_, i) =>
+      post({ mediaKinds: i < n ? ["audio", "video"] : ["video"] }));
+    expect(assessAsmr("Quiet", "", feed(3)).detected).toBe(false);
+    expect(assessAsmr("Quiet", "", feed(4))).toMatchObject({ detected: true, score: 100 });
+    expect(assessAsmr("QuietASMR", "", feed(0))).toMatchObject({ detected: true, score: 100 });
+    expect(assessAsmr("ASMR Studio", "", feed(0)).score).toBe(100);
+  });
+
+  it("requires recurring signals and recognizes multilingual audio creators", () => {
+    const audio = (title: string) => post({ title, mediaKinds: ["audio"] });
+    expect(assessAsmr("Artist", "", [post({ title: "ASMR" }), post(), post()]).detected).toBe(false);
+    const multilingual = assessAsmr("Quiet", "", [audio("耳かき"), audio("助眠"), audio("속삭임")]);
+    expect(multilingual.detected).toBe(true);
+    expect(multilingual.signals.join(" ")).toContain("耳かき, 助眠, 속삭임");
+    expect(assessAsmr("Quiet", "", [audio("ASMR"), audio("ASMR"), audio("Song")]).detected).toBe(true);
+    expect(assessAsmr("Quiet", "", [audio("Music"), audio("Song"), audio("Album")]).score).toBe(100);
+    expect(assessAsmr("ＡＳＭＲ Studio", "", []).detected).toBe(true);
   });
 
   it("hides unavailable posts when the creator filter asks for it", () => {
@@ -338,7 +358,7 @@ describe("resolved creator filter", () => {
     const resolved = resolveCreatorFilter({
       filter: creatorFilter(),
       settings: mainSettings,
-      autoAudioOnly: true,
+      asmrMode: "audioOnly",
     });
 
     expect(resolved.mediaFilter).toBe("filesAndPictures");
@@ -348,6 +368,14 @@ describe("resolved creator filter", () => {
     expect(resolved.globalKeywords).toEqual(["spoiler"]);
     expect(resolved.audioOnly).toBe(true);
     expect(resolved.resolveDriveInfo).toBe(true);
+  });
+
+  it("keeps videos in audio and video mode and honors manual audio only", () => {
+    const filter = resolveCreatorFilter({ filter: creatorFilter(), settings: mainSettings, asmrMode: "audioVideo" });
+    expect(creatorPostFilterReason(post({ mediaKinds: ["video"] }), filter)).toBeUndefined();
+    expect(creatorPostFilterReason(post({ mediaKinds: ["image"] }), filter)).toBe("No audio or video");
+    const manual = resolveCreatorFilter({ filter: creatorFilter({ audioOnly: true }), settings: mainSettings, asmrMode: "audioVideo" });
+    expect(creatorPostFilterReason(post({ mediaKinds: ["video"] }), manual)).toBe("No audio");
   });
 
   it("uses explicit overrides and drops global keywords when replaced", () => {

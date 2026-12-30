@@ -104,7 +104,15 @@ pub(crate) fn parse(contents: &str) -> AppResult<SettingsBundle> {
                 .entry("mobileTabs")
                 .or_insert_with(|| AppSettings::default().mobile_tabs.into());
         }
-        value["version"] = 6.into();
+    }
+    if matches!(version, Some(1..=6)) {
+        if let Some(settings) = value
+            .get_mut("settings")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            settings.entry("asmrMode").or_insert("audioOnly".into());
+        }
+        value["version"] = 7.into();
     }
     validate_settings_shape(&value)?;
     let bundle = serde_json::from_value::<SettingsBundle>(value).map_err(|error| {
@@ -239,6 +247,21 @@ mod tests {
     }
 
     #[test]
+    fn migrates_asmr_mode_without_changing_prior_audio_only_behavior() {
+        let mut backup = serde_json::to_value(sample()).unwrap();
+        backup["version"] = 6.into();
+        backup["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("asmrMode");
+        let migrated = serde_json::to_value(parse(&backup.to_string()).unwrap()).unwrap();
+        assert_eq!(migrated["settings"]["asmrMode"], "audioOnly");
+        assert_eq!(migrated["version"], 7);
+        backup["version"] = 7.into();
+        assert!(parse(&backup.to_string()).is_err());
+    }
+
+    #[test]
     fn migrates_mobile_preferences_and_rejects_inaccessible_settings() {
         let mut backup = serde_json::to_value(sample()).unwrap();
         backup["version"] = 5.into();
@@ -280,13 +303,13 @@ mod tests {
         assert!(parse(&backup.to_string()).is_err());
         backup["version"] = 1.into();
         let migrated = parse(&backup.to_string()).unwrap();
-        assert_eq!(migrated.version, 6);
+        assert_eq!(migrated.version, 7);
         assert_eq!(migrated.settings.skip_seconds, 10);
         backup["settings"]["skipSeconds"] = 10.into();
         backup["version"] = 2.into();
         backup["settings"]["showOfflineLibrary"] = true.into();
         let migrated = parse(&backup.to_string()).unwrap();
-        assert_eq!(migrated.version, 6);
+        assert_eq!(migrated.version, 7);
         assert!(migrated.settings.show_offline_library);
         backup["version"] = 3.into();
         backup["settings"]

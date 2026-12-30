@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  AsmrMode,
   CreatorFilter,
   MediaFilter,
   PostSummary,
@@ -31,6 +32,7 @@ export interface ResolvedCreatorFilter extends CreatorFilter {
   globalKeywords: string[];
   /** True when pending provider posts must be resolved before filtering. */
   resolveDriveInfo: boolean;
+  audioVideoOnly: boolean;
 }
 
 /**
@@ -41,7 +43,7 @@ export interface ResolvedCreatorFilter extends CreatorFilter {
 export function resolveCreatorFilter({
   filter,
   settings,
-  autoAudioOnly = false,
+  asmrMode = "badgeOnly",
 }: {
   filter: CreatorFilter;
   settings: Pick<
@@ -53,9 +55,10 @@ export function resolveCreatorFilter({
     | "fetchDriveInfo"
     | "hiddenKeywords"
   >;
-  autoAudioOnly?: boolean;
+  asmrMode?: AsmrMode;
 }): ResolvedCreatorFilter {
-  const audioOnly = filter.audioOnly || autoAudioOnly;
+  const audioOnly = filter.audioOnly || asmrMode === "audioOnly";
+  const audioVideoOnly = !audioOnly && asmrMode === "audioVideo";
   const fetchDriveInfo =
     filter.fetchDriveInfo ?? settings.fetchDriveInfo !== "off";
   return {
@@ -73,7 +76,8 @@ export function resolveCreatorFilter({
     globalKeywords: filter.overrideGlobalKeywords
       ? []
       : settings.hiddenKeywords ?? [],
-    resolveDriveInfo: fetchDriveInfo || audioOnly,
+    audioVideoOnly,
+    resolveDriveInfo: fetchDriveInfo || audioOnly || audioVideoOnly || asmrMode === "preferAudio",
   };
 }
 
@@ -132,7 +136,10 @@ function normalizeCreatorFilter(parsed: unknown): CreatorFilter {
     ...(typeof value.fetchDriveInfo === "boolean"
       ? { fetchDriveInfo: value.fetchDriveInfo }
       : {}),
-    ...(typeof value.asmr === "boolean" ? { asmr: value.asmr } : {}),
+    ...(value.asmr === true ? { asmr: true } : {}),
+    ...(typeof value.asmrOverride === "boolean"
+      ? { asmrOverride: value.asmrOverride }
+      : value.asmr === false ? { asmrOverride: false } : {}),
   };
 }
 
@@ -146,18 +153,7 @@ function isValidFilterKey(key: string): boolean {
 }
 
 function filterHasStoredRules(filter: CreatorFilter): boolean {
-  return (
-    filter.audioOnly ||
-    filter.mediaFilterOverride === true ||
-    filter.hideUnavailableOverride === true ||
-    typeof filter.showFilteredPosts === "boolean" ||
-    filter.overrideGlobalKeywords ||
-    typeof filter.firstImageOnly === "boolean" ||
-    typeof filter.autoComicMode === "boolean" ||
-    typeof filter.fetchDriveInfo === "boolean" ||
-    filter.keywords.length > 0 ||
-    typeof filter.asmr === "boolean"
-  );
+  return filter.asmr === true || creatorFilterActive(filter);
 }
 
 function storageKey(service: string, creatorId: string): string {
@@ -306,7 +302,7 @@ export function creatorFilterActive(filter: CreatorFilter): boolean {
     typeof filter.autoComicMode === "boolean" ||
     typeof filter.fetchDriveInfo === "boolean" ||
     filter.keywords.length > 0 ||
-    typeof filter.asmr === "boolean"
+    typeof filter.asmrOverride === "boolean" || filter.asmr === false
   );
 }
 
@@ -328,28 +324,6 @@ export function autoComicModeForCreator(
   return loadCreatorFilter(service, creatorId).autoComicMode ?? globalDefault;
 }
 
-export function creatorNameLooksAsmr(name: string): boolean {
-  return /\basmr\b/i.test(name);
-}
-
-/** Detect ASMR creators from their name, profile text and recent post titles. */
-export function detectAsmrCreator(
-  name: string,
-  description: string | null | undefined,
-  posts: PostSummary[],
-): boolean {
-  const haystack = [
-    name,
-    description ?? "",
-    ...posts
-      .slice(0, 40)
-      .map((post) => `${post.title} ${post.excerpt}`),
-  ]
-    .join(" ")
-    .toLowerCase();
-  return /\basmr\b/.test(haystack) || haystack.includes("a.s.m.r");
-}
-
 export function postMatchesCreatorFilter(
   post: PostSummary,
   filter: CreatorFilter,
@@ -360,12 +334,15 @@ export function postMatchesCreatorFilter(
 
 export function creatorPostFilterReason(
   post: PostSummary,
-  filter: CreatorFilter,
+  filter: CreatorFilter & { audioVideoOnly?: boolean },
   globalKeywords: string[] = [],
 ): string | undefined {
   const reasons: string[] = [];
   if (filter.audioOnly && !post.mediaKinds.includes("audio")) {
     reasons.push(post.mediaPending ? "Audio not confirmed" : "No audio");
+  }
+  if (filter.audioVideoOnly && !post.mediaKinds.some(kind => kind === "audio" || kind === "video")) {
+    reasons.push(post.mediaPending ? "Audio or video not confirmed" : "No audio or video");
   }
   if (filter.mediaFilter === "filesAndPictures" && !post.attachmentCount && !post.mediaKinds.length) {
     reasons.push("No files or pictures");

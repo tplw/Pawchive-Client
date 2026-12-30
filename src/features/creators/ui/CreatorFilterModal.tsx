@@ -1,5 +1,5 @@
 import type { CreatorFilter } from "../../../shared/lib/creatorFilters";
-import type { MediaFilter } from "../../../shared/types";
+import type { AsmrMode, MediaFilter } from "../../../shared/types";
 import type { ReactNode } from "react";
 import { Button, Field, Modal, Toggle } from "../../../shared/ui";
 
@@ -9,7 +9,9 @@ export function CreatorFilterModal({
   name,
   filter,
   keywordText,
-  autoAudioOnly,
+  asmrExplanation,
+  asmrMode,
+  asmrHiddenCount,
   effectiveFilter,
   onUpdateFilter,
   onClear,
@@ -20,7 +22,9 @@ export function CreatorFilterModal({
   name: string;
   filter: CreatorFilter;
   keywordText: string;
-  autoAudioOnly: boolean;
+  asmrExplanation?: string;
+  asmrMode?: AsmrMode;
+  asmrHiddenCount?: number;
   effectiveFilter: CreatorFilter;
   onUpdateFilter: (filter: CreatorFilter) => void;
   onClear: () => void;
@@ -45,25 +49,36 @@ export function CreatorFilterModal({
     >
       <div className="space-y-5">
         <FilterGroup title="Creator">
-        <Toggle
-          checked={effectiveFilter.audioOnly}
-          onChange={(checked) => {
-            if (autoAudioOnly && !checked) {
-              onUpdateFilter({ ...filter, asmr: false, audioOnly: false });
-            } else {
-              onUpdateFilter({ ...filter, audioOnly: checked });
-            }
-          }}
-          label="Audio only"
-          description={
-            autoAudioOnly
-              ? "Auto-enabled because this creator is marked as ASMR."
-              : "Only show posts that include an audio attachment."
-          }
-        />
+        <Field label="ASMR creator" hint={asmrExplanation}>
+          <select
+            aria-label="ASMR creator"
+            className="h-9 w-full rounded-lg border border-line bg-base px-2.5 text-xs text-ink"
+            value={filter.asmrOverride === undefined ? "auto" : filter.asmrOverride ? "always" : "never"}
+            onChange={event => onUpdateFilter({
+              ...filter,
+              asmrOverride: event.target.value === "auto" ? undefined : event.target.value === "always",
+            })}
+          >
+            <option value="auto">Automatic</option>
+            <option value="always">Always mark as ASMR</option>
+            <option value="never">Never mark as ASMR</option>
+          </select>
+        </Field>
+        {asmrMode && <p className="text-xs text-muted">
+          {asmrMode === "badgeOnly" ? "ASMR badge only" : asmrMode === "preferAudio" ? "Audio posts appear first" :
+            `${asmrMode === "audioOnly" ? "Audio only" : "Audio and video"} · ${asmrHiddenCount} loaded posts filtered`}
+        </p>}
+        {asmrMode !== "audioOnly" && (
+          <Toggle
+            checked={filter.audioOnly}
+            onChange={audioOnly => onUpdateFilter({ ...filter, audioOnly })}
+            label="Audio only"
+            description="Only show posts that include an audio attachment."
+          />
+        )}
         <Field
           label="Cloud drive info"
-          hint="Follows the main Settings option until you override it here. Audio only also resolves pending posts."
+          hint="Follows the main Settings option until you override it here. ASMR media filters and Audio only also resolve pending posts."
         >
           <select
             value={

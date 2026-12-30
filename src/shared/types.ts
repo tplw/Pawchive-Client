@@ -237,9 +237,12 @@ export interface CreatorFilter {
   keywords: string[];
   /** undefined = use the main setting, true = on, false = off. */
   fetchDriveInfo?: boolean;
-  /** undefined = auto-detect, true = manually tagged, false = manually rejected. */
+  /** Cached positive detection. Legacy false values mean a manual rejection. */
   asmr?: boolean;
+  asmrOverride?: boolean;
 }
+
+export type AsmrMode = "badgeOnly" | "preferAudio" | "audioVideo" | "audioOnly";
 
 export type PlaybackEngine = "automatic" | "native" | "webView";
 
@@ -271,6 +274,7 @@ export interface AppSettings {
   /** Resolve cloud-drive metadata in feeds instead of waiting for a post to open. */
   fetchDriveInfo: DriveInfoFetch;
   autoDetectAsmr: boolean;
+  asmrMode: AsmrMode;
   autoSyncFavorites: boolean;
   cacheSizeMb: number;
   mediaCacheSizeMb: number;

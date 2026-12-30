@@ -429,6 +429,7 @@ mod tests {
         let changed = AppSettings {
             sidebar_visible: false,
             show_vlc_button: false,
+            asmr_mode: crate::shared::models::AsmrMode::AudioVideo,
             playback_engine: crate::shared::models::PlaybackEngine::Native,
             playback_stats: true,
             oled_black: true,
@@ -447,6 +448,7 @@ mod tests {
         drop(db);
         let db = Db::open(&file).unwrap();
         let loaded = db.load_settings().unwrap();
+        assert_eq!(loaded.asmr_mode, changed.asmr_mode);
         assert!(loaded.oled_black);
         assert_eq!(loaded.mobile_tabs, changed.mobile_tabs);
         assert!(!loaded.sidebar_visible);

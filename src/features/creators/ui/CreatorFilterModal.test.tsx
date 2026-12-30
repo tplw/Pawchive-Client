@@ -19,7 +19,6 @@ describe("creator filter modal", () => {
         name="Test creator"
         filter={filter}
         keywordText=""
-        autoAudioOnly={false}
         effectiveFilter={filter}
         onUpdateFilter={() => undefined}
         onClear={() => undefined}
@@ -31,7 +30,7 @@ describe("creator filter modal", () => {
     expect(screen.getByText("Posts")).toBeInTheDocument();
     expect(screen.getByText("Comic mode")).toBeInTheDocument();
     expect(screen.getByText("Keywords")).toBeInTheDocument();
-    expect(screen.queryByText("ASMR creator")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("ASMR creator")).toHaveDisplayValue("Automatic");
     expect(screen.getAllByDisplayValue("Use main setting")).toHaveLength(5);
   });
 
@@ -44,7 +43,6 @@ describe("creator filter modal", () => {
         name="Test creator"
         filter={filter}
         keywordText=""
-        autoAudioOnly={false}
         effectiveFilter={{ ...filter, hideUnavailable: true }}
         onUpdateFilter={onUpdateFilter}
         onClear={() => undefined}
@@ -97,7 +95,6 @@ describe("creator filter modal", () => {
         name="Test creator"
         filter={filter}
         keywordText=""
-        autoAudioOnly={false}
         effectiveFilter={filter}
         onUpdateFilter={onUpdateFilter}
         onClear={() => undefined}

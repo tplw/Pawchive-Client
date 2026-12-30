@@ -84,6 +84,17 @@ describe("settings", () => {
     vi.mocked(save).mockResolvedValue("/tmp/pawchive-settings.json");
   });
 
+  it("saves the ASMR post preference separately from detection", async () => {
+    wrapper(<SettingsPage />);
+    expect(screen.queryByText("Reset ASMR detections")).toBeNull();
+    const mode = screen.getByLabelText("ASMR posts");
+    expect(mode).toHaveValue("preferAudio");
+    fireEvent.change(mode, { target: { value: "audioVideo" } });
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ autoDetectAsmr: true, asmrMode: "audioVideo" }),
+    ));
+  });
+
   it("saves the opt-in stats setting and hides the removed panels", async () => {
     wrapper(<SettingsPage />);
     await screen.findByText("Playback statistics");
