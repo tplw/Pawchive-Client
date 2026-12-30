@@ -15,6 +15,7 @@ import {
   saveCreatorFilter,
 } from "../../../shared/lib/creatorFilters";
 import { useAppStore } from "../../../app/store";
+import * as router from "../../../shared/lib/router";
 import { queryKeys } from "../../../shared/query/keys";
 import type { CreatorSummary, PostSummary } from "../../../shared/types";
 import { CreatorProfilePage } from "./CreatorProfile";
@@ -710,7 +711,16 @@ describe("creator profile", () => {
     expect(
       (await screen.findByText("Image post")).closest("article"),
     ).toHaveAttribute("data-filtered-out", "true");
-    expect(screen.getByText("Images only")).toBeInTheDocument();
+    expect(screen.queryByText("Images only")).toBeNull();
+    const navigate = vi.spyOn(router, "navigate").mockImplementation(() => undefined);
+    try {
+      fireEvent.click(screen.getByRole("link", { name: "Open Image post" }));
+      expect(navigate).toHaveBeenCalledWith(expect.objectContaining({
+        name: "post", postId: "image", filterReason: "Images only",
+      }));
+    } finally {
+      navigate.mockRestore();
+    }
     inherited.unmount();
 
     saveCreatorFilter("patreon", "42", {
