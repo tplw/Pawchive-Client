@@ -502,7 +502,14 @@ export type PageName =
 
 export type TabName = "home" | "discover" | "search" | "downloads" | "settings";
 
+export interface DiscoverFeed {
+  feed: "popular" | "recent";
+  service: string;
+}
+
 export interface Route {
+  /** In-memory post origin. Keep shared post URLs independent of the feed. */
+  discover?: DiscoverFeed;
   name: PageName;
   service?: string;
   creatorId?: string;

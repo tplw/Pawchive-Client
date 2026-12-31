@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { memo, useEffect, useId, useMemo, useState } from "react";
+import { memo, useId, useMemo, useState } from "react";
 import { api } from "../../../shared/api";
 import { serviceLabel } from "../../../shared/lib/constants";
 import { cn, formatBytes, formatRelative } from "../../../shared/lib/format";
@@ -31,7 +31,7 @@ import { ImageViewer } from "../../media/ui/ImageViewer";
 import { MediaThumbnail } from "../../media/ui/MediaThumbnail";
 import { isMobile } from "../../../shared/lib/platform";
 import { Button, ConfirmDialog, IconButton } from "../../../shared/ui";
-import type { Attachment, DownloadRecord } from "../../../shared/types";
+import type { DownloadRecord } from "../../../shared/types";
 
 const HEALTH_MESSAGE = {
   disconnected: "Downloads folder unavailable. Reconnect the drive or restore the folder, then check again.",
@@ -73,7 +73,6 @@ export const DownloadRow = memo(function DownloadRow({
   const reportError = useAppStore((state) => state.reportError);
   const hideSourceTags = useAppStore((state) => state.settings.hideSourceTags);
   const enqueue = usePlayerStore((state) => state.enqueue);
-  const [localUrl, setLocalUrl] = useState<string | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const active = record.status === "queued" || record.status === "downloading";
@@ -85,28 +84,7 @@ export const DownloadRow = memo(function DownloadRow({
       ? Math.min(100, (record.downloadedBytes / record.totalBytes) * 100)
       : null;
 
-  useEffect(() => {
-    let cancelled = false;
-    if (!issue && record.status === "completed" && record.mediaKind === "image") {
-      void api
-        .localMediaUrl(record.filePath)
-        .then((url) => {
-          if (!cancelled) setLocalUrl(url);
-        })
-        .catch(() => undefined);
-    } else {
-      setLocalUrl(null);
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [issue, record.filePath, record.mediaKind, record.status]);
-
-  const image = useMemo<Attachment>(
-    () =>
-      attachmentFromDownload(offline ? { ...record, thumbnailUrl: null } : record, localUrl, offline),
-    [localUrl, record, offline],
-  );
+  const image = useMemo(() => attachmentFromDownload(record), [record]);
 
   const control = useMutation({
     networkMode: "always",
@@ -173,7 +151,6 @@ export const DownloadRow = memo(function DownloadRow({
   const open = () => {
     if (!canOpen) return;
     if (record.mediaKind === "image") {
-      if (offline && !localUrl && !onOpenImage) return toast("error", "Local image unavailable");
       if (offline && onOpenImage) {
         onOpenImage(record);
         return;
@@ -367,6 +344,7 @@ export const DownloadRow = memo(function DownloadRow({
 
       {viewerOpen && !issue && record.mediaKind === "image" ? (
         <ImageViewer
+          offlineOnly
           images={[image]}
           index={0}
           onIndexChange={() => undefined}

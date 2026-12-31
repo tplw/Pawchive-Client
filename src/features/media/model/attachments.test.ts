@@ -69,14 +69,15 @@ describe("media attachments", () => {
       mediaKind: "image",
     };
 
-    const attachment = attachmentFromDownload(imageDownload, null);
+    const attachment = attachmentFromDownload(imageDownload);
 
+    expect(attachment.localPath).toBe(imageDownload.filePath);
     expect(attachment.url).toBe(imageDownload.url);
     expect(attachment.thumbnailUrl).toBe(imageDownload.thumbnailUrl);
   });
 
   it("converts a download into an image attachment and queue item", () => {
-    const attachment = attachmentFromDownload(download, download.filePath);
+    const attachment = attachmentFromDownload(download);
     expect(attachment).toMatchObject({
       name: "Clip",
       path: "/tmp/clip.mp4",

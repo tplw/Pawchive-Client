@@ -46,6 +46,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Previous and Next now follow the selected Discover feed and service filter across creators and pages.
+- Opening an image in Downloads now shows the full-resolution saved file, even offline.
 - Finish caching a fast range stream when the disk writer falls behind and the missing bytes are still in the rewind buffer.
 - Keep resume positions separate for MEGA folder files and Google Drive links. Match downloads from custom folders to their original posts.
 - Keep playback responsive when browser storage fills up. Retry expired offline image links, failed artwork storage and video previews with missing covers.

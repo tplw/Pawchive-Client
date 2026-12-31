@@ -61,50 +61,35 @@ import { withProviderPassword } from "../../../shared/lib/providerPasswords";
 import { useDownloadActions } from "../../downloads/model/useDownloadActions";
 import { queueItemFromAttachment } from "../../player/model/queue";
 import { Badge, Button, EmptyState, Spinner } from "../../../shared/ui";
-import type { Attachment, PlaylistItemInput } from "../../../shared/types";
+import { useDiscoverNeighbors } from "../model/useDiscoverPosts";
+import type { Attachment, DiscoverFeed, PlaylistItemInput, PostSummary } from "../../../shared/types";
 
 // Sticky for the session: once comic mode is enabled it stays on while the
 // user moves between posts.
 let savedComicMode = false;
 
-export function PostDetailPage({
-  service,
-  creatorId,
-  postId,
-  filterReason,
-}: {
-  service: string;
-  creatorId: string;
-  postId: string;
-  filterReason?: string;
-}) {
+type PostProps = ComicAnchor & { filterReason?: string };
+
+export function PostDetailPage({ discover, ...post }: PostProps & { discover?: DiscoverFeed }) {
   const blocked = useAppStore((state) =>
-    isCreatorBlocked(state.settings.blockedCreators ?? [], service, creatorId),
+    isCreatorBlocked(state.settings.blockedCreators ?? [], post.service, post.creatorId),
   );
   if (blocked) {
-    return <BlockedCreatorRedirect service={service} creatorId={creatorId} />;
+    return <BlockedCreatorRedirect service={post.service} creatorId={post.creatorId} />;
   }
-  return (
-    <PostDetailContent
-      service={service}
-      creatorId={creatorId}
-      postId={postId}
-      filterReason={filterReason}
-    />
-  );
+  return discover
+    ? <DiscoverDetail post={post} origin={discover} />
+    : <PostDetailContent {...post} />;
+}
+
+function DiscoverDetail({ post, origin }: { post: PostProps; origin: DiscoverFeed }) {
+  const neighbors = useDiscoverNeighbors(origin, post);
+  return <PostDetailContent {...post} discover={origin} neighbors={neighbors} />;
 }
 
 function PostDetailContent({
-  service,
-  creatorId,
-  postId,
-  filterReason,
-}: {
-  service: string;
-  creatorId: string;
-  postId: string;
-  filterReason?: string;
-}) {
+  service, creatorId, postId, filterReason, discover, neighbors,
+}: PostProps & { discover?: DiscoverFeed; neighbors?: ReturnType<typeof useDiscoverNeighbors> }) {
   const toast = useAppStore((state) => state.toast);
   const reportError = useAppStore((state) => state.reportError);
   const config = useAppStore((state) => state.config);
@@ -214,18 +199,28 @@ function PostDetailContent({
                 ? "Back to post"
                 : `Back to ${creatorName}`;
 
-  const openPost = (nextPostId: string) => {
+  const openPost = (target: PostProps) => {
     setNavigating(true);
-    // Previous/Next should replace the current post so the original back
-    // context and label survive post-to-post browsing.
-    const nextFilterReason = filterReasonInActiveFeed({ service, creatorId, postId: nextPostId });
-    replaceRoute({
-      name: "post",
-      service,
-      creatorId,
-      postId: nextPostId,
-      ...(nextFilterReason ? { filterReason: nextFilterReason } : {}),
-    });
+    // Keep the original back context even when Discover crosses creators.
+    replaceRoute({ name: "post", ...target, ...(discover ? { discover } : {}) });
+  };
+
+  const discoverTarget = (post: PostSummary): PostProps => ({
+    service: post.service, creatorId: post.user, postId: post.id,
+    ...(post.filteredOut ? { filterReason: post.filterReason ?? "Hidden by content filters" } : {}),
+  });
+
+  const loadNext = async () => {
+    const route = useAppStore.getState().route;
+    try {
+      const next = await neighbors?.loadNext?.();
+      if (route !== useAppStore.getState().route) return;
+      if (next === "continue") toast("info", "No matches on these pages", "Select Next post to keep looking.");
+      else if (next) openPost(discoverTarget(next));
+      else toast("info", "No more posts in this feed");
+    } catch (error) {
+      if (route === useAppStore.getState().route) reportError(error, "Could not load more posts");
+    }
   };
 
   const unlockAttachment = async (attachment: Attachment) => {
@@ -393,24 +388,23 @@ function PostDetailContent({
     }
   };
 
-  const previousPostId = detail
-    ? neighborForPost({
-        service,
-        creatorId,
-        postId,
-        direction: -1,
-        fallbackId: detail.prev ?? null,
-      })
-    : null;
-  const nextPostId = detail
-    ? neighborForPost({
-        service,
-        creatorId,
-        postId,
-        direction: 1,
-        fallbackId: detail.next ?? null,
-      })
-    : null;
+  const adjacentPost = (direction: -1 | 1): PostProps | null => {
+    if (!detail) return null;
+    if (neighbors) {
+      const post = direction === -1 ? neighbors.previous : neighbors.next;
+      return post ? discoverTarget(post) : null;
+    }
+    const id = neighborForPost({
+      service, creatorId, postId, direction,
+      fallbackId: (direction === -1 ? detail.prev : detail.next) ?? null,
+    });
+    if (!id) return null;
+    const target = { service, creatorId, postId: id };
+    const reason = filterReasonInActiveFeed(target);
+    return reason ? { ...target, filterReason: reason } : target;
+  };
+  const previousPost = adjacentPost(-1);
+  const nextPost = adjacentPost(1);
 
   const hasNextComicPost =
     nextPostsInActiveFeed({ service, creatorId, postId }, 1).length > 0;
@@ -777,24 +771,25 @@ function PostDetailContent({
         <ArrowLeft className="h-3.5 w-3.5" /> {backLabel}
       </button>
 
-      {nextPostId || previousPostId ? (
+      {nextPost || previousPost || neighbors?.loadNext ? (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          {previousPostId ? (
+          {previousPost ? (
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => openPost(previousPostId)}
+              onClick={() => openPost(previousPost)}
             >
               <ArrowLeft className="h-3.5 w-3.5" /> Previous post
             </Button>
           ) : (
             <span />
           )}
-          {nextPostId ? (
+          {nextPost || neighbors?.loadNext ? (
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => openPost(nextPostId)}
+              loading={neighbors?.loading}
+              onClick={() => nextPost ? openPost(nextPost) : void loadNext()}
             >
               Next post <ArrowRight className="h-3.5 w-3.5" />
             </Button>

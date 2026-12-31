@@ -85,7 +85,7 @@ export function OfflineLibrary({ onClose }: { onClose: () => void }) {
   function openImage(record: DownloadRecord, files = matches) {
     const images = files.filter(file => !file.fileHealth && file.mediaKind === "image");
     setViewer({
-      images: images.map(file => attachmentFromDownload(file, null, true)),
+      images: images.map(attachmentFromDownload),
       index: images.findIndex(file => file.id === record.id),
     });
   }

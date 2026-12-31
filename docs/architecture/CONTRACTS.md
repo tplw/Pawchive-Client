@@ -248,6 +248,10 @@ Event names and payload field names stay unchanged.
 
 Preserve hash parsing/serialization, tab stacks, `previousRoute`, keyed post
 remounts, the fixed search route key and scroll restoration.
+Posts opened from Discover carry the feed and service filter in memory only.
+Previous and Next use the cached Discover order and replace the current post
+so Back returns to Discover. Next checks up to three more pages per click
+when filters hide all remaining posts.
 
 ## Browser storage
 
@@ -389,6 +393,8 @@ Changing any shape requires an explicit migration.
   Older downloads acquire their first baseline on inspection. Future checks
   run when file metadata changes. A mismatch disables local playback and
   the existing repair actions remain available. Never delete a duplicate.
+- Downloads and Offline Library open completed images through `local_media_url`
+  using the saved file path. Remote thumbnails are only for list previews.
 - `list_downloads(offline: true)` returns completed records without remote
   thumbnail lookups. It also scans the current download root recursively for
   nonempty audio, video and image files outside tracked paths. These rows

@@ -14,6 +14,8 @@ import { DeferGridImages } from "../../../shared/CardGrid";
 import { cn, formatDate } from "../../../shared/lib/format";
 import { activate } from "../../../shared/lib/a11y";
 import { useInView } from "../../../shared/lib/useInView";
+import { needsMediaSummary, unavailableReason } from "../model/feed";
+import { DiscoverFeedContext } from "../model/useDiscoverPosts";
 import { navigate } from "../../../shared/lib/router";
 import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
@@ -50,11 +52,7 @@ export const PostCard = memo(function PostCard({
   enrichMedia?: boolean;
   resolveDriveInfo?: boolean;
 }) {
-  const needsEnrichment =
-    post.attachmentCount > 0 &&
-    ((enrichMedia && (post.mediaKinds?.length ?? 0) === 0) ||
-      (resolveDriveInfo && post.mediaPending === true));
-  return needsEnrichment ? (
+  return needsMediaSummary(post, enrichMedia, resolveDriveInfo) ? (
     <EnrichedPostCard post={post} resolveDriveInfo={resolveDriveInfo} />
   ) : (
     <PostCardBody post={post} />
@@ -101,8 +99,7 @@ function EnrichedPostCard({
         attachmentCount: mediaInfo.data.attachmentCount,
         mediaPending: mediaInfo.data.mediaPending,
         hasCloudLinks: mediaInfo.data.hasCloudLinks ?? post.hasCloudLinks,
-        ...(unavailable ? { filteredOut: true, filterReason: post.filterReason?.includes("Media is unavailable")
-          ? post.filterReason : [post.filterReason, "Media is unavailable"].filter(Boolean).join(" · ") } : {}),
+        ...(unavailable ? { filteredOut: true, filterReason: unavailableReason(post.filterReason) } : {}),
       }
     : post;
   return <PostCardBody post={displayPost} cardRef={cardRef} />;
@@ -115,6 +112,7 @@ function PostCardBody({
   post: PostSummary;
   cardRef?: RefObject<HTMLElement | null>;
 }) {
+  const discover = useContext(DiscoverFeedContext);
   const cacheArtwork = useAppStore(state => state.settings.cacheMedia);
   const defer = useContext(DeferGridImages) && !cacheArtwork;
   const [imageFailed, setImageFailed] = useState(false);
@@ -154,6 +152,7 @@ function PostCardBody({
       creatorId: post.user,
       postId: post.id,
       ...(filterReason ? { filterReason } : {}),
+      ...(discover ? { discover } : {}),
     });
 
   const thumbnail = (

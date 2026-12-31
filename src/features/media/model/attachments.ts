@@ -24,28 +24,18 @@ export function attachmentFromPlaylistItem(
   };
 }
 
-/**
- * Build the image-viewer attachment for a completed download. When the local
- * file URL is not ready, keep the original full media URL as the viewer source.
- * The thumbnail must only ever be preview art; using it as the source would
- * leave the viewer showing the low-resolution image after the fetch finishes.
- */
-export function attachmentFromDownload(
-  record: DownloadRecord,
-  displayUrl: string | null,
-  offline = false,
-): Attachment {
-  const source = displayUrl ?? record.url;
+/** The viewer resolves the saved path on open and can renew expired loopback URLs. */
+export function attachmentFromDownload(record: DownloadRecord): Attachment {
   return {
     name: record.title || record.fileName,
     path: record.filePath,
-    url: source,
+    url: record.url,
     thumbnailUrl: record.thumbnailUrl ?? record.url,
     kind: "image",
-    provider: providerForUrl(source),
+    provider: providerForUrl(record.url),
     ext: record.fileName.split(".").pop() ?? "",
     previewOnly: false,
-    ...(offline ? { localPath: record.filePath } : {}),
+    localPath: record.filePath,
   };
 }
 

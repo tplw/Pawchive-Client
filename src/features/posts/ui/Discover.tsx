@@ -5,7 +5,7 @@ import { api } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib/constants";
 import { nextOffset } from "../../../shared/query/pagination";
 import { visibleCreators } from "../../creators/model/feed";
-import { visiblePosts } from "../model/feed";
+import { DiscoverFeedContext, useDiscoverPosts } from "../model/useDiscoverPosts";
 import { rememberActivePostFeed } from "../model/postNavigation";
 import { queryKeys } from "../../../shared/query/keys";
 import { cn } from "../../../shared/lib/format";
@@ -65,25 +65,8 @@ export function DiscoverPage() {
   const postMetrics = postGridMetrics(postCardSize);
   const creatorMetrics = creatorGridMetrics(postCardSize);
 
-  const posts = useInfiniteQuery({
-    queryKey: queryKeys.postsDiscover(),
-    queryFn: ({ pageParam, signal }) =>
-      api.getRecentPosts({ offset: pageParam, signal }),
-    initialPageParam: 0,
-    getNextPageParam: (last) => nextOffset(last, 50),
-    enabled: tab === "posts" && feed === "recent",
-    staleTime: 60_000,
-  });
-
-  const popular = useInfiniteQuery({
-    queryKey: queryKeys.postsPopular(),
-    queryFn: ({ pageParam, signal }) =>
-      api.getPopularPosts({ offset: pageParam, signal }),
-    initialPageParam: 0,
-    getNextPageParam: (last) => nextOffset(last, 50),
-    enabled: tab === "posts" && feed === "popular",
-    staleTime: 60_000,
-  });
+  const origin = useMemo(() => ({ feed, service }), [feed, service]);
+  const { query: activePosts, items: visiblePostItems } = useDiscoverPosts(origin, tab === "posts");
 
   const creators = useInfiniteQuery({
     queryKey: queryKeys.creatorsDiscover(service, sort),
@@ -99,25 +82,6 @@ export function DiscoverPage() {
     enabled: tab === "creators",
     staleTime: 60_000,
   });
-
-  const activePosts = feed === "popular" ? popular : posts;
-
-  const postItems = useMemo(
-    () =>
-      visiblePosts(
-        (activePosts.data?.pages ?? []).flatMap((page) => page.items),
-        blockedCreators,
-      ),
-    [activePosts.data, blockedCreators],
-  );
-
-  const visiblePostItems = useMemo(
-    () =>
-      service
-        ? postItems.filter((post) => post.service === service)
-        : postItems,
-    [postItems, service],
-  );
 
   useEffect(() => {
     if (tab !== "posts") return;
@@ -283,7 +247,7 @@ export function DiscoverPage() {
               }
             />
           ) : (
-            <>
+            <DiscoverFeedContext.Provider value={origin}>
               <CardGrid
                 items={visiblePostItems}
                 getKey={(post) => `${post.service}:${post.user}:${post.id}`}
@@ -303,7 +267,7 @@ export function DiscoverPage() {
                   <LoaderCircle className="h-5 w-5 animate-spin text-accent" />
                 </div>
               ) : null}
-            </>
+            </DiscoverFeedContext.Provider>
           )}
         </>
       ) : (
