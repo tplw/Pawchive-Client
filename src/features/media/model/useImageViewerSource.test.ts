@@ -280,3 +280,21 @@ describe("image viewer source", () => {
     cache.mockRestore();
   });
 });
+
+it("renews an evicted local token once and never falls back online in offline mode", async () => {
+  const path = "/Downloads/page.jpg";
+  const page = { ...image, localPath: path };
+  const local = vi.spyOn(api, "localMediaUrl").mockResolvedValueOnce("old").mockResolvedValue("new");
+  try {
+    const { result } = renderHook(() => useImageViewerSource({ image: page, cacheMedia: false, offlineOnly: true }));
+    await waitFor(() => expect(result.current.displaySrc).toBe("old"));
+    act(() => result.current.handleImageError());
+    await waitFor(() => expect(result.current.displaySrc).toBe("new"));
+    expect(local).toHaveBeenLastCalledWith(path, { fresh: true });
+    act(() => result.current.handleImageError());
+    expect(result.current.failed).toBe(true);
+    expect(local).toHaveBeenCalledTimes(2);
+  } finally {
+    local.mockRestore();
+  }
+});

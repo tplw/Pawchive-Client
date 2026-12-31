@@ -1,5 +1,5 @@
 use crate::infra::streaming::PlaybackPriority;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -7,6 +7,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Default)]
 struct Queue {
     waiting: VecDeque<String>,
+    signals: HashMap<String, Arc<Notify>>,
     pausing: HashSet<String>,
     running: usize,
     limit: usize,
@@ -15,7 +16,6 @@ struct Queue {
 /// Register before spawning so executor scheduling cannot reorder the queue.
 pub(crate) struct DownloadGate {
     queue: Mutex<Queue>,
-    changed: Notify,
     priority: Arc<PlaybackPriority>,
 }
 
@@ -33,7 +33,6 @@ impl DownloadGate {
                 limit: limit.clamp(1, 4),
                 ..Default::default()
             }),
-            changed: Notify::new(),
             priority,
         }
     }
@@ -42,12 +41,23 @@ impl DownloadGate {
         self.queue.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    // Each admission passes the baton to the next FIFO waiter. notify_one
+    // retains a permit if the next worker has not started waiting yet.
+    fn wake_front(&self, queue: &Queue) {
+        if queue.running < queue.limit {
+            if let Some(signal) = queue.waiting.front().and_then(|id| queue.signals.get(id)) {
+                signal.notify_one();
+            }
+        }
+    }
+
     pub fn limit(&self) -> usize {
         self.lock().limit
     }
     pub fn resize(&self, limit: usize) {
-        self.lock().limit = limit.clamp(1, 4);
-        self.changed.notify_waiters();
+        let mut queue = self.lock();
+        queue.limit = limit.clamp(1, 4);
+        self.wake_front(&queue);
     }
     pub fn register(&self, id: &str) {
         self.lock().waiting.push_back(id.to_owned());
@@ -59,8 +69,7 @@ impl DownloadGate {
         };
         queue.waiting.remove(index);
         queue.waiting.push_front(id.to_owned());
-        drop(queue);
-        self.changed.notify_waiters();
+        self.wake_front(&queue);
         true
     }
 
@@ -72,25 +81,35 @@ impl DownloadGate {
     }
 
     pub async fn acquire(&self, id: &str, token: &CancellationToken) -> Option<Slot<'_>> {
+        let signal = Arc::new(Notify::new());
+        self.lock().signals.insert(id.to_owned(), signal.clone());
         loop {
-            let changed = self.changed.notified();
             let idle = self.priority.idle.notified();
-            {
+            let front = {
                 let mut queue = self.lock();
+                let front = queue.waiting.front().is_some_and(|v| v == id);
                 if token.is_cancelled() {
+                    queue.signals.remove(id);
                     queue.waiting.retain(|v| v != id);
-                    self.changed.notify_waiters();
+                    if front {
+                        self.wake_front(&queue);
+                    }
                     return None;
                 }
-                let limit = self.priority.effective_download_limit(queue.limit);
-                if queue.running < limit && queue.waiting.front().is_some_and(|v| v == id) {
+                if front && queue.running < self.priority.effective_download_limit(queue.limit) {
                     queue.waiting.pop_front();
+                    queue.signals.remove(id);
                     queue.running += 1;
-                    self.changed.notify_waiters();
+                    self.wake_front(&queue);
                     return Some(Slot(self));
                 }
+                front
+            };
+            tokio::select! {
+                _ = token.cancelled() => {},
+                _ = signal.notified() => {},
+                _ = idle, if front => {},
             }
-            tokio::select! { _ = token.cancelled() => {}, _ = changed => {}, _ = idle => {} }
         }
     }
 }
@@ -98,8 +117,9 @@ impl DownloadGate {
 pub(crate) struct Slot<'a>(&'a DownloadGate);
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
-        self.0.lock().running -= 1;
-        self.0.changed.notify_waiters();
+        let mut queue = self.0.lock();
+        queue.running -= 1;
+        self.0.wake_front(&queue);
     }
 }
 
@@ -186,5 +206,44 @@ mod tests {
         assert_eq!(gate.lock().running, 2);
         drop(a);
         drop(c);
+    }
+}
+
+#[tokio::test]
+async fn queue_poll_count_scales_linearly() {
+    use std::future::Future;
+    for n in [100, 250, 500] {
+        let gate = Arc::new(DownloadGate::new(1));
+        let token = CancellationToken::new();
+        let ids: Vec<_> = (0..=n).map(|i| i.to_string()).collect();
+        for id in &ids {
+            gate.register(id)
+        }
+        let first = gate.acquire(&ids[0], &token).await.unwrap();
+        let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut jobs = tokio::task::JoinSet::new();
+        for id in ids.into_iter().skip(1) {
+            let g = gate.clone();
+            let t = token.clone();
+            let count = polls.clone();
+            jobs.spawn(async move {
+                let mut fut = Box::pin(g.acquire(&id, &t));
+                let _slot = std::future::poll_fn(move |cx| {
+                    count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    fut.as_mut().poll(cx)
+                })
+                .await;
+                tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+            });
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        drop(first);
+        while let Some(r) = jobs.join_next().await {
+            r.unwrap();
+        }
+        let count = polls.load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!("gate {n} polls {count}");
+        assert!(count <= n * 4, "unexpected wakeup fanout: {count}");
     }
 }

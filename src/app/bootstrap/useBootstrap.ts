@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useAppStore } from "../store";
 import { usePlayerStore } from "../../features/player/model/store";
+import { clearPostFeeds } from "../../features/posts/model/postNavigation";
 import { hexToRgbTriplet } from "../../shared/lib/format";
 
 /** One-time app startup, theme application and player settings sync. */
@@ -9,6 +10,13 @@ export function useBootstrap() {
   const settings = useAppStore((state) => state.settings);
   const initialize = useAppStore((state) => state.initialize);
   const initialized = useRef(false);
+  const browsingPosts = useAppStore(state => ["discover", "search", "creator", "post"].includes(state.route.name));
+
+  useEffect(() => {
+    if (browsingPosts) return;
+    const timer = window.setTimeout(clearPostFeeds, 120_000);
+    return () => window.clearTimeout(timer);
+  }, [browsingPosts]);
 
   useEffect(() => {
     if (initialized.current) return;

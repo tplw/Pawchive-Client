@@ -111,16 +111,17 @@ impl Db {
         // Filter blocked creators in SQL (case-insensitively, matching
         // is_creator_blocked) so the page, its total and has_more all agree.
         if !blocked.is_empty() {
-            let pairs = blocked
-                .iter()
-                .map(|_| "(service = ? COLLATE NOCASE AND id = ? COLLATE NOCASE)")
-                .collect::<Vec<_>>()
-                .join(" OR ");
-            where_parts.push(format!("NOT ({pairs})"));
-            for (service, id) in blocked {
-                values.push(SqlValue::Text(service.clone()));
-                values.push(SqlValue::Text(id.clone()));
-            }
+            // Use one indexed NOT IN key. A tuple comparison scans the whole
+            // blocklist on misses, and an OR chain hits SQLite's depth limit.
+            where_parts.push(
+                "json_array(service,id) COLLATE NOCASE NOT IN
+                 (SELECT json_array(json_extract(value,'$[0]'),json_extract(value,'$[1]'))
+                  FROM json_each(?))"
+                    .into(),
+            );
+            values.push(SqlValue::Text(serde_json::to_string(blocked).map_err(
+                |err| crate::shared::error::AppError::Internal(err.to_string()),
+            )?));
         }
         let where_sql = if where_parts.is_empty() {
             String::new()
@@ -152,9 +153,8 @@ impl Db {
                     total,
                 )
             } else {
-                // The reader never writes to main. Any commit by the writer
-                // invalidates the cached search, including sync and imports.
-                let version: i64 = tx.query_row("PRAGMA main.data_version", [], |r| r.get(0))?;
+                let version: i64 =
+                    tx.query_row("SELECT revision FROM creator_revision", [], |r| r.get(0))?;
                 let total = if let Some(hit) = cache.as_ref().filter(|c| {
                     c.version == version
                         && c.filter == where_sql
@@ -391,4 +391,48 @@ impl Db {
     }
 
     /* ------------------------------ playlists ------------------------------ */
+}
+
+#[cfg(test)]
+#[test]
+fn progress_writes_do_not_rebuild_creator_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(&dir.path().join("directory.sqlite3")).unwrap();
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO creators(service,id,name) VALUES ('fanbox','1','Apple')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let page = || {
+        db.query_creators("apple", None, "name", 0, 60, &[])
+            .unwrap()
+            .1
+    };
+    let changes = || {
+        db.directory
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .conn
+            .total_changes()
+    };
+    assert_eq!(page(), 1);
+    let before = changes();
+    db.with_conn(|conn| {
+        conn.execute("INSERT INTO playback_progress VALUES ('clip',15,90,1)", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(page(), 1);
+    assert_eq!(changes(), before);
+    db.with_conn(|conn| {
+        conn.execute("UPDATE creators SET name='Pear'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(page(), 0);
 }

@@ -12,7 +12,19 @@ function open() {
     request.onupgradeneeded = () =>
       request.result.createObjectStore("images").createIndex("saved", "saved");
     request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      const reset = () => {
+        db.close();
+        database = undefined;
+      };
+      db.onversionchange = reset;
+      db.onclose = reset;
+      resolve(db);
+    };
+  }).catch(error => {
+    database = undefined;
+    throw error;
   }));
 }
 

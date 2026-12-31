@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { queryKeys } from "./keys";
 import {
@@ -144,4 +144,30 @@ describe("cache invalidation policy", () => {
     expect(queryKeys.downloads()).toEqual(["downloads"]);
     expect(queryKeys.playlistItems(7)).toEqual(["playlist-items", 7]);
   });
+});
+
+it("coalesces a completion burst and refreshes again after an in-flight scan", async () => {
+  const client = new QueryClient();
+  const key = queryKeys.offlineLibrary();
+  client.setQueryData(key, []);
+  const scans: Array<() => void> = [];
+  const observer = new QueryObserver(client, {
+    queryKey: key, staleTime: Infinity, networkMode: "always",
+    queryFn: () => new Promise<string[]>(resolve => scans.push(() => resolve([]))),
+  });
+  const stop = observer.subscribe(() => {});
+  try {
+    const batch = Array.from({ length: 20 }, () => invalidateDownloadCompletion(client));
+    await vi.waitFor(() => expect(scans).toHaveLength(1));
+    const later = invalidateDownloadCompletion(client);
+    expect(scans).toHaveLength(1);
+    scans[0]();
+    await vi.waitFor(() => expect(scans).toHaveLength(2));
+    scans[1]();
+    await Promise.all([...batch, later]);
+    expect(scans).toHaveLength(2);
+  } finally {
+    stop();
+    client.clear();
+  }
 });

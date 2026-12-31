@@ -181,7 +181,7 @@ export const MediaThumbnail = memo(function MediaThumbnail({
   }, [videoSrc]);
 
   useEffect(() => {
-    if (!videoSrc || videoFrame || !videoRef.current) return;
+    if (imageSrc || !videoSrc || videoFrame || !videoRef.current) return;
     const video = videoRef.current;
     if (typeof IntersectionObserver === "undefined") {
       setVideoInView(true);
@@ -198,7 +198,7 @@ export const MediaThumbnail = memo(function MediaThumbnail({
     );
     observer.observe(video);
     return () => observer.disconnect();
-  }, [videoFrame, videoSrc]);
+  }, [imageSrc, videoFrame, videoSrc]);
 
   useEffect(() => {
     const video = videoRef.current;

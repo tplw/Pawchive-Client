@@ -18,7 +18,7 @@ pub struct AppState {
     pub api: ApiClient,
     pub cfg: PawchiveConfig,
     pub settings: Arc<RwLock<AppSettings>>,
-    pub cancellations: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    pub cancellations: Arc<Mutex<HashMap<String, Arc<CancellationToken>>>>,
     pub downloads: Arc<Mutex<HashMap<String, Arc<CancellationToken>>>>,
     pub download_gate: Arc<DownloadGate>,
     pub http: reqwest::Client,
@@ -31,6 +31,33 @@ pub struct AppState {
     pub media_server: LocalMediaServer,
     pub post_media_cache: Arc<crate::infra::post_media_cache::PostMediaCache>,
     pub account: Arc<RwLock<Option<AccountSession>>>,
+}
+
+/// A replaced or dropped invocation can only unregister its own token.
+pub(crate) struct Registration<'a> {
+    state: &'a AppState,
+    id: &'a str,
+    token: Arc<CancellationToken>,
+}
+
+impl std::ops::Deref for Registration<'_> {
+    type Target = CancellationToken;
+    fn deref(&self) -> &Self::Target {
+        &self.token
+    }
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.state.cancellations.lock() {
+            if map
+                .get(self.id)
+                .is_some_and(|entry| Arc::ptr_eq(entry, &self.token))
+            {
+                map.remove(self.id);
+            }
+        }
+    }
 }
 
 impl AppState {
@@ -86,27 +113,26 @@ impl AppState {
     ) -> AppResult<T> {
         let Some(id) = id else { return task.await };
         let token = self.register_cancel(&id);
-        let result = tokio::select! {
+        tokio::select! {
             _ = token.cancelled() => Err(AppError::Cancelled),
             result = task => result,
-        };
-        self.finish_cancel(&id);
-        result
-    }
-
-    pub fn register_cancel(&self, request_id: &str) -> CancellationToken {
-        let token = CancellationToken::new();
-        if let Ok(mut map) = self.cancellations.lock() {
-            if let Some(previous) = map.insert(request_id.to_string(), token.clone()) {
-                previous.cancel();
-            }
         }
-        token
     }
 
-    pub fn finish_cancel(&self, request_id: &str) {
-        if let Ok(mut map) = self.cancellations.lock() {
-            map.remove(request_id);
+    pub(crate) fn register_cancel<'a>(&'a self, id: &'a str) -> Registration<'a> {
+        let token = Arc::new(CancellationToken::new());
+        let previous = self
+            .cancellations
+            .lock()
+            .ok()
+            .and_then(|mut map| map.insert(id.into(), token.clone()));
+        if let Some(previous) = previous {
+            previous.cancel();
+        }
+        Registration {
+            state: self,
+            id,
+            token,
         }
     }
 

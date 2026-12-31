@@ -20,10 +20,8 @@ impl CreatorService {
 
     pub(crate) async fn sync(&self, app: &AppHandle, request_id: Option<&str>) -> AppResult<i64> {
         let token = request_id.map(|id| self.state.register_cancel(id));
-        let result = self.state.api.list_creators(token.as_ref()).await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        let result = self.state.api.list_creators(token.as_deref()).await;
+        drop(token);
         let creators = result?;
         if creators.is_empty() {
             return Err(AppError::InvalidResponse(
@@ -156,11 +154,9 @@ impl CreatorService {
         let result = self
             .state
             .api
-            .creator_profile(service, creator_id, token.as_ref())
+            .creator_profile(service, creator_id, token.as_deref())
             .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         let profile = result?;
         if let Some(updated) = profile.updated.filter(|value| *value > 0) {
             let db = Arc::clone(&self.state.db);
@@ -189,11 +185,9 @@ impl CreatorService {
         let result = self
             .state
             .api
-            .creator_links(service, creator_id, token.as_ref())
+            .creator_links(service, creator_id, token.as_deref())
             .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         Ok(result?
             .into_iter()
             .filter(|item| {
@@ -223,11 +217,9 @@ impl CreatorService {
         let result = self
             .state
             .api
-            .announcements(service, creator_id, token.as_ref())
+            .announcements(service, creator_id, token.as_deref())
             .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         Ok(result?
             .into_iter()
             .map(|mut item| {
@@ -251,11 +243,9 @@ impl CreatorService {
         let result = self
             .state
             .api
-            .similar_creators_html(service, creator_id, token.as_ref())
+            .similar_creators_html(service, creator_id, token.as_deref())
             .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         let items = crate::features::creators::similar::parse_similar_creators(&result?);
         let hide_unavailable = settings.hide_unavailable_posts;
         let db = Arc::clone(&self.state.db);

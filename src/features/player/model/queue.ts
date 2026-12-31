@@ -22,19 +22,27 @@ export function isPlayableMediaKind(kind: MediaKind): boolean {
  * a playlist or the Downloads page, where `filePath` may be relative, absolute
  * or a URL. Using the archive-relative media path keeps those entries in sync.
  */
-export function playbackProgressKey(item: Pick<QueueItem, "url" | "filePath">): string {
+export function playbackProgressKey(item: Pick<QueueItem, "url" | "filePath" | "localPath">): string {
   const storedPath = item.filePath.replace(/\\/g, "/").replace(/^\/+/, "");
-  const absolutePath =
-    /^(?:Users|var|private|home|tmp|Volumes|mnt|storage|sdcard|data\/(?:user|data|media))\//i.test(storedPath) ||
-    /^[a-z]:\//i.test(storedPath);
-  if (storedPath && !absolutePath && !/^https?:\/\//i.test(storedPath)) {
-    return storedPath;
-  }
+  const local = item.localPath === item.filePath || (item.filePath.startsWith("/") && !item.localPath) ||
+    /^[a-z]:\//i.test(storedPath) || item.filePath.startsWith("\\\\");
+  if (storedPath && !local && !/^https?:\/\//i.test(storedPath)) return storedPath;
   try {
     const url = new URL(item.url);
     const path = decodeURIComponent(url.pathname)
       .replace(/^\/data\/?/, "")
       .replace(/^\/+/, "");
+    // Use the file handle, never the share key, to distinguish folder children.
+    if (/^(?:www\.)?mega\.(?:nz|co\.nz|io)$/i.test(url.hostname)) {
+      const handle = url.hash.match(/^#!([\w-]+)!/)?.[1] ??
+        url.hash.match(/^#F![\w-]+![^!]+!([\w-]+)$/)?.[1] ??
+        (url.pathname.startsWith("/folder/") && url.hash.match(/\/file\/([\w-]+)/)?.[1]);
+      if (handle) return "mega.nz/file/" + handle;
+    }
+    if (url.hostname === "drive.google.com" && /^\/(open|uc)$/.test(url.pathname)) {
+      const id = url.searchParams.get("id");
+      if (id && /^[\w-]+$/.test(id)) return "drive.google.com/file/d/" + id;
+    }
     if (path) {
       if (url.hostname === "drive.proton.me") {
         // Every file in a Proton share uses the same `/urls/<token>` path, so

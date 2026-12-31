@@ -111,6 +111,7 @@ describe("player", () => {
       updatedAt: 1700000000,
     });
     vi.mocked(api.saveProgress).mockResolvedValue(undefined);
+    vi.mocked(api.playNative).mockReset();
     vi.mocked(api.transcodeMedia).mockReset();
   });
 
@@ -808,6 +809,7 @@ describe("player", () => {
     }).mockImplementationOnce(() => new Promise(() => {}));
     render(<Player />);
     await waitFor(() => expect(usePlayerStore.getState().currentId).toBe("second"));
+    await waitFor(() => expect(api.playNative).toHaveBeenCalledTimes(2));
     expect(usePlayerStore.getState().currentTime).toBe(19);
     expect(api.syncNative).toHaveBeenCalledWith("locked", expect.objectContaining({
       queue: expect.objectContaining({ index: 0, items: expect.arrayContaining([
@@ -2111,6 +2113,17 @@ describe("player", () => {
       view.unmount();
       useAppStore.setState({ settings });
     }
+  });
+
+  it("checks the normalized legacy key for custom download roots", async () => {
+    const filePath = "/srv/downloads/clip.mp4";
+    const local = { ...item, filePath, localPath: filePath };
+    usePlayerStore.setState({ queue: [local], currentId: local.id });
+    vi.mocked(api.localMediaUrl).mockResolvedValueOnce("http://127.0.0.1/media/custom");
+    render(<Player />);
+    await waitFor(() => expect(api.getProgress).toHaveBeenCalledWith(
+      "aa/bb/clip.mp4", [filePath, "srv/downloads/clip.mp4"],
+    ));
   });
 
   it("restores the last playback position after metadata loads", async () => {

@@ -328,17 +328,20 @@ async fn existing_creator_files(dir: &Path) -> HashSet<String> {
 /// kind.
 async fn resolve_download_kinds(state: &AppState, attachments: Vec<Attachment>) -> Vec<Attachment> {
     let mut attachments = attachments;
-    let gate = Arc::new(tokio::sync::Semaphore::new(4));
-    let mut jobs = tokio::task::JoinSet::new();
-    for (index, attachment) in attachments.iter().enumerate() {
-        if !attachment.needs_kind_resolution() {
+    let mut jobs = tokio::task::JoinSet::<(usize, Attachment)>::new();
+    for index in 0..attachments.len() {
+        if !attachments[index].needs_kind_resolution() {
             continue;
         }
+        // Limit allocated tasks and retained results as well as active requests.
+        if jobs.len() >= 4 {
+            if let Some(Ok((finished, result))) = jobs.join_next().await {
+                attachments[finished] = result;
+            }
+        }
         let state = state.clone();
-        let mut attachment = attachment.clone();
-        let gate = gate.clone();
+        let mut attachment = attachments[index].clone();
         jobs.spawn(async move {
-            let _permit = gate.acquire_owned().await.ok();
             let _ = crate::infra::providers::resolve_attachment_kind(
                 &state.mega,
                 &state.proton,
@@ -351,9 +354,7 @@ async fn resolve_download_kinds(state: &AppState, attachments: Vec<Attachment>) 
     }
     while let Some(joined) = jobs.join_next().await {
         if let Ok((index, attachment)) = joined {
-            if let Some(slot) = attachments.get_mut(index) {
-                *slot = attachment;
-            }
+            attachments[index] = attachment;
         }
     }
     attachments

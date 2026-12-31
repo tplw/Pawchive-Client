@@ -897,12 +897,15 @@ pub async fn cache_media(
 ) -> AppResult<String> {
     let st = st(&state);
     let token = request_id.as_deref().map(|id| st.register_cancel(id));
-    let result =
-        crate::infra::media_cache::cache_media(&app, &st, &url, request_id.clone(), token.as_ref())
-            .await;
-    if let Some(id) = request_id.as_deref() {
-        st.finish_cancel(id);
-    }
+    let result = crate::infra::media_cache::cache_media(
+        &app,
+        &st,
+        &url,
+        request_id.clone(),
+        token.as_deref(),
+    )
+    .await;
+    drop(token);
     result
 }
 
@@ -961,12 +964,10 @@ pub async fn transcode_media(
         &st,
         &url,
         request_id.clone(),
-        token.as_ref(),
+        token.as_deref(),
     )
     .await;
-    if let Some(id) = request_id.as_deref() {
-        st.finish_cancel(id);
-    }
+    drop(token);
     result
 }
 
@@ -1030,6 +1031,17 @@ mod tests {
     use crate::shared::config::{NetworkSettings, PawchiveConfig};
     use crate::shared::models::Post;
     use std::sync::{Arc, Mutex, RwLock};
+
+    #[test]
+    fn retiring_old_request_keeps_replacement_cancellable() {
+        let state = test_state(AppSettings::default());
+        let first = state.register_cancel("abc");
+        let second = state.register_cancel("abc");
+        assert!(first.is_cancelled());
+        drop(first);
+        state.cancel_request("abc");
+        assert!(second.is_cancelled());
+    }
 
     fn test_state(settings: AppSettings) -> AppState {
         let cfg = PawchiveConfig::default();

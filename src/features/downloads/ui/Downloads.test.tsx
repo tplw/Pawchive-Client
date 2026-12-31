@@ -281,6 +281,9 @@ describe("downloads page", () => {
     await waitFor(() => expect(screen.getByAltText("Trip two")).toHaveAttribute("src", "http://127.0.0.1/media/tmp/b.jpg"));
     fireEvent.click(screen.getByRole("button", { name: "Next image" }));
     await waitFor(() => expect(screen.getByAltText("Trip three")).toHaveAttribute("src", "http://127.0.0.1/media/tmp/c.jpg"));
+    vi.mocked(api.localMediaUrl).mockResolvedValueOnce("http://127.0.0.1/media/renewed");
+    fireEvent.error(screen.getByAltText("Trip three"));
+    await waitFor(() => expect(screen.getByAltText("Trip three")).toHaveAttribute("src", "http://127.0.0.1/media/renewed"));
     fireEvent.error(screen.getByAltText("Trip three"));
     expect(screen.getByText("This image could not be loaded")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Previous image" }));

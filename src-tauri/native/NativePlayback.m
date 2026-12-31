@@ -223,6 +223,8 @@ static void beginTransition(void) {
 }
 
 - (void)applyRate {
+    if (self.speed > 0 && self.timer.fireDate.timeIntervalSinceNow > 0.25)
+        self.timer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.25];
     self.waitingForFrame = self.speed > 0 && ![self canPresent];
     float rate = self.waitingForFrame ? 0 : self.speed;
     if (self.player.rate != rate) self.player.rate = rate;
@@ -332,6 +334,7 @@ static void beginTransition(void) {
 #endif
 
 - (void)seekWithRecovery:(BOOL)recover {
+    self.timer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.25];
     self.sampledAt = 0;
     self.seekStartedAt = NSProcessInfo.processInfo.systemUptime;
     self.requestedPreroll = NO;
@@ -708,6 +711,12 @@ void pawchive_native_play(const char *identifier, const char *source, double pos
             PawchivePlayback *active = weakSession;
             if (!active) { [timer invalidate]; return; }
             [active tick];
+            // Keep startup, seeking and system PiP controls responsive. A stable
+            // inline pause only needs occasional failure and metadata checks.
+            if (active.started && !active.seeking && active.speed == 0 &&
+                !active.picture.pictureInPictureActive && timer.valid) {
+                timer.fireDate = [NSDate dateWithTimeIntervalSinceNow:2];
+            }
 #if TARGET_OS_IPHONE
             [active publishNowPlaying];
 #endif

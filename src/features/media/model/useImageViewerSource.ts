@@ -36,6 +36,7 @@ export function useImageViewerSource({
 }) {
   const [progress, setProgress] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
+  const refreshLocal = useRef<(() => void) | null>(null);
   const triedDirect = useRef(false);
   const waitingForOriginal = useRef(false);
   const imageUrl = offlineOnly ? undefined : image?.url;
@@ -85,8 +86,9 @@ export function useImageViewerSource({
       setProgress(null);
       setDisplaySrc(thumbnailUrl ?? null);
       setFailed(false);
-      void api
-        .localMediaUrl(localPath)
+      const loadLocal = (fresh: boolean) => void (fresh
+        ? api.localMediaUrl(localPath, { fresh: true })
+        : api.localMediaUrl(localPath))
         .catch(() => {
           local = false;
           if (signal.aborted || !imageUrl) return null;
@@ -101,7 +103,12 @@ export function useImageViewerSource({
         .catch(() => {
           if (!signal.aborted) setFailed(true);
         });
-      return () => controller.abort();
+      refreshLocal.current = () => loadLocal(true);
+      loadLocal(false);
+      return () => {
+        refreshLocal.current = null;
+        controller.abort();
+      };
     }
     if (!imageUrl) {
       setDisplaySrc(null);
@@ -287,6 +294,12 @@ export function useImageViewerSource({
   }, [cacheMedia, imageUrl, localPath, thumbnailUrl, setDisplaySrc, streamPng]);
 
   const handleImageError = useCallback(() => {
+    if (localPath && fetched && refreshLocal.current) {
+      const refresh = refreshLocal.current;
+      refreshLocal.current = null;
+      refresh();
+      return;
+    }
     if (waitingForOriginal.current && displaySrc === thumbnailUrl) {
       setDisplaySrc(null);
       return;
@@ -307,7 +320,7 @@ export function useImageViewerSource({
       return;
     }
     setFailed(true);
-  }, [displaySrc, imageUrl, thumbnailUrl, setDisplaySrc]);
+  }, [displaySrc, imageUrl, thumbnailUrl, setDisplaySrc, localPath, fetched]);
 
   return {
     displaySrc, thumbnailUrl, fetched,

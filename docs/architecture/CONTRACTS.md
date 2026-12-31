@@ -321,6 +321,14 @@ Changing any shape requires an explicit migration.
 
 ## Media and persistence contracts
 
+- Migration 0016 tracks changes to creators for directory pagination. The
+  revision and filtered results share a SQLite snapshot.
+- Playback progress distinguishes MEGA folder children by file handle and
+  Google Drive open links by file ID. Shared folder-level positions cannot
+  identify a specific child. Custom download roots can still read older
+  normalized local paths. A failed queue storage write keeps the queue in
+  memory until a later selection or queue change can save it.
+
 - Provider order: MEGA, Proton Drive, then Google Drive, Dropbox, GoFile and
   Nextcloud, then direct Pawchive URLs.
 - Direct external audio and video files (excluding HLS playlists) enter

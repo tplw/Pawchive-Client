@@ -21,6 +21,7 @@ export function useDownloadEvents() {
     let unlistenError: (() => void) | undefined;
     const pending = new Map<string, DownloadRecord>();
     let timer: number | undefined;
+    let completion: number | undefined;
     const flush = () => {
       timer = undefined;
       if (disposed || !pending.size) return;
@@ -43,10 +44,15 @@ export function useDownloadEvents() {
       else unlistenProgress = fn;
     });
     void listen<DownloadRecord>("download://complete", () => {
-      flush();
-      // Completion is visible in the Downloads page. Avoid one toast per file
-      // when a post or playlist queues dozens of downloads.
-      void invalidateDownloadCompletion(queryClient);
+      if (disposed) return;
+      // Tauri delivers each completion in its own event. Bound the delay even
+      // when a large batch finishes continuously.
+      completion ??= window.setTimeout(() => {
+        completion = undefined;
+        window.clearTimeout(timer);
+        flush();
+        void invalidateDownloadCompletion(queryClient);
+      }, 120);
     }).then((fn) => {
       if (disposed) fn();
       else unlistenComplete = fn;
@@ -65,6 +71,7 @@ export function useDownloadEvents() {
     });
     return () => {
       disposed = true;
+      window.clearTimeout(completion);
       window.clearTimeout(timer);
       pending.clear();
       unlistenProgress?.();

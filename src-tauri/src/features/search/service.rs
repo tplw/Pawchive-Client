@@ -45,11 +45,9 @@ impl SearchService {
         let posts_result = self
             .state
             .api
-            .recent_posts(offset, Some(&query), hide_ai, token.as_ref())
+            .recent_posts(offset, Some(&query), hide_ai, token.as_deref())
             .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         let raw_posts = posts_result?;
         let has_more = raw_posts.len() as i64 >= PAGE_SIZE;
 

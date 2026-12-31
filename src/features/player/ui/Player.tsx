@@ -117,7 +117,11 @@ export function Player() {
   const progressKey = item ? playbackProgressKey(item) : null;
   const progressKeys = useMemo(
     () =>
-      [...new Set([progressKey, item?.filePath, item?.localPath])].filter(
+      [...new Set([
+        progressKey, item?.filePath, item?.localPath,
+        // Older builds normalized custom download paths before saving them.
+        item?.filePath === item?.localPath ? item?.filePath.replace(/\\/g, "/").replace(/^\/+/, "") : null,
+      ])].filter(
         (key): key is string => Boolean(key),
       ),
     [item?.filePath, item?.localPath, progressKey],

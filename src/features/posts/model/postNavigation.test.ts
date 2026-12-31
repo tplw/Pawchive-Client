@@ -64,6 +64,18 @@ describe("filtered post navigation", () => {
     expect(previousPostsInActiveFeed(mid, 8)).toEqual([]);
   });
 
+  it("bounds retained IDs across large inactive feeds without trimming the current creator", () => {
+    const all = Array.from({ length: 10_001 }, (_, i) => post(String(i)));
+    for (let i = 0; i < 11; i++) {
+      rememberPostFeed({ service: "fanbox", creatorId: String(i), visible: all, all, hasMore: false });
+    }
+    const next = (creatorId: string) => neighborForPost({
+      service: "fanbox", creatorId, postId: "0", direction: 1, fallbackId: null,
+    });
+    expect(next("0")).toBeNull();
+    expect(next("10")).toBe("1");
+  });
+
   it("skips posts hidden by the creator feed", () => {
     rememberPostFeed({
       service: "patreon",

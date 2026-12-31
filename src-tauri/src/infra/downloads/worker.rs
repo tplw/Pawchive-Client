@@ -168,7 +168,8 @@ pub(super) async fn run_transfer(
             }
             let watch = destination.clone();
             let result = tokio::select! {
-                result = download_file(state,notify,record,token,resolved.take(),destination) => result,
+                // Allocate the provider transfer future only after acquiring a slot.
+                result = Box::pin(download_file(state,notify,record,token,resolved.take(),destination)) => result,
                 _ = watch.disconnected(), if watch.binding.is_some() => Err(AppError::Io("Download drive disconnected".into())),
             };
             if result.is_ok()

@@ -8,6 +8,13 @@ describe("media thumbnail", () => {
     vi.restoreAllMocks();
   });
 
+  it("starts the video preview when the artwork fails after mount", async () => {
+    const view = render(<MediaThumbnail kind="video" thumbnailUrl="https://example.org/missing.jpg"
+      mediaUrl="https://example.org/clip.mp4" />);
+    fireEvent.error(view.container.querySelector("img")!);
+    await waitFor(() => expect(view.container.querySelector("video")?.src).toContain("clip.mp4"));
+  });
+
   it.each(["image", "video"] as const)("renews a saved archive %s before showing a preview", async kind => {
     const mediaUrl = `https://pawchive.pw/d/hash/file.${kind === "video" ? "mp4" : "jpg"}#pawchive-refresh`;
     const local = "http://127.0.0.1:9/media/refreshed";

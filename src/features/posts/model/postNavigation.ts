@@ -8,6 +8,7 @@ interface PostFeed {
 }
 
 const FEED_LIMIT = 100;
+const HISTORY_ID_LIMIT = 100_000;
 const feeds = new Map<string, PostFeed>();
 
 interface ActivePostFeed {
@@ -121,9 +122,16 @@ export function rememberPostFeed({
     cursor: -1,
     hasMore,
   });
-  while (feeds.size > FEED_LIMIT) {
+  // Count shared arrays only once. Never trim the current feed or change its order.
+  let retained = 0;
+  for (const feed of feeds.values()) {
+    retained += feed.visibleIds.length + (feed.allIds === feed.visibleIds ? 0 : feed.allIds.length);
+  }
+  while (feeds.size > 1 && (feeds.size > FEED_LIMIT || retained > HISTORY_ID_LIMIT)) {
     const first = feeds.keys().next().value;
     if (first === undefined) break;
+    const oldest = feeds.get(first)!;
+    retained -= oldest.visibleIds.length + (oldest.allIds === oldest.visibleIds ? 0 : oldest.allIds.length);
     feeds.delete(first);
   }
   rememberActivePostFeed(visible, hasMore);

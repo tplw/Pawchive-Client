@@ -137,6 +137,17 @@ struct Probe {
     saved: Instant,
 }
 
+#[derive(Default)]
+struct Listener(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if let Some(task) = self.0.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
+            task.abort();
+        }
+    }
+}
+
 /// A tiny loopback HTTP server for downloaded media.
 ///
 /// WKWebView's custom asset protocol does not reliably support the Range
@@ -155,7 +166,7 @@ pub struct LocalMediaServer {
     pub(crate) cache: Arc<crate::infra::media_cache::Maintenance>,
     cache_over_budget: Arc<AtomicBool>,
     /// Handle of the current accept task so a restart can stop the old one.
-    accept_task: Arc<Mutex<Option<tauri::async_runtime::JoinHandle<()>>>>,
+    accept_task: Arc<Listener>,
     budget: Arc<tokio::sync::Semaphore>,
     sequential: sequential::Slot,
     rewind: rewind::Rewind,
@@ -173,7 +184,7 @@ impl LocalMediaServer {
             tokens: Arc::new(Mutex::new(HashMap::new())),
             cache: Arc::default(),
             cache_over_budget: Arc::default(),
-            accept_task: Arc::new(Mutex::new(None)),
+            accept_task: Arc::default(),
             budget: Arc::new(tokio::sync::Semaphore::new(
                 StreamingTuning::current().max_inflight,
             )),
@@ -209,7 +220,11 @@ impl LocalMediaServer {
             .map_err(|error| AppError::Io(format!("could not configure media server: {error}")))?;
         let base_url = format!("http://127.0.0.1:{port}");
 
-        let task_server = self.clone();
+        // The accept loop shares stream state but must not own its own abort handle.
+        let task_server = Self {
+            accept_task: Arc::default(),
+            ..self.clone()
+        };
         let task = tauri::async_runtime::spawn(async move {
             let listener = match TcpListener::from_std(listener) {
                 Ok(listener) => listener,
@@ -250,7 +265,7 @@ impl LocalMediaServer {
             }
         });
 
-        if let Ok(mut previous) = self.accept_task.lock() {
+        if let Ok(mut previous) = self.accept_task.0.lock() {
             if let Some(old) = previous.take() {
                 old.abort();
             }
@@ -286,7 +301,7 @@ impl LocalMediaServer {
     /// Simulate the OS closing the listener during a suspension.
     #[cfg(test)]
     pub fn kill_listener(&self) {
-        if let Ok(mut task) = self.accept_task.lock() {
+        if let Ok(mut task) = self.accept_task.0.lock() {
             if let Some(task) = task.take() {
                 task.abort();
             }
@@ -538,7 +553,7 @@ impl LocalMediaServer {
             tokens: Arc::new(Mutex::new(HashMap::new())),
             cache: Arc::default(),
             cache_over_budget: Arc::default(),
-            accept_task: Arc::new(Mutex::new(None)),
+            accept_task: Arc::default(),
             budget: Arc::new(tokio::sync::Semaphore::new(
                 StreamingTuning::current().max_inflight,
             )),
@@ -3040,3 +3055,20 @@ mod cloud_tests;
 
 #[cfg(test)]
 mod disk_tests;
+
+#[tokio::test]
+async fn last_server_owner_stops_listener() {
+    let server = LocalMediaServer::start().unwrap();
+    let registry = Arc::downgrade(&server.tokens);
+    let other = server.clone();
+    drop(server);
+    assert!(other.healthy());
+    drop(other);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while registry.upgrade().is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}

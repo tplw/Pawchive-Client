@@ -46,6 +46,11 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Keep resume positions separate for MEGA folder files and Google Drive links. Match downloads from custom folders to their original posts.
+- Keep playback responsive when browser storage fills up. Retry expired offline image links, failed artwork storage and video previews with missing covers.
+- Keep the creator directory available with up to 5,000 blocked creators. Reuse search results while playback progress and downloads change.
+- Reduce work during large download batches and paused Apple playback. Release inactive feed data and stop the local media listener at shutdown.
+
 - Start decoding full-resolution images earlier on iOS and keep the preview visible until the image is ready. Load uncached Pawchive PNGs directly in the viewer.
 - Show creator profile pictures in the download picker when artwork caching is enabled.
 - Keep local media visible after clearing download history. Offline library scans the downloads folder and its subfolders every 15 seconds while open, or immediately with Refresh library.

@@ -24,6 +24,20 @@ PAWCHIVE_LOG=debug npm run tauri dev
 Useful log lines include the application data directory, creator index count
 and HTTP connection reuse. Do not leave verbose logging enabled in release.
 
+## Queue and library checks
+
+Run `cargo test --lib queue_poll_count_scales_linearly -- --nocapture` in
+`src-tauri` to count task polls with one available transfer slot. Each queued
+download waits for its own notification. The planner keeps at most four
+provider classification jobs in flight. Download completions within 120 ms
+share a refresh. An offline library scan still runs every 15 seconds while
+the view is open. Requests during a scan share one follow-up walk.
+
+Inactive feed queries expire after two minutes. Navigation keeps at most
+100 creator histories and budgets 100,000 IDs across them, always preserving
+the current creator's full order. After two minutes outside post browsing,
+Pawchive releases the stored feed summaries and ID lists.
+
 ## Metrics to record
 
 Record the following on each platform before a release.
@@ -135,7 +149,9 @@ first import and when dates change. Initial import varied from 0.97 to
 1.68 seconds in development runs. An unchanged sync skips updates. A
 separate reader sees the previous committed directory during a WAL write.
 The latest substring search stores ordered row IDs in a temporary table.
-Changing filters, sort or the database version invalidates those results.
+Changing filters, sort or creator rows invalidates those results. Migration
+0016 maintains a creator revision in the same transaction as the change.
+Progress and download writes leave the directory results intact.
 Broad searches still scan and sort matches on the first page.
 
 The media test checks the first 512 KiB and a 512 KiB seek at 5 MiB

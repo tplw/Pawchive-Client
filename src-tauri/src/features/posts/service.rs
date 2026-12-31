@@ -180,12 +180,10 @@ impl PostService {
                 offset,
                 None,
                 self.state.settings().use_archive_ai_filter(),
-                token.as_ref(),
+                token.as_deref(),
             )
             .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         let posts = result?;
         build_post_page_blocking(&self.state, &posts, offset, false).await
     }
@@ -255,11 +253,9 @@ impl PostService {
         let result = self
             .state
             .api
-            .post_with_refresh(service, creator_id, post_id, token.as_ref(), refresh)
+            .post_with_refresh(service, creator_id, post_id, token.as_deref(), refresh)
             .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         let mut post = result?;
         if crate::features::posts::filters::is_creator_blocked(
             &post.service,
@@ -442,11 +438,9 @@ impl PostService {
         let result = self
             .state
             .api
-            .comments(service, creator_id, post_id, token.as_ref())
+            .comments(service, creator_id, post_id, token.as_deref())
             .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         Ok(result?
             .into_iter()
             .map(|mut comment| {
@@ -477,11 +471,9 @@ impl PostService {
         let result = self
             .state
             .api
-            .revisions(service, creator_id, post_id, token.as_ref())
+            .revisions(service, creator_id, post_id, token.as_deref())
             .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         Ok(result?
             .into_iter()
             .map(|mut revision| {
@@ -526,7 +518,7 @@ impl PostService {
                     let result = self
                         .state
                         .api
-                        .post(service, creator_id, id, token.as_ref())
+                        .post(service, creator_id, id, token.as_deref())
                         .await;
                     match result {
                         Ok(post)
@@ -549,7 +541,7 @@ impl PostService {
                 }
             }
             if oldest {
-                self.oldest_creator_posts_page(service, creator_id, offset, query, token.as_ref())
+                self.oldest_creator_posts_page(service, creator_id, offset, query, token.as_deref())
                     .await
             } else {
                 if offset < 0 {
@@ -558,15 +550,13 @@ impl PostService {
                 let posts = self
                     .state
                     .api
-                    .creator_posts(service, creator_id, offset, query, token.as_ref())
+                    .creator_posts(service, creator_id, offset, query, token.as_deref())
                     .await?;
                 build_post_page_blocking(&self.state, &posts, offset, true).await
             }
         }
         .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         result
     }
 
@@ -799,10 +789,10 @@ impl PostService {
             let posts = self
                 .state
                 .api
-                .creator_posts(service, creator_id, offset, None, token.as_ref())
+                .creator_posts(service, creator_id, offset, None, token.as_deref())
                 .await?;
             let resolved =
-                Self::resolve_scan_media_kinds(&self.state, &posts, token.as_ref()).await;
+                Self::resolve_scan_media_kinds(&self.state, &posts, token.as_deref()).await;
             let mut page = build_post_page_unfiltered_blocking(&self.state, posts, offset).await?;
             for (item, resolved) in page.items.iter_mut().zip(resolved) {
                 if let Some(kinds) = resolved {
@@ -813,9 +803,7 @@ impl PostService {
             Ok(page)
         }
         .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         result
     }
 
@@ -884,11 +872,9 @@ impl PostService {
         let result = self
             .state
             .api
-            .popular_posts_html(offset, token.as_ref())
+            .popular_posts_html(offset, token.as_deref())
             .await;
-        if let Some(id) = request_id {
-            self.state.finish_cancel(id);
-        }
+        drop(token);
         let html = result?;
         let mut items = crate::features::posts::popular::parse_popular_posts(&html, |_, _| None);
         // Resolve every card's creator name in one blocking-pool batch

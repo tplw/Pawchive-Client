@@ -58,18 +58,26 @@ type SavedQueue = Pick<PlayerStore, "queue" | "currentId">;
 // calls setItem even for playback clock and buffering updates.
 function queueStorage(): PersistStorage<SavedQueue> {
   const storage = createJSONStorage<SavedQueue>(playerStorage)!;
+  let unsaved: Parameters<PersistStorage<SavedQueue>["setItem"]>[1] | undefined;
   let last: SavedQueue | undefined;
   return {
-    getItem: storage.getItem,
+    getItem: name => unsaved ?? storage.getItem(name),
     setItem(name, value) {
       const { queue, currentId } = value.state;
       if (last?.queue === queue && last.currentId === currentId) return;
-      const result = storage.setItem(name, value);
+      try {
+        storage.setItem(name, value);
+        unsaved = undefined;
+      } catch {
+        // Keep the snapshot in memory and retry only when queue membership
+        // or selection changes, never on a playback clock update.
+        unsaved = value;
+      }
       last = value.state;
-      return result;
     },
     removeItem(name) {
       last = undefined;
+      unsaved = undefined;
       return storage.removeItem(name);
     },
   };

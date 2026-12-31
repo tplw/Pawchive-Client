@@ -269,3 +269,22 @@ describe("player queue", () => {
     }
   });
 });
+
+it("keeps playing without retrying failed persistence on every clock update", () => {
+  const storage = window.localStorage;
+  const target = Object.prototype.hasOwnProperty.call(storage, "setItem") ? storage : Object.getPrototypeOf(storage);
+  const write = vi.spyOn(target, "setItem").mockImplementation(() => {
+    throw new DOMException("Storage full", "QuotaExceededError");
+  });
+  try {
+    const player = usePlayerStore.getState();
+    player.playItems([item("quota")]);
+    for (let i = 1; i <= 10; i++) player.setPosition(i, 40);
+    expect(usePlayerStore.getState().currentTime).toBe(10);
+    expect(write).toHaveBeenCalledTimes(1);
+  } finally {
+    write.mockRestore();
+  }
+  usePlayerStore.getState().playItems([item("small")]);
+  expect(JSON.parse(localStorage.getItem("pawchive-player")!).state.currentId).toBe("small");
+});

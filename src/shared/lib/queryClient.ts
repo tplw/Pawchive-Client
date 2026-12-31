@@ -17,6 +17,7 @@ export const queryClient = new QueryClient({
 // Keep route pages available for back navigation, but retire inactive detail
 // and search data promptly during long sessions.
 for (const key of [
+  queryKeys.postsAll(), queryKeys.creatorPostsAll(), queryKeys.creators(),
   queryKeys.postAll(), queryKeys.postAttachmentsAll(), queryKeys.searchAll(),
   queryKeys.commentsAll(), queryKeys.revisionsAll(),
 ]) {

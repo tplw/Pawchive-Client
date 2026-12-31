@@ -42,10 +42,29 @@ import type {
 const call = <T>(command: string, args?: Record<string, unknown>) =>
   invoke<T>(command, args);
 
-// The local media server URL only changes when the app restarts. Reuse the
-// token so thumbnails, the player and image viewer do not each pay for a Tauri
-// round-trip and create a new token for the same file.
-const LOCAL_MEDIA_URL_LIMIT = 512;
+// Tauri cannot cancel a directory walk once dispatched. A focus change, manual
+// refresh or completion during a walk should share one newer snapshot.
+let walking: Promise<DownloadRecord[]> | undefined;
+let queuedWalk: Promise<DownloadRecord[]> | undefined;
+
+function scanOfflineLibrary(): Promise<DownloadRecord[]> {
+  if (queuedWalk) return queuedWalk;
+  if (walking) {
+    const next = () => {
+      queuedWalk = undefined;
+      return scanOfflineLibrary();
+    };
+    queuedWalk = walking.then(next, next);
+    return queuedWalk;
+  }
+  walking = call<DownloadRecord[]>("list_downloads", { offline: true, activeOnly: false })
+    .finally(() => { walking = undefined; });
+  return walking;
+}
+
+// Share validation across views without retaining more tokens than the Rust
+// registry. Provider streams also use that registry, so callers can retry fresh.
+const LOCAL_MEDIA_URL_LIMIT = 256;
 const localMediaUrls = new Map<string, Promise<string>>();
 
 function rememberLocalMediaUrl(path: string, pending: Promise<string>) {
@@ -389,7 +408,7 @@ export const api = {
   repairDownload: (id: string, path: string | null) =>
     call<DownloadRecord>("repair_download", { id, path }),
   listDownloads: (offline = false, activeOnly = false) =>
-    call<DownloadRecord[]>("list_downloads", { offline, activeOnly }),
+    offline ? scanOfflineLibrary() : call<DownloadRecord[]>("list_downloads", { offline, activeOnly }),
   openDownloadsFolder: () => call<void>("open_downloads_folder"),
 
   getAccountState: () => call<AccountState>("get_account_state"),
@@ -457,14 +476,14 @@ export const api = {
     if (options?.fresh) {
       const pending = call<string>("local_media_url", { path });
       rememberLocalMediaUrl(path, pending);
-      pending.catch(() => localMediaUrls.delete(path));
+      pending.catch(() => { if (localMediaUrls.get(path) === pending) localMediaUrls.delete(path); });
       return pending;
     }
     const cached = localMediaUrls.get(path);
     if (cached) return cached;
     const pending = call<string>("local_media_url", { path });
     rememberLocalMediaUrl(path, pending);
-    pending.catch(() => localMediaUrls.delete(path));
+    pending.catch(() => { if (localMediaUrls.get(path) === pending) localMediaUrls.delete(path); });
     return pending;
   },
   readSubtitle: (path: string) => call<string>("read_subtitle", { path }),

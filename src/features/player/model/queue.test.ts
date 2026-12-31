@@ -23,14 +23,27 @@ describe("playback progress key", () => {
     ).toBe("aa/bb/clip.mp4");
   });
 
-  it.each(["/storage/emulated/0", "/sdcard", "/data/user/0", "/data/data"])(
-    "uses the archive key for Android downloads under %s",
+  it.each(["/storage/emulated/0", "/srv", "/sdcard", "/data/user/0", "/data/data"])(
+    "uses the archive key for downloads under %s",
     (root) => {
       const url = "https://file.pawchive.pw/data/aa/bb/clip.mp4";
       expect(playbackProgressKey({ url, filePath: root + "/Movies/clip.mp4" }))
         .toBe("aa/bb/clip.mp4");
     },
   );
+
+  it.each([
+    "https://mega.nz/folder/abcdefgh#key/file/",
+    "https://drive.google.com/open?id=",
+    "https://mega.nz/#!",
+  ])("distinguishes file handles on %s", prefix => {
+    const key = (id: string) => {
+      const url = prefix + id + (prefix.endsWith("!") ? "!key" : "");
+      return playbackProgressKey({ filePath: url, url });
+    };
+    expect(key("12345678")).not.toEqual(key("87654321"));
+    expect(key("12345678")).not.toContain("key");
+  });
 
   it("falls back to a normalized local path", () => {
     expect(

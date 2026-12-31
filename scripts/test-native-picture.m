@@ -7,7 +7,7 @@ static double requested = 1;
 static BOOL toggle;
 
 static void finished(void *ctx, int reason, double position, double duration) {
-    BOOL passed = reason == 1 && phase == 5 && position >= 9;
+    BOOL passed = reason == 1 && phase == 6 && position >= 9;
     fprintf(stderr, "PiP check %s (phase %d, position %.2f)\n",
             passed ? "passed" : "failed", phase, position);
     exit(passed ? 0 : 1);
@@ -35,7 +35,16 @@ static void sample(void *ctx, int status, double time, double duration, double b
             if (active && requested && current.player.rate > 0) { toggle = YES; phase++; }
             break;
         case 4:
-            if (!active && time > 0) phase++;
+            if (!active && time > 0) { requested = 0; polls = 0; phase++; }
+            break;
+        case 5:
+            if (++polls < 4) break;
+            if (current.player.rate != 0 || current.timer.fireDate.timeIntervalSinceNow < 0.5) {
+                fprintf(stderr, "Paused inline watchdog did not back off\n");
+                exit(1);
+            }
+            requested = 1;
+            phase++;
             break;
     }
 }

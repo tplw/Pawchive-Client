@@ -31,6 +31,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0013_drive_waits.sql"),
     include_str!("../../../migrations/0014_library_order.sql"),
     include_str!("../../../migrations/0015_download_reservations.sql"),
+    include_str!("../../../migrations/0016_creator_revision.sql"),
 ];
 
 /// Preserve the raw corrupt settings row before the app falls back to defaults.
@@ -576,6 +577,26 @@ mod tests {
                 .1,
             0
         );
+    }
+
+    #[test]
+    fn directory_supports_the_full_blocklist() {
+        let db = Db::open_in_memory().unwrap();
+        db.sync_creators(&[
+            sample_creator("1", "Apple", 1, 5),
+            sample_creator("5001", "Apricot", 2, 10),
+        ])
+        .unwrap();
+        let blocked: Vec<_> = (0..5000)
+            .map(|id| ("FanBox".to_string(), id.to_string()))
+            .collect();
+        for query in ["", "ap"] {
+            let (rows, total) = db
+                .query_creators(query, None, "name", 0, 60, &blocked)
+                .unwrap();
+            assert_eq!(total, 1);
+            assert_eq!(rows[0].id, "5001");
+        }
     }
 
     #[test]

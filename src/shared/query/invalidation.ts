@@ -10,8 +10,32 @@ export function invalidateDownloads(queryClient: QueryClient) {
   return queryClient.invalidateQueries({ queryKey: queryKeys.downloads() });
 }
 
-/** A download finished, changed local paths, or was cleared. */
+// A cancelled query cannot stop a filesystem walk already running in Rust.
+// Coalesce bursts and run one follow-up if files changed during a refresh.
+const completions = new WeakMap<QueryClient, { dirty: boolean; done: Promise<void> }>();
+
 export function invalidateDownloadCompletion(queryClient: QueryClient) {
+  const pending = completions.get(queryClient);
+  if (pending) {
+    pending.dirty = true;
+    return pending.done;
+  }
+  const batch = { dirty: true, done: Promise.resolve() };
+  completions.set(queryClient, batch);
+  batch.done = Promise.resolve().then(async () => {
+    try {
+      while (batch.dirty) {
+        batch.dirty = false;
+        await refreshDownloadConsumers(queryClient);
+      }
+    } finally {
+      completions.delete(queryClient);
+    }
+  });
+  return batch.done;
+}
+
+function refreshDownloadConsumers(queryClient: QueryClient) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.downloads() }),
     queryClient.invalidateQueries({ queryKey: queryKeys.playlistItems() }),
