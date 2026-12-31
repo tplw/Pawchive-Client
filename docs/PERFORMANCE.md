@@ -285,6 +285,11 @@ providers can have different startup costs.
   Paused playback still reports actual buffer levels. The controller
   estimates demand from file size, duration and playback speed, and uses
   measured throughput to adjust subsequent ranges.
+- When a range stream fills the playback cache queue, the decoder continues
+  without waiting for disk writes. At the end of a file within the cache
+  limit, the writer can complete a contiguous prefix from the same stream's
+  rewind buffer in 256 KiB steps. A missing page prevents publication.
+  No extra network requests are made.
 - For servers ignoring Range, the loopback server keeps one sequential
   response for up to two minutes between reads. The shared rewind window
   holds up to 32 MiB on desktop or 8 MiB on mobile. With viewed-media

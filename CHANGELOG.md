@@ -46,6 +46,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Finish caching a fast range stream when the disk writer falls behind and the missing bytes are still in the rewind buffer.
 - Keep resume positions separate for MEGA folder files and Google Drive links. Match downloads from custom folders to their original posts.
 - Keep playback responsive when browser storage fills up. Retry expired offline image links, failed artwork storage and video previews with missing covers.
 - Keep the creator directory available with up to 5,000 blocked creators. Reuse search results while playback progress and downloads change.

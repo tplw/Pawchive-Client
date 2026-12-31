@@ -19,6 +19,7 @@ use tokio::sync::mpsc;
 enum Payload {
     File(Vec<u8>),
     Block(History),
+    RecoverTail(History),
 }
 
 struct Write {
@@ -44,6 +45,7 @@ struct Prefix {
     committed: AtomicU64,
     sequential: AtomicBool,
     stalled: AtomicBool,
+    recovery_queued: AtomicBool,
 }
 
 impl Prefix {
@@ -56,6 +58,7 @@ impl Prefix {
             committed: AtomicU64::new(0),
             sequential: AtomicBool::new(false),
             stalled: AtomicBool::new(false),
+            recovery_queued: AtomicBool::new(false),
         }
     }
 }
@@ -150,6 +153,26 @@ impl PlaybackCache {
     ) {
         if self.prefix.blocks.get().is_none() {
             self.record(server, offset, bytes);
+            // A fast range response can outrun the bounded disk queue. At EOF
+            // send one marker behind the accepted writes, without blocking the
+            // decoder, pinning rewind pages or issuing another upstream GET.
+            if let Some(history) = history {
+                if offset.checked_add(bytes.len() as u64) == Some(self.prefix.size)
+                    && self.prefix.size <= self.prefix.limit
+                    && self.prefix.stalled.load(Ordering::Acquire)
+                    && !self.prefix.recovery_queued.swap(true, Ordering::AcqRel)
+                {
+                    let tx = self.tx.clone();
+                    let marker = Write {
+                        offset: 0,
+                        payload: Payload::RecoverTail(history.clone()),
+                        server: server.clone(),
+                    };
+                    tokio::spawn(async move {
+                        let _ = tx.send(marker).await;
+                    });
+                }
+            }
             return;
         }
         let Some(history) = history else { return };
@@ -178,7 +201,7 @@ async fn write_ranges(
 ) -> std::io::Result<Option<LocalMediaServer>> {
     let temp = &prefix.temp;
     let size = prefix.size;
-    let mut file = None;
+    let mut file: Option<tokio::io::BufWriter<tokio::fs::File>> = None;
     let mut ranges: Vec<(u64, u64)> = Vec::new();
     let mut cursor = 0;
     while let Some(write) = rx.recv().await {
@@ -188,6 +211,27 @@ async fn write_ranges(
                     blocks::publish(prefix, key, &write.server, write.offset, history).await?;
                 }
                 continue;
+            }
+            Payload::RecoverTail(history) => {
+                // Only extend a single, contiguous prefix. Gaps or evicted
+                // pages remain a cache miss, never a partially published file.
+                let (Some(out), [(0, end)]) = (file.as_mut(), ranges.as_slice()) else {
+                    return Ok(None);
+                };
+                let mut start = *end;
+                out.seek(SeekFrom::Start(start)).await?;
+                while start < size {
+                    let next = start.saturating_add(256 * 1024).min(size);
+                    let Some(pages) = history.lookup(start, next - 1) else {
+                        return Ok(None);
+                    };
+                    for (page, slice) in pages {
+                        out.write_all(&page[slice]).await?;
+                    }
+                    start = next;
+                }
+                out.flush().await?;
+                return Ok(Some(write.server));
             }
             Payload::File(bytes) => bytes,
         };
@@ -308,6 +352,40 @@ mod tests {
         drop(cache);
         assert!(write_ranges(rx, &prefix).await.unwrap().is_none());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn range_burst_recovers_only_a_complete_rewind_tail() {
+        for gap in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("recording.mp4");
+            let server = LocalMediaServer::test_instance();
+            let key = Arc::new(Default::default());
+            let history =
+                crate::infra::local_http::rewind::Rewind::default().for_registration(&key);
+            // Hold the writer until after all bytes arrive. No wall-clock races.
+            let (tx, rx) = mpsc::channel(1);
+            let prefix = Arc::new(Prefix::new(path.clone(), 12, 12));
+            let cache = PlaybackCache {
+                path: Default::default(),
+                tx,
+                prefix: prefix.clone(),
+            };
+            cache.record_range(&server, Some(&history), 0, b"abcd");
+            if !gap {
+                history.record(4, b"efgh");
+            }
+            cache.record_range(&server, Some(&history), 4, b"efgh");
+            history.record(8, b"ijkl");
+            cache.record_range(&server, Some(&history), 8, b"ijkl");
+            assert!(prefix.stalled.load(Ordering::Relaxed));
+            drop(cache);
+            let completed = write_ranges(rx, &prefix).await.unwrap();
+            assert_eq!(completed.is_some(), !gap);
+            if !gap {
+                assert_eq!(tokio::fs::read(path).await.unwrap(), b"abcdefghijkl");
+            }
+        }
     }
 
     #[tokio::test]
