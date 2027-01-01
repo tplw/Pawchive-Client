@@ -12,6 +12,13 @@ declare global {
   }
 }
 
+// Retire the separate preview cache from earlier builds without opening it.
+try {
+  window.indexedDB?.deleteDatabase("pawchive-artwork");
+} catch {
+  // WebViews can disable storage. Startup can continue without it.
+}
+
 wireNavigation();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

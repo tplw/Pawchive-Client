@@ -38,14 +38,6 @@ function archiveFixture({size, pages, artwork, pageDelay}) {
           };
         case "get_creator_index_status":
           return { count: 100000, syncedAt: Date.now() / 1000 };
-        case "get_card_artwork": {
-          window.artworkRequests ??= {};
-          window.artworkRequests[args.url] = (window.artworkRequests[args.url] ?? 0) + 1;
-          const canvas = document.createElement("canvas");
-          canvas.width = 1024;
-          canvas.height = 512;
-          return (await new Promise(resolve => canvas.toBlob(resolve))).arrayBuffer();
-        }
         case "get_creator":
           return { id: args.creatorId, name: "Profile " + args.creatorId, service: "patreon" };
         case "get_creator_profile": return null;
@@ -91,6 +83,10 @@ async function measure(browser, width, height) {
     const { usedSize } = await session.send("Runtime.getHeapUsage");
     return Number((usedSize / 1048576).toFixed(1));
   }
+  let artworkRequests = 0;
+  page.on("request", request => {
+    if (request.url().startsWith("https://img.pawchive.pw/thumbnail/")) artworkRequests++;
+  });
   await page.route("**/*", route => route.request().url().startsWith(origin + "/") || route.request().url().startsWith("blob:")
     ? route.continue()
     : (scrolling ? delay(imageDelay) : Promise.resolve()).then(() => route.fulfill({
@@ -132,8 +128,7 @@ async function measure(browser, width, height) {
       await jump(i);
       await delay(500);
     }
-    const requests = () => page.evaluate(() => Object.values(window.artworkRequests ?? {}).reduce((a, b) => a + b, 0));
-    const before = await requests();
+    const before = artworkRequests;
     await session?.send("Performance.enable");
     const initial = await taskMs();
     const samples = [];
@@ -143,28 +138,30 @@ async function measure(browser, width, height) {
     }
     samples.sort((a, b) => a - b);
     console.log({ engine, width, medianMs: samples[6].toFixed(1),
-      taskMs: session ? (await taskMs() - initial).toFixed(1) : null, extraRequests: await requests() - before });
+      taskMs: session ? (await taskMs() - initial).toFixed(1) : null, extraRequests: artworkRequests - before });
     await page.close();
     return;
   }
   if (artwork && !posts) {
-    const avatar = avatarAt(0);
-    await page.waitForFunction(selector => document.querySelector(selector)?.naturalWidth === 160, avatar);
-    // Image display and the asynchronous cache write finish independently.
-    await page.waitForFunction(() => new Promise(resolve => {
+    const checkAvatar = () => page.waitForFunction(selector => {
+      const image = document.querySelector(selector);
+      return image?.naturalWidth && image.src.startsWith("https://pawchive.pw/icons/");
+    }, avatarAt(0));
+    await checkAvatar();
+    await page.evaluate(() => new Promise((resolve, reject) => {
       const open = window.indexedDB.open("pawchive-artwork");
+      open.onupgradeneeded = () => open.result.createObjectStore("images");
+      open.onerror = () => reject(open.error);
       open.onsuccess = () => {
-        const db = open.result;
-        const read = db.transaction("images").objectStore("images")
-          .getKey("https://pawchive.pw/icons/patreon/1");
-        read.onsuccess = () => resolve(Boolean(read.result));
-        db.close();
+        open.result.close();
+        resolve();
       };
-    }), undefined, {timeout: 5000});
+    }));
     await page.reload();
-    await page.waitForFunction(selector => document.querySelector(selector)?.naturalWidth === 160, avatar);
-    if (await page.evaluate(() => window.artworkRequests?.["https://pawchive.pw/icons/patreon/1"])) {
-      throw new Error("Duplicate fetch after reload");
+    await checkAvatar();
+    if (await page.evaluate(async () => (await window.indexedDB.databases())
+      .some(db => db.name === "pawchive-artwork"))) {
+      throw new Error("Legacy artwork database still present after reload");
     }
   }
   if (scrolling) {

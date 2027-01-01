@@ -1040,7 +1040,7 @@ export function SettingsPage() {
           />
           <div className="flex items-center justify-between gap-3 pt-1">
             <p className="text-[10px] leading-relaxed text-muted">
-              API cache stays in memory. With caching enabled, card previews use up to 32 MB of additional storage. Viewed media is stored on disk and the
+              API cache stays in memory. Post covers, profile pictures and banners are excluded from this cache. Viewed media is stored on disk and the
               oldest files are removed at the media cache limit. Clear keeps
               playing or paused media, open images, and new links for up to 30 seconds.
             </p>

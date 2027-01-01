@@ -117,12 +117,8 @@ benchmark's frame checks. These single runs on macOS measure browser
 work and visible preview delay. They exclude native device CPU usage,
 cold network requests and the time to open a full post.
 
-The optional artwork cache reuses up to 64 compressed public previews
-or 3 MiB, whichever comes first. Reuse preserves the original 24-hour
-expiration. Clearing the media cache drops the in-memory previews too.
-Each recent entry owns one object URL until eviction or clearing. A card
-can reuse it at mount without waiting for intersection or a database read.
-Oversized previews still release their individual URLs on unmount.
+These measurements predate removal of the artwork cache. The benchmark
+now counts direct thumbnail requests from the WebView.
 
 ### Scrolling into the next page
 
@@ -138,9 +134,8 @@ The grid measures its origin and row size on layout changes. Scrolling uses
 the saved geometry and updates React when another row is needed. The page
 request now starts up to five rows earlier (three on dense grids), in
 addition to the selected Load ahead distance. Direct post images start
-when their row mounts. With Cache viewed media on, new thumbnail lookups
-start within 1,200 pixels and visible requests have priority. Large jumps
-still defer new requests.
+when their row mounts. Visible requests have priority. Large jumps
+defer new requests regardless of the media cache setting.
 
 In a local comparison with `101be89`, the default boundary run had the
 following results. The last column is a separate `--revisit` run with
@@ -243,12 +238,11 @@ check before registration. A busy, missing or stale inventory falls back
 to directory lookup. The inventory is retained for up to 16,384 files.
 These measurements exclude playback, network time and decoding.
 
-## Long sessions and cached artwork
+## Long sessions and artwork
 
-Cards share intersection observers by scroll container and margin. Cached
-previews can load within 420 CSS pixels during a fast jump. When network
-requests resume, visible cards take priority over queued offscreen cards.
-Unmounting releases object URLs and cancels requests without subscribers.
+Cards share intersection observers by scroll container and margin.
+The WebView loads post covers, profile pictures and banners directly.
+Normal HTTP caching depends on the response headers.
 Use Settings → Storage to adjust cache limits or clear cached media.
 Cleanup keeps active and recently opened files.
 
@@ -261,15 +255,9 @@ Pagination still retains the loaded data for back navigation. Inactive
 post details, attachments, comments, revisions and searches expire after
 two minutes. At most 512 recent playback positions stay in memory.
 
-With `--artwork`, the synthetic IPC fixture generates 1024-pixel images.
-The benchmark checks that an avatar renders at 160 pixels and loads on
-refresh without another IPC request. The opt-in cache uses up to 256
-previews of at most 128 KiB each, expires entries on read after one day,
-and evicts the oldest on overflow. Banners and post previews use a
-720-pixel maximum edge. The webview loads images directly if caching is
-off, the URL is ineligible or preview generation fails. Image resizing
-can turn animated thumbnails into still previews. Original files are
-unchanged.
+With `--artwork`, the creator benchmark enables Cache viewed media and
+checks direct avatar loading before and after a reload. It also verifies
+that startup removes the legacy artwork database.
 
 ## Updated search and startup measurements
 
@@ -395,7 +383,7 @@ The player relies on the system webview's media engine for the actual request.
 - [ ] Startup does not wait for the creator index.
 - [ ] Scrolling Discover/Creators keeps the DOM bounded.
 - [ ] Search debounce works and stale requests are cancelled.
-- [ ] Thumbnails are lazy and cached across navigation.
+- [ ] Thumbnails load directly with either media cache setting.
 - [ ] Loading 20+ posts does not grow memory without bound.
 - [ ] Audio keeps playing while navigating between pages.
 - [ ] Video expands/fullscreen without restarting playback.

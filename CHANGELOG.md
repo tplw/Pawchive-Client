@@ -25,8 +25,8 @@ project follows [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Keep phone browsing in portrait and allow landscape while viewing images or watching expanded videos. Closing the viewer or minimizing video restores portrait.
-- Load the next page earlier as you scroll, show recent cached thumbnails sooner and reduce CPU work when scrolling through posts.
-- Show post thumbnails as soon as they load. With Cache viewed media enabled, reuse recent previews when scrolling back.
+- Load the next page earlier as you scroll, show thumbnails as soon as they load and reduce CPU work when scrolling through posts.
+- Exclude post covers, profile pictures and banners from Cache viewed media. Pawchive removes previously cached previews on startup.
 - Open large galleries with fewer requests, reuse the filtered Discover list between posts and locate cached provider files faster.
 - Use Pawchive’s AI filter for Recent and Search. Popular, creator feeds and dimmed results use local detection.
 - Load more Offline library groups and files automatically while scrolling.
@@ -44,7 +44,7 @@ project follows [Semantic Versioning](https://semver.org/).
 - Give playback priority over background transfers, verification and thumbnails. Resume queued downloads at the configured concurrency when playback ends.
 - Resume interrupted transfers when the original drive returns, including after a restart. Check free space before large downloads and write directly to the destination when space is limited.
 - Open, filter and sort large download histories faster. Load visible playlist rows on demand and keep creator search available during background updates.
-- Load the player on demand and reduce startup work. Use less memory in large feeds, prioritize visible artwork and reuse cached previews while scrolling.
+- Load the player on demand and reduce startup work. Use less memory in large feeds, prioritize visible artwork while scrolling.
 - Reopen a comic from its cover to restore the last page, zoom and position. Selecting a thumbnail opens that page directly.
 - Adapt image preloading to reading speed, share pending requests and release distant pages. Show fetching progress beside the image name again.
 
@@ -54,12 +54,12 @@ project follows [Semantic Versioning](https://semver.org/).
 - Opening an image in Downloads now shows the full-resolution saved file, even offline.
 - Finish caching a fast range stream when the disk writer falls behind and the missing bytes are still in the rewind buffer.
 - Keep resume positions separate for MEGA folder files and Google Drive links. Match downloads from custom folders to their original posts.
-- Keep playback responsive when browser storage fills up. Retry expired offline image links, failed artwork storage and video previews with missing covers.
+- Keep playback responsive when browser storage fills up. Retry expired offline image links and video previews with missing covers.
 - Keep the creator directory available with up to 5,000 blocked creators. Reuse search results while playback progress and downloads change.
 - Reduce work during large download batches and paused Apple playback. Release inactive feed data and stop the local media listener at shutdown.
 
 - Start decoding full-resolution images earlier on iOS and keep the preview visible until the image is ready. Load uncached Pawchive PNGs directly in the viewer.
-- Show creator profile pictures in the download picker when artwork caching is enabled.
+- Show creator profile pictures in the download picker.
 - Keep local media visible after clearing download history. Offline library scans the downloads folder and its subfolders every 15 seconds while open, or immediately with Refresh library.
 - Keep crowded badges and playback controls inside small post cards.
 - Use the host GPU for the Android emulator on Apple Silicon to prevent strips of previous posts appearing during scrolling.

@@ -1,5 +1,4 @@
 import { newRequestId } from "./lib/requestId";
-import { clearArtwork } from "./lib/artworkCache";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   Announcement,
@@ -464,10 +463,7 @@ export const api = {
     call<void>("report_media_buffer", { url, seconds, playbackSeconds }),
   setActiveMedia: (urls: string[]) => call<void>("set_active_media", { urls }),
   mediaCacheUsage: () => call<MediaCacheUsage>("media_cache_usage"),
-  clearMediaCache: async () => {
-    const [removed] = await Promise.all([call<number>("clear_media_cache"), clearArtwork()]);
-    return removed;
-  },
+  clearMediaCache: () => call<number>("clear_media_cache"),
   canTranscode: () => call<boolean>("can_transcode"),
   transcodeMedia: (url: string, requestId?: string) =>
     call<string>("transcode_media", { url, requestId }),

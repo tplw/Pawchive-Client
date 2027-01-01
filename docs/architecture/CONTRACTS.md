@@ -106,8 +106,7 @@ Media: `get_card_artwork`, `validate_media`, `resolve_media`, `get_media_size`,
 `unlock_provider_link`.
 
 `media_cache_usage` returns completed `files`, their combined `bytes`, and
-`temporaryBytes` within the media cache directory. It excludes card previews
-in IndexedDB and files in Downloads.
+`temporaryBytes` within the media cache directory. It excludes files in Downloads.
 
 `get_card_artwork` takes a public archive artwork `url` and optional
 `requestId`, returning raw image bytes. It accepts icons, banners and
@@ -259,10 +258,9 @@ when filters hide all remaining posts.
 
 ## Browser storage
 
-With Cache viewed media enabled, IndexedDB database `pawchive-artwork`
-version 1 stores public previews in `images`, keyed by durable artwork URL
-and indexed by `saved`. The cache is disposable. Clear media cache removes
-these previews too.
+Post covers, creator icons and banners load directly in the WebView regardless
+of Cache viewed media. Startup requests deletion of the legacy IndexedDB
+database `pawchive-artwork` without opening it.
 
 - `pawchive-offline-grouping` remembers the last Offline Library grouping on this device (`post`, `creator` or `none`).
 

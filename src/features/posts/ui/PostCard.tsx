@@ -111,8 +111,7 @@ function PostThumbnail({ src, kinds }: {
   src: PostSummary["thumbnailUrl"];
   kinds: NonNullable<PostSummary["mediaKinds"]>;
 }) {
-  const cacheArtwork = useAppStore(state => state.settings.cacheMedia);
-  const defer = useContext(DeferGridImages) && !cacheArtwork;
+  const defer = useContext(DeferGridImages);
   const [imageFailed, setImageFailed] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);

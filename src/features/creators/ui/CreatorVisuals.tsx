@@ -31,8 +31,7 @@ export function CreatorAvatar({
   className?: string;
 }) {
   const config = useAppStore((state) => state.config);
-  const cacheArtwork = useAppStore(state => state.settings.cacheMedia);
-  const defer = useContext(DeferGridImages) && !cacheArtwork;
+  const defer = useContext(DeferGridImages);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -97,8 +96,7 @@ export function CreatorAvatar({
 
 export function CreatorBanner({ service, id }: { service: Service; id: string }) {
   const config = useAppStore((state) => state.config);
-  const cacheArtwork = useAppStore(state => state.settings.cacheMedia);
-  const defer = useContext(DeferGridImages) && !cacheArtwork;
+  const defer = useContext(DeferGridImages);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const bannerRef = useRef<HTMLImageElement>(null);
