@@ -17,7 +17,7 @@ import { useIsLandscape, useMediaRotation } from "../../../shared/lib/orientatio
 import { isIos, isMobile } from "../../../shared/lib/platform";
 import { useAppStore } from "../../../app/store";
 import type { Attachment } from "../../../shared/types";
-import { IconButton, lockBodyScroll, unlockBodyScroll } from "../../../shared/ui";
+import { Button, IconButton, lockBodyScroll, unlockBodyScroll } from "../../../shared/ui";
 import { cachedImagePrefetched, isImagePrefetched, markImagePrefetched } from "../model/imagePrefetch";
 import { oversizedImage, useComicPrefetch } from "../model/useComicPrefetch";
 import { rememberDimensions } from "../model/metadata";
@@ -77,7 +77,7 @@ export function ImageViewer({
   const autoHideControls = isLandscape && (isMobile || fullscreen);
   useMediaRotation(Boolean(image));
   useStatusBarHidden(Boolean(image) && isLandscape);
-  const { displaySrc, thumbnailUrl, progress, failed, fetched, handleImageError } =
+  const { displaySrc, thumbnailUrl, progress, failed, fetched, handleImageError, retry } =
     useImageViewerSource({ image, cacheMedia, offlineOnly });
   const imageLoaded = loaded?.image === image && loaded?.src === displaySrc;
   const { zoom, setZoom, pan, setPan } = useReadingPosition(
@@ -299,6 +299,9 @@ export function ImageViewer({
               This image could not be loaded
             </p>
             <p className="mt-1 text-xs text-white/45">{image.name}</p>
+            {image.localPath && (
+              <Button className="mt-4" onClick={retry}>Retry image</Button>
+            )}
           </div>
         ) : null}
         {waitingForImage && showLoading ? (

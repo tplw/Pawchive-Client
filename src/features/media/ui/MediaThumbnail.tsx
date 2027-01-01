@@ -1,3 +1,4 @@
+import { useLocalImageRetry } from "../model/useLocalImageRetry";
 import { useInView } from "../../../shared/lib/useInView";
 import { needsArchiveRefresh, needsImageResolution } from "../model/providers";
 import { useArchivePreview } from "../model/useArchivePreview";
@@ -96,6 +97,10 @@ export const MediaThumbnail = memo(function MediaThumbnail({
   const loadLocal = !localImage || inView || typeof IntersectionObserver === "undefined";
   const generation = useRef<symbol | null>(null);
   const localRetry = useRef(false);
+  const { attempt } = useLocalImageRetry(
+    localImage && loadLocal ? localPath : null,
+    localState === "failed" || imageIndex > 0,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -108,8 +113,9 @@ export const MediaThumbnail = memo(function MediaThumbnail({
     setLocalUrl(null);
     generation.current = Symbol();
     setLocalState("loading");
-    void api
-      .localMediaUrl(localPath)
+    void (attempt?.fresh
+      ? api.localMediaUrl(localPath, { fresh: true })
+      : api.localMediaUrl(localPath))
       .then((url) => {
         if (cancelled) return;
         setLocalUrl(url);
@@ -124,7 +130,7 @@ export const MediaThumbnail = memo(function MediaThumbnail({
       cancelled = true;
       generation.current = null;
     };
-  }, [localPath, loadLocal]);
+  }, [localPath, loadLocal, attempt]);
 
   const retryLocalUrl = () => {
     if (!localPath || localRetry.current) return false;

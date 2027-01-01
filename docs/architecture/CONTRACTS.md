@@ -402,6 +402,9 @@ Changing any shape requires an explicit migration.
   the existing repair actions remain available. Never delete a duplicate.
 - Downloads and Offline Library open completed images through `local_media_url`
   using the saved file path. Remote thumbnails are only for list previews.
+  After `media-server://rebound`, mounted local images request new URLs from
+  the cleared cache. Failed images retry when the app becomes visible.
+  Retry image in the viewer requests a fresh local URL and stays offline.
 - `list_downloads(offline: true)` returns completed records without remote
   thumbnail lookups. It also scans the current download root recursively for
   nonempty audio, video and image files outside tracked paths. These rows

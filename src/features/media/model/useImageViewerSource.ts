@@ -1,3 +1,4 @@
+import { useLocalImageRetry } from "./useLocalImageRetry";
 import { isIos } from "../../../shared/lib/platform";
 import { newRequestId } from "../../../shared/lib/requestId";
 import { useMediaLease } from "../../../shared/lib/useMediaLease";
@@ -43,6 +44,7 @@ export function useImageViewerSource({
   const thumbnailUrl = !offlineOnly && image?.thumbnailUrl && image.thumbnailUrl !== imageUrl &&
     !needsImageResolution(image.thumbnailUrl) ? image.thumbnailUrl : undefined;
   const localPath = image?.localPath;
+  const { attempt, retry } = useLocalImageRetry(localPath, failed);
   // WebKit can start processing a PNG as it arrives. An XHR blob delays
   // the decoder until the entire original has been buffered.
   const streamPng = isIos && image?.ext?.toLowerCase() === "png" &&
@@ -104,7 +106,7 @@ export function useImageViewerSource({
           if (!signal.aborted) setFailed(true);
         });
       refreshLocal.current = () => loadLocal(true);
-      loadLocal(false);
+      loadLocal(attempt?.fresh ?? false);
       return () => {
         refreshLocal.current = null;
         controller.abort();
@@ -291,7 +293,7 @@ export function useImageViewerSource({
         void api.cancelRequest(cacheRequestId).catch(() => undefined);
       }
     };
-  }, [cacheMedia, imageUrl, localPath, thumbnailUrl, setDisplaySrc, streamPng]);
+  }, [attempt, cacheMedia, imageUrl, localPath, thumbnailUrl, setDisplaySrc, streamPng]);
 
   const handleImageError = useCallback(() => {
     if (localPath && fetched && refreshLocal.current) {
@@ -326,6 +328,6 @@ export function useImageViewerSource({
     displaySrc, thumbnailUrl, fetched,
     progress: current ? progress : null,
     failed: Boolean(current && failed),
-    handleImageError,
+    handleImageError, retry,
   };
 }

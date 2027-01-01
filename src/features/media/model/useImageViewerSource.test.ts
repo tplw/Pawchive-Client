@@ -298,3 +298,26 @@ it("renews an evicted local token once and never falls back online in offline mo
     local.mockRestore();
   }
 });
+
+it("retries a failed offline lookup on foreground without reloading a working image", async () => {
+  const page = { ...image, localPath: "/Downloads/photo.jpg" };
+  const local = vi.spyOn(api, "localMediaUrl").mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValue("resumed.jpg");
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const notify = () => act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  try {
+    const { result } = renderHook(() => useImageViewerSource({ image: page, cacheMedia: false, offlineOnly: true }));
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    notify();
+    expect(local).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue("visible");
+    notify();
+    await waitFor(() => expect(result.current.displaySrc).toBe("resumed.jpg"));
+    expect(local).toHaveBeenLastCalledWith(page.localPath, { fresh: true });
+    notify();
+    expect(local).toHaveBeenCalledTimes(2);
+  } finally {
+    visibility.mockRestore();
+    local.mockRestore();
+  }
+});

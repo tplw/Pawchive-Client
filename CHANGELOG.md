@@ -52,6 +52,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Restore downloaded images and thumbnails when the local media server restarts. Retry a failed image directly in Downloads or Offline Library.
 - Previous and Next now follow the selected Discover feed and service filter across creators and pages.
 - Opening an image in Downloads now shows the full-resolution saved file, even offline.
 - Finish caching a fast range stream when the disk writer falls behind and the missing bytes are still in the rewind buffer.

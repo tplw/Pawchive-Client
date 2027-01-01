@@ -144,3 +144,21 @@ describe("media thumbnail", () => {
     await waitFor(() => expect(image).toHaveAttribute("src", "preview.jpg"));
   });
 });
+
+it("recovers an offline thumbnail when the local server restarts after both attempts fail", async () => {
+  const local = vi.spyOn(api, "localMediaUrl").mockResolvedValueOnce("old.jpg")
+    .mockResolvedValueOnce("expired.jpg").mockResolvedValue("rebound.jpg");
+  try {
+    const { container } = render(<MediaThumbnail kind="image" localPath="/Downloads/photo.jpg" />);
+    const image = () => container.querySelector("img");
+    await waitFor(() => expect(image()).toHaveAttribute("src", "old.jpg"));
+    fireEvent.error(image()!);
+    await waitFor(() => expect(image()).toHaveAttribute("src", "expired.jpg"));
+    fireEvent.error(image()!);
+    expect(image()).toBeNull();
+    fireEvent(window, new Event("pawchive:rebound"));
+    await waitFor(() => expect(image()).toHaveAttribute("src", "rebound.jpg"));
+  } finally {
+    local.mockRestore();
+  }
+});

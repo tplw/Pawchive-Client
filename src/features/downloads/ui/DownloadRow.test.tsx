@@ -48,6 +48,12 @@ it.each(["iOS", "Android"])("opens the downloaded original and renews expired li
   fireEvent.error(viewer.getByAltText("Photo"));
   await waitFor(() => expect(viewer.getByAltText("Photo")).toHaveAttribute("src", fresh));
   expect(local).toHaveBeenCalledWith(record.filePath, { fresh: true });
+  fireEvent.error(viewer.getByAltText("Photo"));
+  expect(viewer.getByText("This image could not be loaded")).toBeVisible();
+  const resumed = "http://127.0.0.1:5678/media/resumed";
+  local.mockResolvedValue(resumed);
+  fireEvent(window, new Event("pawchive:rebound"));
+  await waitFor(() => expect(viewer.getByAltText("Photo")).toHaveAttribute("src", resumed));
   fireEvent.load(viewer.getByAltText("Photo"));
   expect(viewer.getByAltText("Photo")).toBeVisible();
   expect(request).not.toHaveBeenCalled();
