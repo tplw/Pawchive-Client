@@ -251,8 +251,8 @@ impl MediaService {
 
     async fn queue_source(&self, track: &QueueTrack, refresh: bool) -> AppResult<String> {
         if let Some(path) = &track.local_path {
-            match self.local_url(path.clone()).await {
-                Ok(local) => return Ok(local),
+            match self.local_url(path.clone(), false).await {
+                Ok((local, _)) => return Ok(local),
                 Err(error) if track.offline_only => return Err(error),
                 Err(_) => {}
             }

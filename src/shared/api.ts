@@ -469,18 +469,9 @@ export const api = {
   transcodeMedia: (url: string, requestId?: string) =>
     call<string>("transcode_media", { url, requestId }),
   localMediaUrl: (path: string, options?: { fresh?: boolean }) => {
-    // The backend mints a new loopback token on every call. `fresh` only
-    // bypasses this module-level promise cache, so a retry after a transient
-    // webview failure gets a brand-new URL instead of the errored one.
-    if (options?.fresh) {
-      const pending = call<string>("local_media_url", { path });
-      rememberLocalMediaUrl(path, pending);
-      pending.catch(() => { if (localMediaUrls.get(path) === pending) localMediaUrls.delete(path); });
-      return pending;
-    }
     const cached = localMediaUrls.get(path);
-    if (cached) return cached;
-    const pending = call<string>("local_media_url", { path });
+    if (cached && !options?.fresh) return cached;
+    const pending = call<string>("local_media_url", options?.fresh ? { path, fresh: true } : { path });
     rememberLocalMediaUrl(path, pending);
     pending.catch(() => { if (localMediaUrls.get(path) === pending) localMediaUrls.delete(path); });
     return pending;

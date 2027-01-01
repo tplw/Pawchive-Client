@@ -26,3 +26,15 @@ it("does not retain a local URL beyond the server's registration capacity", asyn
   for (let i = 1; i <= 256; i++) await api.localMediaUrl("/" + i + ".jpg");
   expect(await api.localMediaUrl("/0.jpg")).toBe("fresh");
 });
+
+it("asks the backend to check the local server on image retry only", async () => {
+  const bridge = vi.mocked(invoke);
+  bridge.mockReset().mockResolvedValueOnce("old").mockResolvedValue("renewed");
+  const path = "/Downloads/69.png";
+  expect(await api.localMediaUrl(path)).toBe("old");
+  expect(bridge).toHaveBeenLastCalledWith("local_media_url", { path });
+  expect(await api.localMediaUrl(path, { fresh: true })).toBe("renewed");
+  expect(bridge).toHaveBeenLastCalledWith("local_media_url", { path, fresh: true });
+  expect(await api.localMediaUrl(path)).toBe("renewed");
+  expect(bridge).toHaveBeenCalledTimes(2);
+});

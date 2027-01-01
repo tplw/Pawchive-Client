@@ -167,6 +167,7 @@ pub struct LocalMediaServer {
     cache_over_budget: Arc<AtomicBool>,
     /// Handle of the current accept task so a restart can stop the old one.
     accept_task: Arc<Listener>,
+    recovery: Arc<Mutex<()>>,
     budget: Arc<tokio::sync::Semaphore>,
     sequential: sequential::Slot,
     rewind: rewind::Rewind,
@@ -185,6 +186,7 @@ impl LocalMediaServer {
             cache: Arc::default(),
             cache_over_budget: Arc::default(),
             accept_task: Arc::default(),
+            recovery: Arc::default(),
             budget: Arc::new(tokio::sync::Semaphore::new(
                 StreamingTuning::current().max_inflight,
             )),
@@ -294,8 +296,14 @@ impl LocalMediaServer {
     /// Rebind the loopback listener on a fresh port. Tokens are kept, so
     /// media re-registered after the restart keeps serving without a full
     /// app restart.
-    pub fn restart_listener(&self) -> AppResult<String> {
-        self.bind_listener()
+    pub fn recover_listener(&self) -> AppResult<Option<String>> {
+        // Resume and multiple failed thumbnails can race. Only replace a
+        // dead listener once, or the next retry invalidates the first URL.
+        let _guard = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
+        if self.healthy() {
+            return Ok(None);
+        }
+        self.bind_listener().map(Some)
     }
 
     /// Simulate the OS closing the listener during a suspension.
@@ -554,6 +562,7 @@ impl LocalMediaServer {
             cache: Arc::default(),
             cache_over_budget: Arc::default(),
             accept_task: Arc::default(),
+            recovery: Arc::default(),
             budget: Arc::new(tokio::sync::Semaphore::new(
                 StreamingTuning::current().max_inflight,
             )),
@@ -2048,7 +2057,8 @@ mod tests {
 
         // Rebinding the listener recovers local serving without an app
         // restart, and freshly minted URLs work again.
-        server.restart_listener().unwrap();
+        assert!(server.recover_listener().unwrap().is_some());
+        assert!(server.recover_listener().unwrap().is_none());
         assert!(server.healthy());
         let fresh_url = server.url_for(&path);
         let response = reqwest::Client::new().get(fresh_url).send().await.unwrap();

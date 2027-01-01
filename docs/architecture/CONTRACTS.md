@@ -407,6 +407,9 @@ Changing any shape requires an explicit migration.
   After `media-server://rebound`, mounted local images request new URLs from
   the cleared cache. Failed images retry when the app becomes visible.
   Retry image in the viewer requests a fresh local URL and stays offline.
+  On retries, `local_media_url` accepts `fresh: true` to check the listener
+  and rebind it if needed, emitting the same rebound event as resume.
+  Ordinary loads omit the flag and skip the connection check.
 - `list_downloads(offline: true)` returns completed records without remote
   thumbnail lookups. It also scans the current download root recursively for
   nonempty audio, video and image files outside tracked paths. These rows

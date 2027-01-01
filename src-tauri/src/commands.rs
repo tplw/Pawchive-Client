@@ -1035,8 +1035,20 @@ pub async fn get_media_size(
 }
 
 #[tauri::command]
-pub async fn local_media_url(state: State<'_, AppState>, path: String) -> AppResult<String> {
-    MediaService::new(st(&state)).local_url(path).await
+pub async fn local_media_url(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    fresh: Option<bool>,
+) -> AppResult<String> {
+    use tauri::Emitter;
+    let (url, rebound) = MediaService::new(st(&state))
+        .local_url(path, fresh.unwrap_or_default())
+        .await?;
+    if let Some(base_url) = rebound {
+        let _ = app.emit("media-server://rebound", base_url);
+    }
+    Ok(url)
 }
 
 #[tauri::command]
@@ -1089,6 +1101,32 @@ mod tests {
             post_media_cache: Arc::new(Default::default()),
             account: Arc::new(RwLock::new(None)),
         }
+    }
+
+    #[tokio::test]
+    async fn retry_saved_image_without_resume_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("69.png");
+        std::fs::write(&file, b"saved image").unwrap();
+        let mut state = test_state(AppSettings::default());
+        state.default_download_dir = dir.path().to_owned();
+        state.media_server = crate::infra::local_http::LocalMediaServer::start().unwrap();
+        state.media_server.kill_listener();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while state.media_server.healthy() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let service = MediaService::new(state);
+        let path = file.to_string_lossy().into_owned();
+        let (url, rebound) = service.local_url(path.clone(), true).await.unwrap();
+        assert!(url.starts_with(&rebound.unwrap()));
+        let (_, second) = service.local_url(path, true).await.unwrap();
+        assert!(second.is_none());
+        let response = reqwest::get(url).await.unwrap();
+        assert_eq!(response.bytes().await.unwrap().as_ref(), b"saved image");
     }
 
     #[cfg(target_os = "macos")]

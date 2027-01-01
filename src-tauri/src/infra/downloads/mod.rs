@@ -712,7 +712,7 @@ mod tests {
             .is_empty());
         assert!(
             crate::features::media::service::MediaService::new(state.clone())
-                .local_url(row.file_path.clone())
+                .local_url(row.file_path.clone(), false)
                 .await
                 .is_err()
         );

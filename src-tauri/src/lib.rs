@@ -304,11 +304,9 @@ pub fn run() {
                 let post_media_cache = state.post_media_cache.clone();
                 let app = app.clone();
                 tauri::async_runtime::spawn_blocking(move || {
-                    if media_server.healthy() {
-                        return;
-                    }
-                    match media_server.restart_listener() {
-                        Ok(base_url) => {
+                    match media_server.recover_listener() {
+                        Ok(None) => {}
+                        Ok(Some(base_url)) => {
                             post_media_cache.clear();
                             let _ = app.emit("media-server://rebound", base_url);
                             tracing::info!("rebound the media server after resume");

@@ -59,7 +59,11 @@ impl MediaService {
         Self { state }
     }
 
-    pub(crate) async fn local_url(&self, path: String) -> AppResult<String> {
+    pub(crate) async fn local_url(
+        &self,
+        path: String,
+        fresh: bool,
+    ) -> AppResult<(String, Option<String>)> {
         let state = self.state.clone();
         crate::shared::task::blocking(move || {
             let root = state.download_dir().canonicalize().map_err(|error| {
@@ -73,7 +77,15 @@ impl MediaService {
                     "The downloaded file differs from the original".into(),
                 ));
             }
-            Ok(state.media_server.url_for(&file))
+            let rebound = if fresh {
+                state.media_server.recover_listener()?
+            } else {
+                None
+            };
+            if rebound.is_some() {
+                state.post_media_cache.clear();
+            }
+            Ok((state.media_server.url_for(&file), rebound))
         })
         .await
     }
