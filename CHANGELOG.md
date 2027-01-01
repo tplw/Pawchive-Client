@@ -54,6 +54,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Give both queue panels a nearly opaque background so text stays readable over video.
 - Restore the trash icon for missing downloaded files so their records can be removed individually.
 - Restore downloaded images and thumbnails when the local media server restarts. Retry a failed image directly in Downloads or Offline Library.
 - Previous and Next now follow the selected Discover feed and service filter across creators and pages.

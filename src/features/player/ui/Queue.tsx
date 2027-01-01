@@ -92,7 +92,7 @@ export function QueuePanel() {
   );
 
   return (
-    <aside className="absolute inset-x-0 bottom-0 z-30 mx-auto flex max-h-[62%] w-full max-w-2xl flex-col rounded-t-2xl border-t border-line/70 bg-[#111315]/98 shadow-2xl backdrop-blur-xl">
+    <aside className="absolute inset-x-0 bottom-0 z-30 mx-auto flex max-h-[62%] w-full max-w-2xl flex-col rounded-t-2xl border-t border-line/70 bg-base/95 shadow-2xl backdrop-blur-xl">
       <div className="relative flex h-14 shrink-0 items-center gap-2 border-b border-line/60 px-4 pt-2">
         <span className="absolute left-1/2 top-1.5 h-1 w-10 -translate-x-1/2 rounded-full bg-white/20" />
         <ListMusic className="h-4 w-4 text-accent" />
@@ -122,7 +122,7 @@ export function CompactQueuePanel({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <aside className="absolute bottom-[calc(100%+0.5rem)] right-2 z-50 flex max-h-[min(62vh,32rem)] w-[min(22rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-xl border border-line/70 bg-[#111315]/98 shadow-2xl backdrop-blur-xl animate-slide-up">
+    <aside className="absolute bottom-[calc(100%+0.5rem)] right-2 z-50 flex max-h-[min(62vh,32rem)] w-[min(22rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-xl border border-line/70 bg-base/95 shadow-2xl backdrop-blur-xl animate-slide-up">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line/60 px-3">
         <ListMusic className="h-4 w-4 text-accent" />
         <span className="text-xs font-bold text-white">Queue</span>
