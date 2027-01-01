@@ -294,7 +294,7 @@ export const DownloadRow = memo(function DownloadRow({
           )}
           {active && <IconButton label="Pause download" icon={Pause} size="sm"
             disabled={control.isPending || cancel.isPending} onClick={() => control.mutate("pause")} />}
-          {issue || record.id.startsWith("local:") ? null : active ? (
+          {(issue && issue !== "missing") || record.id.startsWith("local:") ? null : active ? (
             <IconButton
               label="Cancel download"
               icon={X}
@@ -355,7 +355,7 @@ export const DownloadRow = memo(function DownloadRow({
       <ConfirmDialog
         open={confirmDelete}
         title="Delete downloaded file?"
-        message={`This permanently deletes "${record.fileName}" from disk and removes its download record. This cannot be undone.`}
+        message={`This permanently removes the download record for "${record.fileName}" and deletes the file from disk if it exists. This cannot be undone.`}
         confirmLabel="Delete file"
         danger
         onConfirm={() => remove.mutate()}

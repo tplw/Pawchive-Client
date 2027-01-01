@@ -53,6 +53,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Restore the trash icon for missing downloaded files so their records can be removed individually.
 - Restore downloaded images and thumbnails when the local media server restarts. Retry a failed image directly in Downloads or Offline Library.
 - Previous and Next now follow the selected Discover feed and service filter across creators and pages.
 - Opening an image in Downloads now shows the full-resolution saved file, even offline.

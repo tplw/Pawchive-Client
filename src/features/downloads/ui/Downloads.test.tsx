@@ -23,6 +23,7 @@ vi.mock("../../../shared/api", () => ({
     listDownloads: vi.fn(),
     downloadHistory: vi.fn(),
     repairDownload: vi.fn(),
+    deleteDownload: vi.fn(),
     verifyDownloads: vi.fn(),
     getCreator: vi.fn(),
     localMediaUrl: vi.fn(),
@@ -158,6 +159,24 @@ describe("downloads page", () => {
     expect(screen.queryByLabelText("Play")).toBeNull();
     expect(screen.queryByLabelText("Delete file")).toBeNull();
     expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
+  });
+
+  it("allows deleting a missing download from history", async () => {
+    vi.mocked(api.listDownloads).mockResolvedValue([
+      record({ status: "completed", fileHealth: "missing" }),
+    ]);
+    vi.mocked(api.deleteDownload).mockImplementationOnce(async () => {
+      vi.mocked(api.listDownloads).mockResolvedValue([]);
+    });
+    wrapper(<DownloadsPage />);
+    await screen.findByText(/File missing/);
+    expect(screen.getByRole("button", { name: "Download again" })).toBeEnabled();
+    fireEvent.click(screen.getByLabelText("Delete file"));
+    const dialog = screen.getByRole("dialog", { name: "Delete downloaded file?" });
+    expect(api.deleteDownload).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete file" }));
+    await waitFor(() => expect(api.deleteDownload).toHaveBeenCalledWith("a"));
+    await waitFor(() => expect(screen.queryByText(/File missing/)).toBeNull());
   });
 
   it("reads only one history page and requests the next offset on demand", async () => {
