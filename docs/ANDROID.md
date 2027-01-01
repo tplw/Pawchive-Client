@@ -15,9 +15,12 @@ interface. The generated Gradle project is tracked at
 
 ## App lock
 
-Open **Settings → App lock**, enter six digits and confirm them. Keep the
-code somewhere safe. Pawchive cannot recover it. Enter the current code
-to change it, turn off the lock, select **Lock now** or adjust the delay.
+Open **Settings → App lock** and choose a six-digit Pawchive passcode.
+Tap the round keys to fill the six dots. Delete removes the last digit.
+The sixth digit submits the code automatically. Enter it again to confirm.
+This code is separate from the device passcode. Pawchive cannot recover
+a forgotten code. Enter the current code to change it, turn off the lock,
+select **Lock now** or adjust the delay.
 
 The default is immediate. You can also allow 30 seconds, 1 minute, 5 minutes
 or 15 minutes after leaving the app. A fresh launch always requires the

@@ -1,24 +1,29 @@
 package pw.pawchive.client
 
+import android.animation.ObjectAnimator
 import android.app.Dialog
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.text.InputFilter
-import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.util.AtomicFile
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -82,7 +87,9 @@ private class LockStore(activity: MainActivity) {
 
 class AppLock(private val activity: MainActivity) {
   private val store = LockStore(activity)
+  // Match the default Pawchive palette before the WebView loads its styles.
   private val panelColor = Color.rgb(23, 25, 26)
+  private val accent = Color.rgb(214, 174, 168)
   private val cover = View(activity).apply {
     setBackgroundColor(panelColor)
     isClickable = true
@@ -180,8 +187,7 @@ class AppLock(private val activity: MainActivity) {
   }
 
   private fun authenticate(manage: Boolean) {
-    entry(if (manage) "Current passcode" else "Pawchive locked", "Enter your six-digit passcode.",
-      if (manage) "Continue" else "Unlock") { pin, message ->
+    entry(if (manage) "Current Passcode" else "Enter Passcode", "") { pin, message ->
       // A wrong code leaves this dialog open and replaces the saved record.
       val saved = record ?: return@entry retry()
       val now = System.currentTimeMillis()
@@ -210,8 +216,8 @@ class AppLock(private val activity: MainActivity) {
   }
 
   private fun setup() {
-    entry("Create passcode", "Choose six digits. A forgotten passcode cannot be recovered.", "Continue") { first, _ ->
-      entry("Confirm passcode", "Enter the same six digits again.", "Save passcode") confirm@{ pin, message ->
+    entry("Create Passcode", "Choose six digits. A forgotten passcode cannot be recovered.") { first, _ ->
+      entry("Confirm Passcode", "") confirm@{ pin, message ->
         if (pin != first) {
           message.text = "Passcodes do not match. Try again."
           return@confirm
@@ -243,39 +249,129 @@ class AppLock(private val activity: MainActivity) {
     }
   }
 
-  private fun entry(title: String, hint: String, submit: String, accept: (String, TextView) -> Unit) {
-    screen(title, hint) {
-      val field = EditText(activity).apply {
-        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        filters = arrayOf(InputFilter.LengthFilter(6))
-        setTextColor(Color.WHITE)
-        setHintTextColor(Color.LTGRAY)
-        this.hint = "Passcode"
+  private fun entry(title: String, hint: String, accept: (String, TextView) -> Unit) {
+    screen(title, hint, keypad = true) {
+      val density = resources.displayMetrics.density
+      fun dp(value: Int) = (value * density).toInt()
+      val shortSide = minOf(resources.configuration.screenWidthDp, resources.configuration.screenHeightDp)
+      val size = ((shortSide - 80) / 4).coerceIn(60, 80)
+      val code = StringBuilder(6)
+      val dots = LinearLayout(activity).apply {
         gravity = Gravity.CENTER
-        isSaveEnabled = false
-        if (Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
       }
-      addView(field)
-      val message = text("", 15f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-      fun checkPin() {
-        val pin = field.text.toString()
-        field.text.clear()
-        if (!pin.matches(Regex("[0-9]{6}"))) message.text = "Enter six digits."
-        else try { accept(pin, message) } catch (_: Exception) { retry() }
+      repeat(6) {
+        dots.addView(View(activity), LinearLayout.LayoutParams(dp(12), dp(12)).apply {
+          setMargins(dp(11), dp(12), dp(11), dp(12))
+        })
       }
-      action(submit) { checkPin() }
-      if (!locked) action("Cancel") { close() }
-      field.setOnEditorActionListener { _, action, event ->
-        if (action != EditorInfo.IME_ACTION_DONE && event?.keyCode != android.view.KeyEvent.KEYCODE_ENTER) {
-          false
-        } else {
-          if (event == null || event.action == android.view.KeyEvent.ACTION_DOWN) checkPin()
+      addView(dots)
+      val message = text("", 15f).apply {
+        minLines = 1
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+      }
+      val erase = Button(activity).apply {
+        text = "Delete"
+        isAllCaps = false
+        setTextColor(Color.WHITE)
+        setBackgroundColor(Color.TRANSPARENT)
+        setPadding(0, 0, 0, 0)
+      }
+
+      fun update() {
+        dots.contentDescription = "Passcode, ${code.length} of 6 digits"
+        erase.isEnabled = code.isNotEmpty()
+        erase.alpha = if (erase.isEnabled) 1f else 0.4f
+        for (index in 0 until 6) {
+          dots.getChildAt(index).background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setStroke(dp(2), accent)
+            setColor(if (index < code.length) accent else Color.TRANSPARENT)
+          }
+        }
+      }
+
+      fun press(digit: Int) {
+        if (!active || !dots.isAttachedToWindow) return
+        message.text = ""
+        dots.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (digit < 0) {
+          if (code.isNotEmpty()) code.deleteCharAt(code.lastIndex)
+        } else code.append(digit)
+        update()
+        if (code.length == 6) {
+          val pin = code.toString()
+          code.clear()
+          try { accept(pin, message) } catch (_: Exception) { retry() }
+          if (message.text.isNotEmpty()) {
+            update()
+            if (Build.VERSION.SDK_INT >= 30) dots.performHapticFeedback(HapticFeedbackConstants.REJECT)
+            ObjectAnimator.ofFloat(dots, View.TRANSLATION_X, 0f, -10*density, 9*density,
+              -7*density, 5*density, 0f).setDuration(320).start()
+          }
+        } else if (digit >= 0) {
+          val dot = dots.getChildAt(code.lastIndex)
+          ObjectAnimator.ofFloat(dot, View.ALPHA, 0.4f, 1f).setDuration(100).start()
+        }
+      }
+
+      erase.setOnClickListener { press(-1) }
+      update()
+      val letters = listOf("", "", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ")
+      for (row in 0..3) {
+        val keys = LinearLayout(activity).apply {
+          gravity = Gravity.CENTER
+          layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        for (col in 0..2) {
+          val key = when {
+            row == 3 && col == 0 -> if (locked) View(activity) else Button(activity).apply {
+              text = "Cancel"
+              isAllCaps = false
+              setTextColor(Color.WHITE)
+              setBackgroundColor(Color.TRANSPARENT)
+              setPadding(0, 0, 0, 0)
+              setOnClickListener { close() }
+            }
+            row == 3 && col == 2 -> erase
+            else -> {
+              val digit = if (row == 3) 0 else row * 3 + col + 1
+              Button(activity).apply {
+                val label = SpannableStringBuilder(digit.toString())
+                if (letters[digit].isNotEmpty()) {
+                  label.append("\n").append(letters[digit].toCharArray().joinToString(" "))
+                  label.setSpan(RelativeSizeSpan(0.30f), 1, label.length, 0)
+                  label.setSpan(StyleSpan(Typeface.BOLD), 2, label.length, 0)
+                }
+                isAllCaps = false
+                textSize = size * 0.44f
+                text = label
+                contentDescription = digit.toString()
+                setTextColor(Color.WHITE)
+                setPadding(0, 0, 0, 0)
+                background = RippleDrawable(ColorStateList.valueOf(0x55D6AEA8), GradientDrawable().apply {
+                  shape = GradientDrawable.OVAL
+                  setColor(Color.rgb(40, 42, 47))
+                  setStroke(dp(1), Color.rgb(70, 75, 84))
+                }, null)
+                setOnClickListener { press(digit) }
+              }
+            }
+          }
+          keys.addView(key, LinearLayout.LayoutParams(dp(size), dp(size)).apply {
+            if (col == 1) setMargins(dp(size * 3 / 10), 0, dp(size * 3 / 10), 0)
+          })
+        }
+        addView(keys, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+      }
+      dialog?.setOnKeyListener { _, key, event ->
+        val digit = event.number.digitToIntOrNull()
+        if (key != KeyEvent.KEYCODE_DEL && digit == null) false else {
+          if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) press(digit ?: -1)
           true
         }
       }
-      field.requestFocus()
-      field.post { if (field.isAttachedToWindow) activity.getSystemService(InputMethodManager::class.java).showSoftInput(field, 0) }
     }
   }
 
@@ -296,7 +392,7 @@ class AppLock(private val activity: MainActivity) {
     })
   }
 
-  private fun screen(title: String, hint: String, build: LinearLayout.() -> Unit) {
+  private fun screen(title: String, hint: String, keypad: Boolean = false, build: LinearLayout.() -> Unit) {
     destroy()
     if (!active) return
     val panel = LinearLayout(activity).apply {
@@ -304,8 +400,12 @@ class AppLock(private val activity: MainActivity) {
       gravity = Gravity.CENTER
       val pad = (24 * resources.displayMetrics.density).toInt()
       setPadding(pad, pad, pad, pad)
+      if (keypad) text("Pawchive", 17f).apply {
+        setTextColor(accent)
+        setTypeface(typeface, Typeface.BOLD)
+      }
       text(title, 24f)
-      text(hint, 16f)
+      if (hint.isNotEmpty()) text(hint, 16f)
     }
     dialog = Dialog(activity, android.R.style.Theme_Material_NoActionBar).apply {
       setCancelable(!locked)
@@ -313,7 +413,6 @@ class AppLock(private val activity: MainActivity) {
       window?.apply {
         addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setBackgroundDrawable(ColorDrawable(panelColor))
-        setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
       }
       setContentView(ScrollView(activity).apply { isFillViewport = true; addView(panel) })
       show()

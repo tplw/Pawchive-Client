@@ -25,6 +25,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Enter your Pawchive passcode on a full-screen keypad with six dots, haptic feedback and automatic submission.
 - Keep phone browsing in portrait and allow landscape while viewing images or watching expanded videos. Closing the viewer or minimizing video restores portrait.
 - Load the next page earlier as you scroll, show recent cached thumbnails sooner and reduce CPU work when scrolling through posts.
 - Show post thumbnails as soon as they load. With Cache viewed media enabled, reuse recent previews when scrolling back.

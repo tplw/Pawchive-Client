@@ -29,6 +29,24 @@ typedef NS_ENUM(NSInteger, LockPage) {
     Shield, Unlock, Authenticate, Create, Confirm, Manage, Disable, Unavailable
 };
 
+// Match the default Pawchive palette before the WebView loads its styles.
+static UIColor *lockAccent(void) {
+    return [UIColor colorWithRed:214/255.0 green:174/255.0 blue:168/255.0 alpha:1];
+}
+
+@interface PawchiveDigitKey : UIButton
+@end
+
+@implementation PawchiveDigitKey
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    self.backgroundColor = highlighted ? [UIColor colorWithRed:83/255.0 green:57/255.0 blue:55/255.0 alpha:1]
+                                      : [UIColor colorWithRed:40/255.0 green:42/255.0 blue:47/255.0 alpha:1];
+    self.layer.borderColor = (highlighted ? lockAccent() :
+        [UIColor colorWithRed:70/255.0 green:75/255.0 blue:84/255.0 alpha:1]).CGColor;
+}
+@end
+
 @interface PawchiveLock : UIViewController
 @property(nonatomic, weak) UIWindow *host;
 @property(nonatomic) UIWindow *shield;
@@ -38,7 +56,9 @@ typedef NS_ENUM(NSInteger, LockPage) {
 @property(nonatomic) BOOL active;
 @property(nonatomic) LockPage page;
 @property(nonatomic) UIStackView *stack;
-@property(nonatomic) UITextField *field;
+@property(nonatomic) NSMutableString *digits;
+@property(nonatomic) UIStackView *dots;
+@property(nonatomic) UIButton *erase;
 @property(nonatomic) UILabel *message;
 @property(nonatomic) NSString *first;
 @end
@@ -47,7 +67,7 @@ typedef NS_ENUM(NSInteger, LockPage) {
 
 - (void)loadView {
     self.view = [UIView new];
-    self.view.backgroundColor = [UIColor colorWithWhite:0.095 alpha:1];
+    self.view.backgroundColor = [UIColor colorWithRed:23/255.0 green:25/255.0 blue:26/255.0 alpha:1];
     self.view.accessibilityViewIsModal = YES;
     UIScrollView *scroll = [UIScrollView new];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -59,13 +79,19 @@ typedef NS_ENUM(NSInteger, LockPage) {
     [scroll addSubview:self.stack];
     UILayoutGuide *area = self.view.safeAreaLayoutGuide;
     UILayoutGuide *content = scroll.contentLayoutGuide;
+    // Center the keypad when it fits and allow scrolling in compact windows.
+    NSLayoutConstraint *fit = [content.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor];
+    fit.priority = UILayoutPriorityDefaultLow - 1;
     [NSLayoutConstraint activateConstraints:@[
+        fit,
+        [content.heightAnchor constraintGreaterThanOrEqualToAnchor:scroll.frameLayoutGuide.heightAnchor],
+        [self.stack.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
         [scroll.topAnchor constraintEqualToAnchor:area.topAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:area.bottomAnchor],
         [scroll.centerXAnchor constraintEqualToAnchor:area.centerXAnchor],
         [scroll.widthAnchor constraintEqualToAnchor:area.widthAnchor],
-        [self.stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:36],
-        [self.stack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-32],
+        [self.stack.topAnchor constraintGreaterThanOrEqualToAnchor:content.topAnchor constant:16],
+        [self.stack.bottomAnchor constraintLessThanOrEqualToAnchor:content.bottomAnchor constant:-16],
         [self.stack.centerXAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.centerXAnchor],
         [self.stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-48],
     ]];
@@ -86,7 +112,7 @@ typedef NS_ENUM(NSInteger, LockPage) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     button.tag = tag;
     [button setTitle:title forState:UIControlStateNormal];
-    button.tintColor = [UIColor colorWithRed:0.95 green:0.76 blue:0.73 alpha:1];
+    button.tintColor = lockAccent();
     [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     [self.stack addArrangedSubview:button];
@@ -94,8 +120,7 @@ typedef NS_ENUM(NSInteger, LockPage) {
 
 - (void)close {
     self.first = nil;
-    self.field.text = @"";
-    [self.view endEditing:YES];
+    self.digits = nil;
     self.shield.hidden = YES;
     [self.host makeKeyWindow];
     self.shield.rootViewController = nil;
@@ -114,8 +139,10 @@ typedef NS_ENUM(NSInteger, LockPage) {
     }
     self.page = page;
     if (page != Confirm) self.first = nil;
-    self.field.text = @"";
-    self.field = nil;
+    self.digits = nil;
+    self.dots = nil;
+    self.erase = nil;
+    self.message = nil;
     for (UIView *view in self.stack.arrangedSubviews) [view removeFromSuperview];
     if (page == Shield) return;
     if (page == Unavailable) {
@@ -145,25 +172,150 @@ typedef NS_ENUM(NSInteger, LockPage) {
         [self label:@"Pawchive will open without a passcode and show app previews." title:NO];
         [self button:@"Turn off" action:@selector(disable) tag:0];
     } else {
-        [self label:page == Unlock ? @"Pawchive locked" : page == Authenticate ? @"Current passcode" :
-              page == Create ? @"Create passcode" : @"Confirm passcode" title:YES];
-        [self label:page == Create ? @"Choose six digits. A forgotten passcode cannot be recovered." :
-              page == Confirm ? @"Enter the same six digits again." : @"Enter your six-digit passcode." title:NO];
-        self.field = [UITextField new];
-        self.field.secureTextEntry = YES;
-        self.field.keyboardType = UIKeyboardTypeNumberPad;
-        self.field.borderStyle = UITextBorderStyleRoundedRect;
-        self.field.placeholder = @"Passcode";
-        self.field.textAlignment = NSTextAlignmentCenter;
-        self.field.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle2];
-        [self.field.heightAnchor constraintGreaterThanOrEqualToConstant:48].active = YES;
-        [self.stack addArrangedSubview:self.field];
-        self.message = [self label:@"" title:NO];
-        [self button:page == Unlock ? @"Unlock" : page == Confirm ? @"Save passcode" : @"Continue"
-              action:@selector(submit) tag:0];
-        [self.field becomeFirstResponder];
+        [self keypad:page];
+        return;
     }
-    if (!self.locked) [self button:@"Cancel" action:@selector(close) tag:0];
+    [self button:@"Cancel" action:@selector(close) tag:0];
+}
+
+// The keypad owns the partial code. Only the count is exposed to VoiceOver.
+- (void)updateDots {
+    NSUInteger count = self.digits.length;
+    [self.dots.arrangedSubviews enumerateObjectsUsingBlock:^(UIView *dot, NSUInteger i, BOOL *stop) {
+        dot.backgroundColor = i < count ? lockAccent() : UIColor.clearColor;
+    }];
+    self.dots.accessibilityValue = [NSString stringWithFormat:@"%lu of 6 digits", (unsigned long)count];
+    self.erase.enabled = count > 0;
+}
+
+- (void)keyPressed:(UIButton *)sender {
+    if (!self.active || sender.window != self.shield || !self.digits) return;
+    if (sender == self.erase && !self.digits.length) return;
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    self.message.text = @"";
+    if (sender == self.erase) {
+        [self.digits deleteCharactersInRange:NSMakeRange(self.digits.length - 1, 1)];
+    } else {
+        [self.digits appendFormat:@"%ld", (long)sender.tag];
+    }
+    [UIView transitionWithView:self.dots duration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.1
+        options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionBeginFromCurrentState
+        animations:^{ [self updateDots]; } completion:nil];
+    if (self.digits.length == 6) {
+        NSString *pin = self.digits.copy;
+        [self.digits setString:@""];
+        [self submit:pin];
+        if (self.message.text.length) {
+            [self updateDots];
+            [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeError];
+            if (!UIAccessibilityIsReduceMotionEnabled()) {
+                CAKeyframeAnimation *shake = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
+                shake.values = @[@0, @(-10), @9, @(-7), @5, @0];
+                shake.duration = 0.32;
+                [self.dots.layer addAnimation:shake forKey:@"incorrect"];
+            }
+            UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self.message.text);
+        }
+    }
+}
+
+- (UIButton *)key:(NSInteger)digit size:(CGFloat)size {
+    UIButton *key = [PawchiveDigitKey new];
+    key.tag = digit;
+    key.accessibilityLabel = @(digit).stringValue;
+    key.layer.cornerRadius = size / 2;
+    key.clipsToBounds = YES;
+    key.layer.borderWidth = 1;
+    key.highlighted = NO;
+    NSString *letters = @[@"", @"", @"ABC", @"DEF", @"GHI", @"JKL", @"MNO", @"PQRS", @"TUV", @"WXYZ"][digit];
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:key.accessibilityLabel
+        attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:size * 0.46 weight:UIFontWeightRegular],
+                     NSForegroundColorAttributeName:UIColor.whiteColor}];
+    if (letters.length) {
+        [text appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:letters]
+            attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:size * 0.133 weight:UIFontWeightSemibold],
+                         NSKernAttributeName:@2, NSForegroundColorAttributeName:UIColor.whiteColor}]];
+    }
+    key.titleLabel.numberOfLines = 2;
+    key.titleLabel.textAlignment = NSTextAlignmentCenter;
+    [key setAttributedTitle:text forState:UIControlStateNormal];
+    [key addTarget:self action:@selector(keyPressed:) forControlEvents:UIControlEventTouchUpInside];
+    return key;
+}
+
+- (void)keypad:(LockPage)page {
+    self.digits = [NSMutableString new];
+    UILabel *brand = [self label:@"Pawchive" title:NO];
+    brand.textColor = lockAccent();
+    brand.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    [self label:page == Unlock ? @"Enter Passcode" : page == Authenticate ? @"Current Passcode" :
+        page == Create ? @"Create Passcode" : @"Confirm Passcode" title:YES];
+    if (page == Create) [self label:@"Choose six digits. A forgotten passcode cannot be recovered." title:NO];
+
+    UIStackView *dots = [UIStackView new];
+    self.dots = dots;
+    dots.spacing = 22;
+    dots.isAccessibilityElement = YES;
+    dots.accessibilityLabel = @"Passcode";
+    for (int i = 0; i < 6; i++) {
+        UIView *dot = [UIView new];
+        dot.layer.cornerRadius = 6;
+        dot.layer.borderWidth = 1.5;
+        dot.layer.borderColor = lockAccent().CGColor;
+        [dot.widthAnchor constraintEqualToConstant:12].active = YES;
+        [dots addArrangedSubview:dot];
+    }
+    UIView *holder = [UIView new];
+    dots.translatesAutoresizingMaskIntoConstraints = NO;
+    [holder addSubview:dots];
+    [self.stack addArrangedSubview:holder];
+    [NSLayoutConstraint activateConstraints:@[
+        [holder.heightAnchor constraintEqualToConstant:36],
+        [dots.heightAnchor constraintEqualToConstant:12],
+        [dots.centerXAnchor constraintEqualToAnchor:holder.centerXAnchor],
+        [dots.centerYAnchor constraintEqualToAnchor:holder.centerYAnchor],
+    ]];
+    self.message = [self label:@"" title:NO];
+    [self.message.heightAnchor constraintGreaterThanOrEqualToConstant:24].active = YES;
+    CGFloat size = MIN(80, MAX(60, floor((MIN(self.view.bounds.size.width, self.view.bounds.size.height) - 80) / 4)));
+    for (NSInteger row = 0; row < 4; row++) {
+        UIStackView *keys = [UIStackView new];
+        keys.spacing = floor(size * 0.30);
+        keys.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+        UIView *leading = [UIView new];
+        [keys addArrangedSubview:leading];
+        for (NSInteger col = 0; col < 3; col++) {
+            UIButton *key;
+            if (row != 3 || col == 1) {
+                key = [self key:row == 3 ? 0 : row * 3 + col + 1 size:size];
+            } else {
+                key = [UIButton buttonWithType:UIButtonTypeSystem];
+                key.tintColor = UIColor.whiteColor;
+                key.titleLabel.adjustsFontSizeToFitWidth = YES;
+                if (col == 2) {
+                    self.erase = key;
+                    [key setTitle:@"Delete" forState:UIControlStateNormal];
+                    [key addTarget:self action:@selector(keyPressed:) forControlEvents:UIControlEventTouchUpInside];
+                } else if (!self.locked) {
+                    [key setTitle:@"Cancel" forState:UIControlStateNormal];
+                    [key addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+                } else {
+                    key.isAccessibilityElement = NO;
+                    key.enabled = NO;
+                }
+            }
+            [key.widthAnchor constraintEqualToConstant:size].active = YES;
+            [keys addArrangedSubview:key];
+        }
+        UIView *trailing = [UIView new];
+        [keys addArrangedSubview:trailing];
+        [leading.widthAnchor constraintEqualToAnchor:trailing.widthAnchor].active = YES;
+        [keys setCustomSpacing:0 afterView:leading];
+        [keys setCustomSpacing:0 afterView:keys.arrangedSubviews[3]];
+        [keys.heightAnchor constraintEqualToConstant:size].active = YES;
+        [self.stack addArrangedSubview:keys];
+    }
+    [self updateDots];
 }
 
 - (void)failClosed {
@@ -212,14 +364,7 @@ typedef NS_ENUM(NSInteger, LockPage) {
     return YES;
 }
 
-- (void)submit {
-    NSString *pin = self.field.text;
-    self.field.text = @"";
-    NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"0123456789"].invertedSet;
-    if (pin.length != 6 || [pin rangeOfCharacterFromSet:invalid].location != NSNotFound) {
-        self.message.text = @"Enter six digits.";
-        return;
-    }
+- (void)submit:(NSString *)pin {
     if (self.page == Create) {
         self.first = pin;
         [self show:Confirm];
@@ -283,7 +428,6 @@ typedef NS_ENUM(NSInteger, LockPage) {
     if (!self.record && !self.locked && !self.shield) return;
     if (!self.leftAt) self.leftAt = elapsedTime();
     [UIView performWithoutAnimation:^{
-        [self.shield endEditing:YES];
         [self show:Shield];
         [self.shield layoutIfNeeded];
     }];
