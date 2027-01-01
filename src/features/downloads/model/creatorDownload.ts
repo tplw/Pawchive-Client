@@ -1,4 +1,5 @@
 import { api } from "../../../shared/api";
+import { postKeywordFilterReasons } from "../../../shared/lib/creatorFilters";
 import type { MediaKind, PostPage, PostSummary } from "../../../shared/types";
 
 export type CreatorDownloadOrder = "newest" | "oldest";
@@ -73,11 +74,8 @@ export function postMatchesCreatorDownload(
     if (to !== null && stamp > to) return false;
   }
 
-  if (filters.keywords.length > 0) {
-    const haystack = `${post.title} ${post.excerpt}`.toLowerCase();
-    if (filters.keywords.some((keyword) => haystack.includes(keyword))) {
-      return false;
-    }
+  if (filters.keywords.length > 0 && postKeywordFilterReasons(post, filters.keywords).length > 0) {
+    return false;
   }
 
   const kinds = post.mediaKinds ?? [];

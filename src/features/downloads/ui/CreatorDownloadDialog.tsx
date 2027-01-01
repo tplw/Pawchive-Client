@@ -19,6 +19,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../../shared/api";
 import { useAppStore } from "../../../app/store";
 import { errorMessage } from "../../../shared/lib/constants";
+import { loadCreatorFilter, resolveCreatorFilter } from "../../../shared/lib/creatorFilters";
 import { isCreatorBlocked } from "../../../shared/lib/blockedCreators";
 import { useDebouncedValue } from "../../../shared/lib/useDebouncedValue";
 import { cn, formatDate } from "../../../shared/lib/format";
@@ -113,10 +114,9 @@ export function CreatorDownloadDialog({
 }) {
   const toast = useAppStore((state) => state.toast);
   const reportError = useAppStore((state) => state.reportError);
-  const hideSourceTags = useAppStore((state) => state.settings.hideSourceTags);
-  const blockedCreators = useAppStore(
-    (state) => state.settings.blockedCreators ?? [],
-  );
+  const settings = useAppStore((state) => state.settings);
+  const { hideSourceTags } = settings;
+  const blockedCreators = settings.blockedCreators ?? [];
   const { downloadCreatorPosts } = useDownloadActions();
 
   const creatorService = creator?.service;
@@ -134,6 +134,7 @@ export function CreatorDownloadDialog({
   const [toDate, setToDate] = useState("");
   const [maxPosts, setMaxPosts] = useState("50");
   const [blacklistText, setBlacklistText] = useState("");
+  const [useCreatorKeywords, setUseCreatorKeywords] = useState(true);
   const [mediaKinds, setMediaKinds] = useState<MediaKind[]>([
     "image",
     "video",
@@ -158,10 +159,22 @@ export function CreatorDownloadDialog({
   const scanAbort = useRef<AbortController | null>(null);
   const lastOpenKey = useRef<string | null>(null);
 
-  const keywords = useMemo(
-    () => parseBlacklistKeywords(blacklistText),
-    [blacklistText],
-  );
+  const creatorKeywords = useMemo(() => {
+    if (!selectedCreator) return [];
+    const filter = resolveCreatorFilter({
+      filter: loadCreatorFilter(selectedCreator.service, selectedCreator.id),
+      settings,
+    });
+    return [...new Set(
+      [...filter.globalKeywords, ...filter.keywords]
+        .map((keyword) => keyword.trim().toLowerCase())
+        .filter(Boolean),
+    )];
+  }, [selectedCreator, settings]);
+  const keywords = [...new Set([
+    ...(useCreatorKeywords ? creatorKeywords : []),
+    ...parseBlacklistKeywords(blacklistText),
+  ])];
   const parsedMaxPosts = Number(maxPosts);
   const clampedMaxPosts = Number.isFinite(parsedMaxPosts)
     ? Math.min(MAX_POSTS, Math.max(1, Math.floor(parsedMaxPosts)))
@@ -261,6 +274,7 @@ export function CreatorDownloadDialog({
     setToDate("");
     setMaxPosts("50");
     setBlacklistText("");
+    setUseCreatorKeywords(true);
     setMediaKinds(["image", "video", "audio"]);
     setSkipUnavailable(false);
     setSkipExisting(true);
@@ -833,9 +847,23 @@ export function CreatorDownloadDialog({
               </div>
             </Field>
 
+            <div>
+              <Toggle
+                compact
+                checked={useCreatorKeywords}
+                onChange={setUseCreatorKeywords}
+                label="Use creator keyword filters"
+                description="Include the creator’s saved keywords and any global keywords that apply."
+              />
+              {useCreatorKeywords && (
+                <p className="max-h-20 overflow-y-auto break-words text-[10px] leading-relaxed text-muted">
+                  {creatorKeywords.length ? creatorKeywords.join(", ") : "No existing keyword filters."}
+                </p>
+              )}
+            </div>
             <Field
               label="Skip posts containing"
-              hint="Comma or newline separated. Matches the post title and excerpt."
+              hint="Add download-only keywords, separated by commas or newlines. Matches titles, excerpts and creator names. Quote whole words or phrases."
             >
               <textarea
                 value={blacklistText}

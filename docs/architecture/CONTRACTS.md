@@ -463,7 +463,10 @@ Changing any shape requires an explicit migration.
   skip files that already have a completed record.
 - Creator batch downloads scan the unfiltered creator feed so global feed
   filters cannot hide posts, then apply the dialog's own filters and
-  media-kind selection.
+  media-kind selection. The Use creator keyword filters toggle defaults to on
+  and combines the creator's effective keyword filters with download-only
+  keywords, using the same keyword matching rules as creator feeds. Schedules
+  save the combined keyword list at creation.
 - Creator batches skip locked, unavailable and preview-only files and
   deduplicate URLs within the batch. When `skipExisting` is enabled, they
   also skip URLs in the downloads table and matching sanitized filenames in

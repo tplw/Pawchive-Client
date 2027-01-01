@@ -353,6 +353,12 @@ export function creatorPostFilterReason(
   }
   if (filter.hideUnavailable && post.unavailable) reasons.push("Media is unavailable");
   const keywords = filter.overrideGlobalKeywords ? filter.keywords : [...globalKeywords, ...filter.keywords];
+  reasons.push(...postKeywordFilterReasons(post, keywords));
+  return reasons.length ? reasons.join(" · ") : undefined;
+}
+
+export function postKeywordFilterReasons(post: PostSummary, keywords: string[]): string[] {
+  const reasons: string[] = [];
   const fields = [
     ["title", post.title.toLowerCase()],
     ["excerpt", post.excerpt.toLowerCase()],
@@ -367,7 +373,7 @@ export function creatorPostFilterReason(
     const field = fields.find(([, value]) => exact ? wholeMatch(value, needle) : value.includes(needle));
     if (field || !exact) reasons.push(`Keyword "${word}" in ${field?.[0] ?? "post text"}`);
   }
-  return reasons.length ? reasons.join(" · ") : undefined;
+  return reasons;
 }
 
 function wholeMatch(value: string, needle: string) {

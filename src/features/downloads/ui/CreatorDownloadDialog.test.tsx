@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../../app/store";
 import { api } from "../../../shared/api";
 import { DEFAULT_SETTINGS } from "../../../shared/lib/constants";
+import { emptyCreatorFilter, loadCreatorFilter, saveCreatorFilter } from "../../../shared/lib/creatorFilters";
 import type {
   CreatorPage,
   CreatorSummary,
@@ -85,7 +86,7 @@ function page(items: PostSummary[]): PostPage {
 describe("creator download dialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    window.localStorage.removeItem(DOWNLOAD_SCHEDULES_KEY);
+    window.localStorage.clear();
     useAppStore.setState({ settings: DEFAULT_SETTINGS, toasts: [] });
     vi.mocked(api.listCreators).mockResolvedValue({
       items: [creatorSummary],
@@ -166,6 +167,50 @@ describe("creator download dialog", () => {
       await screen.findByText(/1 of 1 posts selected/),
     ).toBeInTheDocument();
     expect(screen.queryByText("Spoiler page")).not.toBeInTheDocument();
+  });
+
+  it("keeps creator keywords separate from download-only keywords and rescans when toggled", async () => {
+    const saved = { ...emptyCreatorFilter(), keywords: ['"art"'], overrideGlobalKeywords: true };
+    saveCreatorFilter("patreon", "42", saved);
+    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, hiddenKeywords: ["global"] } });
+    vi.mocked(api.getCreatorDownloadPosts).mockResolvedValue(page([
+      post("1", "Art preview"), post("2", "Cart preview"),
+      post("3", "Spoiler page"), post("4", "Global preview"),
+    ]));
+    wrapper(<CreatorDownloadDialog open onClose={() => undefined} creator={creator} />);
+
+    const toggle = screen.getByRole("switch", { name: "Use creator keyword filters" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    const extra = screen.getByRole("textbox", { name: /Skip posts containing/i });
+    expect(extra).toHaveValue("");
+    fireEvent.change(extra, { target: { value: "spoiler" } });
+    fireEvent.click(screen.getByRole("button", { name: "Scan posts" }));
+    await screen.findByText(/2 of 2 posts selected/);
+    expect(screen.queryByText("Art preview")).toBeNull();
+    expect(screen.getByText("Cart preview")).toBeInTheDocument();
+    expect(screen.getByText("Global preview")).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Download 2 posts" })).toBeDisabled();
+    expect(extra).toHaveValue("spoiler");
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    await screen.findByText(/3 of 3 posts selected/);
+    expect(screen.getByText("Art preview")).toBeInTheDocument();
+    expect(screen.queryByText("Spoiler page")).toBeNull();
+    expect(loadCreatorFilter("patreon", "42")).toEqual(saved);
+  });
+
+  it("includes effective creator keywords when scheduling from the creator picker", async () => {
+    saveCreatorFilter("patreon", "42", { ...emptyCreatorFilter(), keywords: ["Sketch"] });
+    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, hiddenKeywords: ["global"] } });
+    wrapper(<CreatorDownloadDialog open onClose={() => undefined} />);
+    fireEvent.click(await screen.findByText("Ada"));
+    fireEvent.change(screen.getByRole("textbox", { name: /Skip posts containing/i }),
+      { target: { value: "sketch, teaser" } });
+    fireEvent.click(screen.getByRole("button", { name: "Schedule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    const stored = JSON.parse(window.localStorage.getItem(DOWNLOAD_SCHEDULES_KEY) ?? "[]");
+    expect(stored[0].filters.keywords).toEqual(["global", "sketch", "teaser"]);
   });
 
   it("selects a creator from the search step", async () => {

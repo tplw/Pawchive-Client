@@ -382,7 +382,7 @@ function ScheduleEditor({
             className="h-9 w-full rounded-lg border border-line bg-base px-2.5 text-xs text-ink outline-none focus:border-accent/70"
           />
         </Field>
-        <Field label="Skip posts containing">
+        <Field label="Skip posts containing" hint="Matches titles, excerpts and creator names. Quote whole words or phrases.">
           <input
             value={keywords}
             onChange={(event) => setKeywords(event.target.value)}
