@@ -8,6 +8,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The Add to queue button briefly shows a checkmark when you queue media from a post or playlist.
 - Set a six-digit app passcode on iOS and Android. Choose how soon to lock after leaving Pawchive and hide content in the app switcher.
 - Choose Badge only, Prefer audio, Audio and video, or Audio only for ASMR creators. Creator filters explain the match and let you mark a creator as Always, Never or Automatic.
 - Automatically match creators with ASMR in their name or audio in more than 30% of their latest 40 posts. Multilingual profile and post signals also contribute.

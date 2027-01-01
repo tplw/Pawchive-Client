@@ -303,8 +303,9 @@ function PostDetailContent({
   };
 
   const queueAttachment = (attachment: Attachment) => {
-    if (!detail || !guardAttachment(attachment)) return;
+    if (!detail || !guardAttachment(attachment)) return false;
     enqueue([queueItemFor(attachment)]);
+    return true;
   };
 
   const addToPlaylist = (attachment: Attachment) => {

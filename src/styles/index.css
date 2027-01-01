@@ -442,6 +442,16 @@ input[type="range"]::-webkit-slider-thumb {
   user-select: none;
 }
 
+.queue-confirmation {
+  animation: queue-confirmation 260ms ease-out;
+}
+
+@keyframes queue-confirmation {
+  0% { transform: scale(0.65); }
+  55% { transform: scale(1.2); }
+  100% { transform: scale(1); }
+}
+
 :root[data-reduce-motion="true"] *,
 :root[data-reduce-motion="true"] *::before,
 :root[data-reduce-motion="true"] *::after {

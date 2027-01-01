@@ -26,7 +26,7 @@ function renderAttachments(onUnlock: (attachment: Attachment) => void) {
       disabled={false}
       onViewImage={() => undefined}
       onPlay={() => undefined}
-      onQueue={() => undefined}
+      onQueue={() => false}
       onAddToPlaylist={() => undefined}
       onDownload={() => undefined}
       onOpenFile={() => undefined}
@@ -63,7 +63,7 @@ describe("locked post attachments", () => {
         disabled={false}
         onViewImage={() => undefined}
         onPlay={() => undefined}
-        onQueue={() => undefined}
+        onQueue={() => false}
         onAddToPlaylist={() => undefined}
         onDownload={() => undefined}
         onOpenFile={() => undefined}
@@ -119,7 +119,7 @@ describe("locked post attachments", () => {
         }
         onViewImage={() => undefined}
         onPlay={() => undefined}
-        onQueue={() => undefined}
+        onQueue={() => false}
         onAddToPlaylist={() => undefined}
         onDownload={() => undefined}
         onOpenFile={() => undefined}
@@ -149,7 +149,7 @@ describe("locked post attachments", () => {
         disabled={false}
         onViewImage={() => undefined}
         onPlay={() => undefined}
-        onQueue={() => undefined}
+        onQueue={() => false}
         onAddToPlaylist={() => undefined}
         onDownload={() => undefined}
         onOpenFile={() => undefined}

@@ -1,9 +1,9 @@
+import { AddToQueueButton } from "../../player/ui/AddToQueueButton";
 import {
   AlertTriangle,
   Download,
   ExternalLink,
   FileText,
-  ListMusic,
   ListPlus,
   LoaderCircle,
   Lock,
@@ -39,7 +39,7 @@ export function PostAttachments({
   isAttachmentDisabled?: (attachment: Attachment) => boolean;
   onViewImage: (index: number) => void;
   onPlay: (attachment: Attachment) => void;
-  onQueue: (attachment: Attachment) => void;
+  onQueue: (attachment: Attachment) => boolean;
   onAddToPlaylist: (attachment: Attachment) => void;
   onDownload: (attachment: Attachment) => void;
   onOpenFile: (attachment: Attachment) => void;
@@ -225,12 +225,7 @@ export function PostAttachments({
                     />
                   ) : (
                     <>
-                      <IconButton
-                        label="Add to queue"
-                        icon={ListMusic}
-                        size="sm"
-                        onClick={() => onQueue(attachment)}
-                      />
+                      <AddToQueueButton onQueue={() => onQueue(attachment)} />
                       <IconButton
                         label="Add to playlist"
                         icon={ListPlus}

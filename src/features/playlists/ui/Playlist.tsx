@@ -1,3 +1,4 @@
+import { AddToQueueButton } from "../../player/ui/AddToQueueButton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
@@ -231,7 +232,9 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
   const addToQueue = (item: PlaylistItem) => {
     const index = playableItems.findIndex((entry) => entry.id === item.id);
     const queued = queue[index];
-    if (queued) enqueue([queued]);
+    if (!queued) return false;
+    enqueue([queued]);
+    return true;
   };
 
   const startEditing = () => {
@@ -535,12 +538,7 @@ export function PlaylistPage({ playlistId }: { playlistId: number }) {
                     ) : (
                       <>
                         {playable ? (
-                          <IconButton
-                            label="Add to queue"
-                            icon={ListMusic}
-                            size="sm"
-                            onClick={() => addToQueue(item)}
-                          />
+                          <AddToQueueButton onQueue={() => addToQueue(item)} />
                         ) : null}
                         <IconButton
                           label={
