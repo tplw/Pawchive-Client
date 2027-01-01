@@ -140,6 +140,7 @@ export const api = {
   openExternal: (url: string) => call<void>("open_external", { url }),
   requestNotificationPermission: () =>
     call<void>("request_notification_permission"),
+  openAppLock: () => call<void>("open_app_lock"),
   setMediaRotation: (allowed: boolean) =>
     call<void>("set_media_rotation", { allowed }),
   setStatusBarHidden: (hidden: boolean) =>

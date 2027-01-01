@@ -11,6 +11,7 @@ import {
   HardDrive,
   Info,
   LayoutGrid,
+  LockKeyhole,
   Play,
   RefreshCw,
   Settings2,
@@ -453,6 +454,25 @@ export function SettingsPage() {
       <p className="px-0.5 text-[10px] text-dim">
         All changes save automatically.
       </p>
+
+      {isMobile && (
+        <button
+          type="button"
+          aria-label="App lock"
+          aria-describedby="app-lock-description"
+          className="flex w-full items-center gap-3 rounded-xl2 border border-line bg-card p-4 text-left"
+          onClick={() => void api.openAppLock().catch(error => reportError(error, "Could not open app lock"))}
+        >
+          <LockKeyhole className="h-5 w-5 shrink-0 text-accent" />
+          <span className="flex-1">
+            <span className="block text-sm font-semibold text-ink">App lock</span>
+            <span id="app-lock-description" className="block text-xs text-muted">
+              Set a passcode, choose when to lock and hide previews in the app switcher.
+            </span>
+          </span>
+          <ChevronDown className="h-4 w-4 -rotate-90 text-muted" />
+        </button>
+      )}
 
       <div className="grid gap-3 md:grid-cols-2">
         <SettingsSection icon={Play} title="Player">

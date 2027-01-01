@@ -13,6 +13,26 @@ interface. The generated Gradle project is tracked at
   viewer and expanded video player, which follow the user’s rotation setting.
   Closing the last viewer or minimizing video restores portrait.
 
+## App lock
+
+Open **Settings → App lock**, enter six digits and confirm them. Keep the
+code somewhere safe. Pawchive cannot recover it. Enter the current code
+to change it, turn off the lock, select **Lock now** or adjust the delay.
+
+The default is immediate. You can also allow 30 seconds, 1 minute, 5 minutes
+or 15 minutes after leaving the app. A fresh launch always requires the
+code. The app switcher hides the content even during the delay. Five
+incorrect attempts start a 30-second wait. Each further incorrect attempt
+starts another wait until the correct code is entered.
+
+A key in Android Keystore protects the passcode verifier. The app stores
+the verifier and delay outside backups. Android blocks screenshots and
+screen recording of the protected window while app lock is enabled.
+
+The lock controls access to the app interface. Files in Downloads, media
+controls, picture-in-picture and system notifications remain separate.
+Settings backups omit the lock and cannot change it.
+
 ## Requirements
 
 - Node.js 20.19+ on the 20.x line or 22.12+ and npm. CI uses Node 22.

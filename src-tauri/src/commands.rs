@@ -125,6 +125,17 @@ pub fn request_notification_permission(app: AppHandle) {
 }
 
 #[tauri::command]
+pub fn open_app_lock(webview: tauri::Webview) -> AppResult<()> {
+    #[cfg(mobile)]
+    return crate::app::lock::open(&webview);
+    #[cfg(desktop)]
+    {
+        let _ = webview;
+        Err(AppError::Unavailable("App lock is mobile only".into()))
+    }
+}
+
+#[tauri::command]
 pub fn set_media_rotation(webview: tauri::Webview, allowed: bool) -> AppResult<()> {
     #[cfg(mobile)]
     return crate::app::orientation::set_media_rotation(&webview, allowed);
