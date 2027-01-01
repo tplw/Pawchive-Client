@@ -16,6 +16,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 
 class MainActivity : TauriActivity() {
+  private val appLock by lazy { AppLock(this) }
+
+  fun openAppLock() = appLock.settings()
+
   private var splashOverlay: View? = null
 
   companion object {
@@ -29,6 +33,7 @@ class MainActivity : TauriActivity() {
     )
     super.onCreate(savedInstanceState)
     setMediaRotation(false)
+    appLock.install()
   }
 
   // Called on the WebView thread by the Tauri orientation command.
@@ -40,16 +45,19 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    appLock.resume()
     current = this
     DownloadServiceController.resume(applicationContext)
   }
 
   override fun onDestroy() {
+    appLock.destroy()
     NativePlayback.destroy(this)
     super.onDestroy()
   }
 
   override fun onPause() {
+    appLock.pause()
     if (current === this) current = null
     super.onPause()
   }

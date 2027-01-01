@@ -8,6 +8,32 @@ CocoaPods workspace are already configured for:
 - deployment target: iOS 15.0
 - the generated Pawchive paw app icon
 
+## App lock
+
+Open **Settings → App lock** and choose a six-digit Pawchive passcode.
+The round keys light up as you press them and fade back on release.
+Each digit fills a dot. Delete removes the last digit. The sixth digit
+submits the code automatically. Enter it again to confirm.
+This code is separate from the device passcode. Pawchive cannot recover
+a forgotten code. Enter the current code to change it, turn off the lock,
+select **Lock now** or adjust the delay.
+
+The default is immediate. You can also allow 30 seconds, 1 minute, 5 minutes
+or 15 minutes after leaving the app. A fresh launch always requires the
+code. The app switcher hides the content even during the delay.
+
+The failed attempt count appears only after an incorrect passcode. It
+survives a restart and disappears when you enter the correct code.
+Setup mismatches and attempts during a cooldown do not count. The fifth
+incorrect attempt and each subsequent failure start a 30-second wait.
+
+The passcode verifier and delay live in the device’s Keychain. An opaque
+native window covers the app as soon as it becomes inactive.
+
+The lock controls access to the app interface. Files in Downloads, media
+controls, picture-in-picture and system notifications remain separate.
+Settings backups omit the lock and cannot change it.
+
 ## Requirements
 
 - macOS with Xcode 15 or newer, its command-line tools and an iOS Simulator runtime.

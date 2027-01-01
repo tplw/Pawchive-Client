@@ -17,6 +17,12 @@ import { useAppStore } from "../../../app/store";
 import { SettingsPage } from "./Settings";
 import type { SettingsBundle } from "../../../shared/types";
 
+const device = vi.hoisted(() => ({ mobile: false }));
+vi.mock("../../../shared/lib/platform", async original => ({
+  ...await original<typeof import("../../../shared/lib/platform")>(),
+  get isMobile() { return device.mobile; },
+}));
+
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: vi.fn(),
   save: vi.fn(),
@@ -24,6 +30,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 vi.mock("../../../shared/api", () => ({
   api: {
+    openAppLock: vi.fn().mockResolvedValue(undefined),
     canTranscode: vi.fn(),
     downloadConcurrency: vi.fn(async (limit?: number) => limit ?? 2),
     getAccountState: vi.fn(),
@@ -64,6 +71,7 @@ function wrapper(ui: React.ReactNode) {
 
 describe("settings", () => {
   beforeEach(() => {
+    device.mobile = false;
     vi.clearAllMocks();
     window.localStorage.clear();
     useAppStore.setState({
@@ -82,6 +90,19 @@ describe("settings", () => {
     );
     vi.mocked(api.restoreFavoriteCreators).mockResolvedValue(1);
     vi.mocked(save).mockResolvedValue("/tmp/pawchive-settings.json");
+  });
+
+  it("opens native app lock settings on mobile without sending a passcode or saving app settings", () => {
+    device.mobile = true;
+    wrapper(<SettingsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "App lock" }));
+    expect(api.openAppLock).toHaveBeenCalledExactlyOnceWith();
+    expect(api.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("leaves app lock off the desktop settings page", () => {
+    wrapper(<SettingsPage />);
+    expect(screen.queryByRole("button", { name: "App lock" })).toBeNull();
   });
 
   it("saves the ASMR post preference separately from detection", async () => {

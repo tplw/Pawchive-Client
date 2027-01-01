@@ -24,6 +24,8 @@ pub fn run() {
         .on_page_load(|_webview, _payload| {
             #[cfg(mobile)]
             if matches!(_payload.event(), tauri::webview::PageLoadEvent::Started) {
+                #[cfg(target_os = "ios")]
+                let _ = app::lock::ios(_webview, false);
                 let _ = app::orientation::set_media_rotation(_webview, false);
             }
         })
@@ -199,6 +201,7 @@ pub fn run() {
             commands::request_notification_permission,
             commands::set_status_bar_hidden,
             commands::set_media_rotation,
+            commands::open_app_lock,
             commands::sync_creators,
             commands::get_creator_count,
             commands::get_creator_index_status,

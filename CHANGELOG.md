@@ -8,6 +8,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Set a six-digit app passcode on iOS and Android. Choose how soon to lock after leaving Pawchive and hide content in the app switcher.
 - Choose Badge only, Prefer audio, Audio and video, or Audio only for ASMR creators. Creator filters explain the match and let you mark a creator as Always, Never or Automatic.
 - Automatically match creators with ASMR in their name or audio in more than 30% of their latest 40 posts. Multilingual profile and post signals also contribute.
 - Find a creator’s post by entering its numeric ID or #ID in the creator search box.
@@ -24,6 +25,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Enter your Pawchive passcode on a full-screen keypad with six dots, haptic feedback and automatic submission. Keys light up when pressed. A failed attempt count appears after a wrong code and clears after a correct one.
 - Keep phone browsing in portrait and allow landscape while viewing images or watching expanded videos. Closing the viewer or minimizing video restores portrait.
 - Load the next page earlier as you scroll, show thumbnails as soon as they load and reduce CPU work when scrolling through posts.
 - Exclude post covers, profile pictures and banners from Cache viewed media. Pawchive removes previously cached previews on startup.

@@ -70,6 +70,12 @@ fn main() {
             .compile("pawchive_native_playback");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        println!("cargo:rerun-if-changed=native/AppLock.m");
+        println!("cargo:rustc-link-lib=framework=Security");
+        cc::Build::new()
+            .file("native/AppLock.m")
+            .flag("-fobjc-arc")
+            .compile("pawchive_app_lock");
         println!("cargo:rerun-if-changed=native/Orientation.m");
         cc::Build::new()
             .file("native/Orientation.m")

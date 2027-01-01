@@ -5,6 +5,11 @@ TypeScript, persisted data and tests.
 
 ## Tauri commands
 
+`open_app_lock` opens the native mobile passcode screen. It accepts no
+arguments and returns no credentials or lock state. The native UI verifies
+the current code before allowing changes. The device-local lock record is
+independent of AppSettings, account sessions and backup import/export.
+
 `set_media_rotation` takes `allowed` (boolean). Phones default to portrait
 on app load. The image viewer and expanded video player share rotation
 access until the last viewer closes. Status bar visibility is independent.
