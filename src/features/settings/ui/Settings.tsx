@@ -842,12 +842,16 @@ export function SettingsPage() {
                 <option value="audioOnly">Audio only</option>
               </select>
             </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-ink">
+            <div>
+              <label htmlFor="hidden-keywords" className="mb-1 block text-xs font-medium text-ink">
                 Hidden keywords
-                <span className="mt-1 block font-normal text-muted">Separate entries with commas. Quote exact words or phrases, like “art” or “early access”.</span>
-              </span>
+              </label>
+              <p id="hidden-keywords-description" className="mb-2 text-xs leading-relaxed text-muted">
+                Separate entries with commas. Quote exact words or phrases, like “art” or “early access”.
+              </p>
               <textarea
+                id="hidden-keywords"
+                aria-describedby="hidden-keywords-description"
                 value={keywordText}
                 onChange={(event) => {
                   keywordDirty.current = true;
@@ -857,7 +861,7 @@ export function SettingsPage() {
                 placeholder="spoiler, commission, teaser"
                 className="w-full resize-y rounded-lg border border-line bg-base px-2.5 py-2 text-xs text-ink outline-none transition placeholder:text-dim focus:border-accent/70 focus:ring-2 focus:ring-accent/15"
               />
-            </label>
+            </div>
           </div>
         </SettingsSection>
         </div>

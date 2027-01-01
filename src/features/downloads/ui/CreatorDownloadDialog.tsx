@@ -847,20 +847,13 @@ export function CreatorDownloadDialog({
               </div>
             </Field>
 
-            <div>
-              <Toggle
-                compact
-                checked={useCreatorKeywords}
-                onChange={setUseCreatorKeywords}
-                label="Use creator keyword filters"
-                description="Include the creator’s saved keywords and any global keywords that apply."
-              />
-              {useCreatorKeywords && (
-                <p className="max-h-20 overflow-y-auto break-words text-[10px] leading-relaxed text-muted">
-                  {creatorKeywords.length ? creatorKeywords.join(", ") : "No existing keyword filters."}
-                </p>
-              )}
-            </div>
+            <Toggle
+              compact
+              checked={useCreatorKeywords}
+              onChange={setUseCreatorKeywords}
+              label="Use creator keyword filters"
+              description="Include the creator’s saved keywords and any global keywords that apply."
+            />
             <Field
               label="Skip posts containing"
               hint="Add download-only keywords, separated by commas or newlines. Matches titles, excerpts and creator names. Quote whole words or phrases."
@@ -869,7 +862,6 @@ export function CreatorDownloadDialog({
                 value={blacklistText}
                 onChange={(event) => setBlacklistText(event.target.value)}
                 rows={2}
-                placeholder="spoiler, commission, teaser"
                 className="w-full resize-y rounded-lg border border-line bg-base px-2.5 py-2 text-xs text-ink outline-none transition placeholder:text-dim focus:border-accent/70"
               />
             </Field>

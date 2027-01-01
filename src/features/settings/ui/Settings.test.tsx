@@ -304,6 +304,16 @@ describe("settings", () => {
     );
   });
 
+  it.each([false, true])("explains hidden keyword matching on desktop and mobile (mobile=%s)", (mobile) => {
+    device.mobile = mobile;
+    wrapper(<SettingsPage />);
+    const keywords = screen.getByRole("textbox", { name: "Hidden keywords" });
+    expect(keywords).toHaveAccessibleDescription(
+      "Separate entries with commas. Quote exact words or phrases, like “art” or “early access”.",
+    );
+    expect(screen.getByText(/Separate entries with commas/)).toBeVisible();
+  });
+
   it("saves hidden keywords when Settings closes before the debounce", async () => {
     const { unmount } = wrapper(<SettingsPage />);
     const textarea = await screen.findByPlaceholderText(

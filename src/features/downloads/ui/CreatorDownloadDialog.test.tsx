@@ -181,6 +181,7 @@ describe("creator download dialog", () => {
 
     const toggle = screen.getByRole("switch", { name: "Use creator keyword filters" });
     expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByText('"art"', { exact: true })).toBeNull();
     const extra = screen.getByRole("textbox", { name: /Skip posts containing/i });
     expect(extra).toHaveValue("");
     fireEvent.change(extra, { target: { value: "spoiler" } });
