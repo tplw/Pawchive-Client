@@ -6,7 +6,9 @@ import { preview } from "vite";
 
 const engine = process.argv.includes("--webkit") ? "webkit" : "chromium";
 const browserType = createRequire(import.meta.url)("playwright")[engine];
-const scrolling = process.argv.includes("--scroll");
+const boundary = process.argv.includes("--boundary");
+const scrolling = boundary || process.argv.includes("--scroll");
+const pageDelay = boundary ? Number(process.env.PAW_PAGE_MS ?? 550) : 0;
 const imageDelay = Number(process.env.PAW_IMAGE_MS ?? 360);
 const revisit = process.argv.includes("--revisit");
 const posts = revisit || scrolling || process.argv.includes("--posts");
@@ -16,7 +18,7 @@ const port = Number(process.env.PAWCHIVE_BENCH_PORT ?? 15443);
 const origin = `http://127.0.0.1:${port}`;
 
 /* global window, document, requestAnimationFrame, performance */
-function archiveFixture({size, pages, artwork}) {
+function archiveFixture({size, pages, artwork, pageDelay}) {
   window.__TAURI_INTERNALS__ = {
     transformCallback: () => 1,
     unregisterCallback() {},
@@ -58,6 +60,7 @@ function archiveFixture({size, pages, artwork}) {
           };
         case "get_account_state": return { loggedIn: false };
         case "get_popular_posts":
+          if (pageDelay && args.offset) await new Promise(resolve => window.setTimeout(resolve, pageDelay));
           return {
             items: Array.from({ length: 50 }, (_, i) => ({
               id: String(args.offset + i + 1), title: "Test " + (args.offset + i),
@@ -96,10 +99,13 @@ async function measure(browser, width, height) {
       })));
   const size = process.argv.find(arg => ["small", "large"].includes(arg)) ?? "medium";
   const pageSize = posts ? 50 : 60;
-  await page.addInitScript(archiveFixture, {size, pages, artwork});
+  await page.addInitScript(archiveFixture, {size, pages, artwork, pageDelay});
   await page.goto(origin + (posts ? "/#/discover" : "/#/creators"));
   await page.waitForSelector(".card-grid-item");
   const avatarAt = index => `.card-grid-item [aria-label="Open Test ${index}"] img[alt=""]:not(.site-icon):not([aria-hidden="true"] img)`;
+  const taskMs = async () => session
+    ? (await session.send("Performance.getMetrics")).metrics.find(m => m.name === "TaskDuration").value * 1000
+    : 0;
   if (revisit) {
     // Warm two non-overlapping windows, then alternate between them.
     // Count main-thread time separately from time spent waiting for paint.
@@ -129,9 +135,6 @@ async function measure(browser, width, height) {
     const requests = () => page.evaluate(() => Object.values(window.artworkRequests ?? {}).reduce((a, b) => a + b, 0));
     const before = await requests();
     await session?.send("Performance.enable");
-    const taskMs = async () => session
-      ? (await session.send("Performance.getMetrics")).metrics.find(m => m.name === "TaskDuration").value * 1000
-      : 0;
     const initial = await taskMs();
     const samples = [];
     for (let i = 0; i < 12; i++) {
@@ -166,7 +169,16 @@ async function measure(browser, width, height) {
   }
   if (scrolling) {
     await page.waitForSelector(".card-grid-item img.opacity-100");
-    await delay(600);
+    if (boundary) {
+      await page.locator("#main-scroll").evaluate(root => {
+        const style = window.getComputedStyle(root.querySelector("[data-grid-count]"));
+        const stride = parseFloat(style.gridAutoRows) + parseFloat(style.rowGap);
+        root.scrollTop = root.scrollHeight - root.clientHeight - 8 * stride;
+      });
+    }
+    await delay(Math.max(600, imageDelay + 200));
+    await session?.send("Performance.enable");
+    const initial = await taskMs();
     const samples = await page.evaluate(async () => {
       const root = document.getElementById("main-scroll");
       const grid = root.querySelector("[data-grid-count]");
@@ -175,9 +187,12 @@ async function measure(browser, width, height) {
       const viewport = root.getBoundingClientRect();
       let visible = 0;
       let missing = 0;
+      let stalled = 0;
       for (let i = 0; i < 120; i++) {
+        const top = root.scrollTop;
         root.scrollTop += stride / 10;
         await new Promise(requestAnimationFrame);
+        if (root.scrollTop === top) stalled++;
         for (const card of grid.querySelectorAll(".card-grid-item")) {
           const image = card.querySelector("img.object-cover");
           const rect = (image ?? card).getBoundingClientRect();
@@ -186,10 +201,12 @@ async function measure(browser, width, height) {
           if (!image?.naturalWidth || !image.classList.contains("opacity-100")) missing++;
         }
       }
-      return { stride, visible, missing };
+      return { stride, visible, missing, stalled, posts: Number(grid.dataset.gridCount) };
     });
     if (!samples.stride || !samples.visible) throw new Error("No visible grid samples");
-    console.log({ engine, width, imageDelay, ...samples });
+    if (boundary && samples.posts <= 50) throw new Error("Did not load the second page");
+    console.log({ engine, width, imageDelay, pageDelay, ...samples,
+      taskMs: session ? (await taskMs() - initial).toFixed(1) : null });
     await page.close();
     return;
   }

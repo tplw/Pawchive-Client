@@ -3,9 +3,9 @@
 let database: Promise<IDBDatabase> | undefined;
 let generation = 0;
 
-// Keep compressed public previews for short scroll reversals. Object URLs
-// still belong to mounted cards and are revoked when those cards leave.
-const recent = new Map<string, { blob: Blob; saved: number }>();
+// A stable URL lets the WebView reuse the decoded preview on a quick
+// reversal. It lives only as long as its bounded in-memory entry.
+const recent = new Map<string, { blob: Blob; saved: number; url: string }>();
 const lifetime = 86_400_000;
 const maxPreview = 128 * 1024;
 let recentBytes = 0;
@@ -13,6 +13,7 @@ let recentBytes = 0;
 function forget(key: string) {
   const entry = recent.get(key);
   if (entry) {
+    URL.revokeObjectURL(entry.url);
     recentBytes -= entry.blob.size;
     recent.delete(key);
   }
@@ -21,7 +22,7 @@ function forget(key: string) {
 function remember(key: string, blob: Blob, saved: number) {
   if (blob.size > maxPreview) return;
   forget(key);
-  recent.set(key, { blob, saved });
+  recent.set(key, { blob, saved, url: URL.createObjectURL(blob) });
   recentBytes += blob.size;
   while (recent.size > 64 || recentBytes > 3 * 1024 * 1024) {
     forget(recent.keys().next().value!);
@@ -54,11 +55,23 @@ function open() {
   }));
 }
 
+export function recentArtworkUrl(key: string) {
+  const entry = recent.get(key);
+  if (entry && Date.now() - entry.saved < lifetime) return entry.url;
+}
+
+export function touchArtwork(key: string) {
+  const entry = recent.get(key);
+  if (!entry) return;
+  recent.delete(key);
+  recent.set(key, entry);
+}
+
 export async function readArtwork(key: string): Promise<Blob | undefined> {
   const cached = recent.get(key);
   if (cached) {
     if (Date.now() - cached.saved < lifetime) {
-      remember(key, cached.blob, cached.saved);
+      touchArtwork(key);
       return cached.blob;
     }
     forget(key);
@@ -103,8 +116,7 @@ export async function storeArtwork(key: string, blob: Blob, epoch: number) {
 
 export async function clearArtwork() {
   generation++;
-  recent.clear();
-  recentBytes = 0;
+  for (const key of recent.keys()) forget(key);
   if (typeof indexedDB === "undefined") return;
   const db = await open();
   return new Promise<void>((resolve, reject) => {

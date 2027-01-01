@@ -24,6 +24,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Load the next page earlier as you scroll, show recent cached thumbnails sooner and reduce CPU work when scrolling through posts.
 - Show post thumbnails as soon as they load. With Cache viewed media enabled, reuse recent previews when scrolling back.
 - Open large galleries with fewer requests, reuse the filtered Discover list between posts and locate cached provider files faster.
 - Use Pawchive’s AI filter for Recent and Search. Popular, creator feeds and dimmed results use local detection.

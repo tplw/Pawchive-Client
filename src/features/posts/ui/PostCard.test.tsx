@@ -75,6 +75,25 @@ describe("post card media state", () => {
     expect(screen.getByTitle("image").parentElement).toHaveClass("flex-wrap");
   });
 
+  it("shows a direct thumbnail without rerendering the card text or waiting for visibility", () => {
+    const title = vi.fn(() => "Test");
+    const post = {
+      ...basePost,
+      get title() { return title(); },
+      thumbnailUrl: "https://img.pawchive.pw/thumbnail/data/test",
+    };
+    const { container } = renderCard(post);
+    const image = container.querySelector("img.object-cover")!;
+    expect(image).toHaveAttribute("src", post.thumbnailUrl);
+    expect(image).toHaveAttribute("loading", "eager");
+    title.mockClear();
+    fireEvent.load(image);
+    expect(image).toHaveClass("opacity-100");
+    expect(title).not.toHaveBeenCalled();
+    fireEvent.error(image);
+    expect(container.querySelector("img.object-cover")).toBeNull();
+  });
+
   it("marks cloud links without fetching provider metadata", () => {
     renderCard(basePost);
 

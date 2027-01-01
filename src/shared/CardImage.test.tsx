@@ -139,3 +139,29 @@ it("loads creator icons in a dialog outside the main scroll area", async () => {
   const view = render(<><main id="main-scroll" /><div role="dialog"><CardImage src={url} alt="creator" /></div></>);
   await waitFor(() => expect(view.getByAltText("creator")).toHaveAttribute("src", "blob:avatar"));
 });
+
+it("shows recent previews on remount without waiting for intersection and releases them on clear", async () => {
+  const observe = vi.fn();
+  vi.stubGlobal("IntersectionObserver", class {
+    observe = observe;
+    unobserve() {}
+    disconnect() {}
+  });
+  vi.stubGlobal("indexedDB", { open() { throw new Error("storage disabled"); } });
+  vi.stubGlobal("createImageBitmap", vi.fn());
+  useAppStore.setState({ settings: { ...settings, cacheMedia: true } });
+  const src = "https://img.pawchive.pw/thumbnail/data/recent";
+  await artworkCache.storeArtwork(src, new Blob(["preview"]), artworkCache.artworkGeneration())
+    .catch(() => undefined);
+  try {
+    const view = render(<CardImage src={src} alt="recent" />);
+    expect(view.getByAltText("recent")).toHaveAttribute("src", "blob:test");
+    expect(observe).not.toHaveBeenCalled();
+    expect(api.getCardArtwork).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    vi.stubGlobal("indexedDB", undefined);
+    await artworkCache.clearArtwork();
+  }
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
+});

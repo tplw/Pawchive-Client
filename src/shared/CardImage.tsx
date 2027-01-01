@@ -1,8 +1,8 @@
 import { DeferGridImages } from "./CardGrid";
-import { useContext, useEffect, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ComponentProps } from "react";
 import { useAppStore } from "../app/store";
 import { api } from "./api";
-import { artworkGeneration, readArtwork, storeArtwork } from "./lib/artworkCache";
+import { artworkGeneration, readArtwork, recentArtworkUrl, storeArtwork, touchArtwork } from "./lib/artworkCache";
 import { isMobile } from "./lib/platform";
 import { useInView } from "./lib/useInView";
 
@@ -103,7 +103,7 @@ export function CardImage(props: Props) {
     typeof createImageBitmap === "undefined" ||
     typeof indexedDB === "undefined"
   )
-    return <DirectImage {...props} />;
+    return props.loading === "eager" ? <img {...props} /> : <DirectImage {...props} />;
   return <CachedImage key={props.src} {...props} />;
 }
 
@@ -117,24 +117,38 @@ function DirectImage({ ref: forwarded, ...props }: Props) {
     }} />;
 }
 
-function CachedImage({ src, ref: forwarded, ...props }: Props) {
+function CachedImage(props: Props) {
+  // The grid already bounds the number of mounted cards. A recent local
+  // hit can paint immediately, even during a jump. If evicted mid-load,
+  // fall back to the usual lazy disk/network path.
+  const [recent, setRecent] = useState(() => recentArtworkUrl(props.src));
+  useEffect(() => {
+    if (recent) touchArtwork(props.src);
+  }, [recent, props.src]);
+  return recent
+    ? <img {...props} src={recent} loading="eager" onError={() => setRecent(undefined)} />
+    : <PendingImage {...props} />;
+}
+
+function PendingImage({ src, ref: forwarded, ...props }: Props) {
   const jumping = useContext(DeferGridImages);
-  const { ref, inView } = useInView<HTMLImageElement>("420px 0px", false);
+  const margin = src.includes("/thumbnail/") ? "1200px 0px" : "420px 0px";
+  const { ref, inView } = useInView<HTMLImageElement>(margin, false);
   const { inView: visible } = useInView("0px", false, ref);
   const priority = useRef(false);
   useEffect(() => { priority.current = visible; }, [visible]);
   const [miss, setMiss] = useState(false);
-  const networkUrl = useRef<string | undefined>(undefined);
+  const ownedUrl = useRef<string | undefined>(undefined);
   const [source, setSource] = useState<string>();
+  const show = useCallback((blob?: Blob) => {
+    // Oversize or uncached results still need a card-owned URL.
+    const shared = recentArtworkUrl(src);
+    if (blob && !shared) ownedUrl.current = URL.createObjectURL(blob);
+    setSource(shared ?? ownedUrl.current ?? src);
+  }, [src]);
   useEffect(() => {
     if (!inView) return;
-    let objectUrl: string | undefined;
     let disposed = false;
-
-    const show = (blob?: Blob) => {
-      if (blob) objectUrl = URL.createObjectURL(blob);
-      setSource(objectUrl ?? src);
-    };
     // Local reads do not need a slot in the bounded network queue.
     void readArtwork(src).catch(() => undefined).then((blob) => {
       if (disposed) return;
@@ -143,21 +157,19 @@ function CachedImage({ src, ref: forwarded, ...props }: Props) {
     });
     return () => {
       disposed = true;
-      if (networkUrl.current) URL.revokeObjectURL(networkUrl.current);
-      networkUrl.current = undefined;
+      if (ownedUrl.current) URL.revokeObjectURL(ownedUrl.current);
+      ownedUrl.current = undefined;
       setMiss(false);
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
       setSource(undefined);
     };
-  }, [inView, src]);
+  }, [inView, show, src]);
   useEffect(() => {
     if (!inView || !miss || jumping) return;
     return subscribe(src, priority, blob => {
-      if (blob) networkUrl.current = URL.createObjectURL(blob);
-      setSource(networkUrl.current ?? src);
+      show(blob);
       setMiss(false);
     });
-  }, [inView, miss, jumping, src]);
+  }, [inView, miss, jumping, show, src]);
   return (
     <img
       {...props}

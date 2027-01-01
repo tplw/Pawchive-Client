@@ -120,8 +120,49 @@ cold network requests and the time to open a full post.
 The optional artwork cache reuses up to 64 compressed public previews
 or 3 MiB, whichever comes first. Reuse preserves the original 24-hour
 expiration. Clearing the media cache drops the in-memory previews too.
-Cards release their object URLs on unmount. Scroll jumps still defer
-new network requests and the number of mounted rows stays the same.
+Each recent entry owns one object URL until eviction or clearing. A card
+can reuse it at mount without waiting for intersection or a database read.
+Oversized previews still release their individual URLs on unmount.
+
+### Scrolling into the next page
+
+After a production build, run `node scripts/benchmark-creators.mjs --boundary`
+and repeat with `--webkit`. The fixture starts eight rows from the bottom
+and scrolls a tenth of a row per frame for 120 frames. It delays the next
+page by 550 ms and direct thumbnails by 360 ms. Override these with
+`PAW_PAGE_MS` and `PAW_IMAGE_MS`. A stalled frame means the scroll offset
+could not advance. A missing sample counts one visible thumbnail in one
+frame.
+
+The grid measures its origin and row size on layout changes. Scrolling uses
+the saved geometry and updates React when another row is needed. The page
+request now starts up to five rows earlier (three on dense grids), in
+addition to the selected Load ahead distance. Direct post images start
+when their row mounts. With Cache viewed media on, new thumbnail lookups
+start within 1,200 pixels and visible requests have priority. Large jumps
+still defer new requests.
+
+In a local comparison with `101be89`, the default boundary run had the
+following results. The last column is a separate `--revisit` run with
+Cache viewed media on. Neither build requested additional artwork during
+the 12 warm jumps.
+
+| Engine and width | Stalled frames before → after | Missing samples before → after | Median warm preview time (ms) before → after |
+| --- | ---: | ---: | ---: |
+| Chromium 1280 | 11 → 0 | 134 → 0 | 33 → 17 |
+| Chromium 390 | 12 → 0 | 40 → 0 | 30 → 14 |
+| WebKit 1280 | 10 → 0 | 197 → 0 | 54 → 38 |
+| WebKit 390 | 10 → 0 | 68 → 0 | 43 → 21 |
+
+Chromium main-thread task time across the 12 jumps fell from 250 to
+204 ms at desktop width and from 159 to 115 ms at phone width.
+
+With caching off, three Chromium `--scroll` runs at each width gave
+median main-thread task times of 196 → 184 ms on desktop and 200 → 153 ms
+at phone width over 120 frames. The desktop run now requests page two
+before the end of the test. All runs had zero missing thumbnail samples.
+These synthetic measurements include the fixture's own checks and exclude
+native CPU, GPU and live archive traffic.
 
 ## SQLite and media benchmarks
 

@@ -78,7 +78,10 @@ it("defers thumbnails during large jumps, then restores them and reflows on resi
   }
 });
 
-it("keeps overlapping cards mounted without rendering them again and leads the scroll", () => {
+it("keeps overlapping cards mounted without rendering them again and leads the scroll", ({ onTestFinished }) => {
+  // The 16 ms movement starts at mount, independent of how long jsdom takes.
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  onTestFinished(() => { clock.mockRestore(); });
   const renderItem = vi.fn((id: number) => <span>{id}</span>);
   const view = render(<div id="main-scroll">
     <CardGrid items={Array.from({length: 500}, (_, i) => i)} singleColumn
@@ -92,13 +95,60 @@ it("keeps overlapping cards mounted without rendering them again and leads the s
   root.scrollTop = 2000;
   fireEvent(window, new Event("resize"));
   renderItem.mockClear();
-  const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 16);
+  clock.mockReturnValue(16);
   root.scrollTop += 100;
   fireEvent.scroll(root);
-  clock.mockRestore();
+  clock.mockReturnValue(32);
   expect(renderItem.mock.calls.map(([id]) => id)).toEqual([27, 28, 29]);
   expect(view.getByText("28")).toBeVisible();
   root.scrollTop -= 100;
   fireEvent.scroll(root);
   expect(view.getByText("16")).toBeVisible();
+});
+
+it("uses the measured grid origin while scrolling and refreshes it on layout changes", () => {
+  const view = render(<div id="main-scroll">
+    <CardGrid items={Array.from({ length: 500 }, (_, i) => i)}
+      singleColumn itemHeight={100} gap={0} renderItem={id => <span>{id}</span>} />
+  </div>);
+  const root = view.container.firstElementChild as HTMLElement;
+  const grid = root.firstElementChild as HTMLElement;
+  Object.defineProperty(root, "clientHeight", { value: 400 });
+  Object.defineProperty(grid, "clientWidth", { value: 400 });
+  let header = 200;
+  const bounds = vi.fn(() => new DOMRect(0, header - root.scrollTop, 400, 50000));
+  grid.getBoundingClientRect = bounds;
+  fireEvent(window, new Event("resize"));
+  bounds.mockClear();
+  for (let i = 1; i <= 40; i++) {
+    root.scrollTop = i * 55;
+    fireEvent.scroll(root);
+  }
+  expect(view.getByText("20")).toBeVisible();
+  expect(bounds).not.toHaveBeenCalled();
+  header = 1200;
+  fireEvent(window, new Event("resize"));
+  expect(view.getByText("10")).toBeVisible();
+  expect(view.queryByText("20")).toBeNull();
+});
+
+it("does not swap buffered rows for small changes in scroll direction", () => {
+  const renderItem = vi.fn((id: number) => <span>{id}</span>);
+  const view = render(<div id="main-scroll">
+    <CardGrid items={Array.from({ length: 500 }, (_, i) => i)}
+      singleColumn itemHeight={100} gap={0} renderItem={renderItem} />
+  </div>);
+  const root = view.container.firstElementChild as HTMLElement;
+  const grid = root.firstElementChild as HTMLElement;
+  Object.defineProperty(root, "clientHeight", { value: 400 });
+  Object.defineProperty(grid, "clientWidth", { value: 400 });
+  root.scrollTop = 2050;
+  grid.getBoundingClientRect = () => new DOMRect(0, -root.scrollTop, 400, 50000);
+  fireEvent(window, new Event("resize"));
+  renderItem.mockClear();
+  for (const offset of [2054, 2051, 2056, 2052]) {
+    root.scrollTop = offset;
+    fireEvent.scroll(root);
+  }
+  expect(renderItem).not.toHaveBeenCalled();
 });

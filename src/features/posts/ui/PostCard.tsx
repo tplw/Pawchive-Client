@@ -105,64 +105,30 @@ function EnrichedPostCard({
   return <PostCardBody post={displayPost} cardRef={cardRef} />;
 }
 
-function PostCardBody({
-  post,
-  cardRef,
-}: {
-  post: PostSummary;
-  cardRef?: RefObject<HTMLElement | null>;
+// Keep loading, fallback and scroll deferral updates local to the image.
+// The virtual grid limits eager loads to the mounted rows.
+function PostThumbnail({ src, kinds }: {
+  src: PostSummary["thumbnailUrl"];
+  kinds: NonNullable<PostSummary["mediaKinds"]>;
 }) {
-  const discover = useContext(DiscoverFeedContext);
   const cacheArtwork = useAppStore(state => state.settings.cacheMedia);
   const defer = useContext(DeferGridImages) && !cacheArtwork;
   const [imageFailed, setImageFailed] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
-  const cardSize = useAppStore((state) => state.settings.postCardSize);
-  const hideFileTags = useAppStore((state) => state.settings.hideFileTags);
-  const hideSourceTags = useAppStore((state) => state.settings.hideSourceTags);
-  const hidePostPlayButton = useAppStore(
-    (state) => state.settings.hidePostPlayButton,
-  );
-  const queryClient = useQueryClient();
-  const enqueue = usePlayerStore((state) => state.enqueue);
-  const toast = useAppStore((state) => state.toast);
-  const reportError = useAppStore((state) => state.reportError);
-  const [startingPlayback, setStartingPlayback] = useState(false);
-
-  const kinds = post.mediaKinds ?? [];
-  const attachmentCount = post.attachmentCount;
-  const hasCloudLinks = post.hasCloudLinks === true;
-  const filteredOut = post.filteredOut === true;
-  const filterReason = filteredOut ? post.filterReason ?? "Hidden by content filters" : undefined;
-
   useEffect(() => {
-    setImageLoaded(false);
-    setImageFailed(false);
-  }, [post.thumbnailUrl]);
+    const image = imageRef.current;
+    if (image?.complete && image.naturalWidth > 0) setImageLoaded(true);
+  }, [defer]);
 
-  useEffect(() => {
-    // A cached image can finish before React attaches onLoad.
-    if (imageRef.current?.complete && imageRef.current.getAttribute("src")) setImageLoaded(true);
-  }, [post.thumbnailUrl, defer]);
-  const open = () =>
-    navigate({
-      name: "post",
-      service: post.service,
-      creatorId: post.user,
-      postId: post.id,
-      ...(filterReason ? { filterReason } : {}),
-      ...(discover ? { discover } : {}),
-    });
-
-  const thumbnail = (
+  return (
     <>
-      {post.thumbnailUrl && !imageFailed && (!defer || imageLoaded) ? (
+      {src && !imageFailed && (!defer || imageLoaded) ? (
         <CardImage
           ref={imageRef}
-          src={post.thumbnailUrl}
+          src={src}
           alt=""
-          loading="lazy"
+          loading="eager"
           decoding="async"
           className={cn(
             "h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]",
@@ -185,9 +151,45 @@ function PostCardBody({
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
     </>
   );
+}
+
+function PostCardBody({
+  post,
+  cardRef,
+}: {
+  post: PostSummary;
+  cardRef?: RefObject<HTMLElement | null>;
+}) {
+  const discover = useContext(DiscoverFeedContext);
+  const { postCardSize: cardSize, hideFileTags, hideSourceTags, hidePostPlayButton } =
+    useAppStore(state => state.settings);
+  const queryClient = useQueryClient();
+  const [startingPlayback, setStartingPlayback] = useState(false);
+
+  const kinds = post.mediaKinds ?? [];
+  const attachmentCount = post.attachmentCount;
+  const hasCloudLinks = post.hasCloudLinks === true;
+  const filteredOut = post.filteredOut === true;
+  const filterReason = filteredOut ? post.filterReason ?? "Hidden by content filters" : undefined;
+
+  const open = () =>
+    navigate({
+      name: "post",
+      service: post.service,
+      creatorId: post.user,
+      postId: post.id,
+      ...(filterReason ? { filterReason } : {}),
+      ...(discover ? { discover } : {}),
+    });
+
+  const thumbnail = (
+    <PostThumbnail key={post.thumbnailUrl} src={post.thumbnailUrl} kinds={kinds} />
+  );
 
   const playPost = async () => {
     if (startingPlayback) return;
+    const { toast, reportError } = useAppStore.getState();
+    const { enqueue } = usePlayerStore.getState();
     latestPlayRequest?.abort();
     const request = new AbortController();
     latestPlayRequest = request;
