@@ -727,12 +727,6 @@ export function SettingsPage() {
               label="Hide post play buttons"
               description="Hide the quick play control on post previews."
             />
-            <Toggle
-              compact
-              checked={settings.reduceMotion}
-              onChange={(checked) => void saveSettings({ reduceMotion: checked })}
-              label="Reduce motion"
-            />
           </div>
         </SettingsSection>
 

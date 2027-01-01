@@ -263,6 +263,7 @@ export interface AppSettings {
   playbackEngine: PlaybackEngine;
   playbackStats: boolean;
   resumePlayback: boolean;
+  /** Legacy backup field. Motion follows the system accessibility preference. */
   reduceMotion: boolean;
   accentColor: string;
   mediaFilter: MediaFilter;

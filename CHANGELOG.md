@@ -26,6 +26,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Remove the Reduce motion toggle from Settings and follow the system accessibility preference.
 - Enter your Pawchive passcode on a full-screen keypad with six dots, haptic feedback and automatic submission. Keys light up when pressed. A failed attempt count appears after a wrong code and clears after a correct one.
 - Keep phone browsing in portrait and allow landscape while viewing images or watching expanded videos. Closing the viewer or minimizing video restores portrait.
 - Load the next page earlier as you scroll, show thumbnails as soon as they load and reduce CPU work when scrolling through posts.

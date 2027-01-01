@@ -92,6 +92,12 @@ describe("settings", () => {
     vi.mocked(save).mockResolvedValue("/tmp/pawchive-settings.json");
   });
 
+  it("does not show the legacy Reduce motion setting", () => {
+    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, reduceMotion: true } });
+    wrapper(<SettingsPage />);
+    expect(screen.queryByRole("switch", { name: "Reduce motion" })).toBeNull();
+  });
+
   it("opens native app lock settings on mobile without sending a passcode or saving app settings", () => {
     device.mobile = true;
     wrapper(<SettingsPage />);

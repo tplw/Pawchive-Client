@@ -141,7 +141,7 @@ Dragging the timeline or the video does not change playback or volume.
 On mobile, double-tap a side to skip by the configured interval or lock
 the controls to prevent accidental input. Swipe down on the media to
 minimize the player. Close the queue or unlock the controls first.
-Reduce motion disables the slide animation.
+The system reduced-motion accessibility preference disables the slide animation.
 
 ## Playback diagnostics
 

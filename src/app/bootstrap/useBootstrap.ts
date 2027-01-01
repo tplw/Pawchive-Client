@@ -29,12 +29,6 @@ export function useBootstrap() {
   }, [settings.oledBlack]);
 
   useEffect(() => {
-    document.documentElement.dataset.reduceMotion = settings.reduceMotion
-      ? "true"
-      : "false";
-  }, [settings.reduceMotion]);
-
-  useEffect(() => {
     const triplet = hexToRgbTriplet(settings.accentColor) ?? "214 174 168";
     document.documentElement.style.setProperty("--accent", triplet);
     const [r, g, b] = triplet.split(" ").map(Number);

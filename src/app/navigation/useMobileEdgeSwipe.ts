@@ -54,7 +54,7 @@ export function useMobileEdgeSwipe() {
       if (!indicator.isConnected) document.body.append(indicator);
       const progress = Math.min(1, dx / 72);
       indicator.style.opacity = String(progress);
-      indicator.style.transform = useAppStore.getState().settings.reduceMotion
+      indicator.style.transform = window.matchMedia("(prefers-reduced-motion: reduce)").matches
         ? "none" : `translateX(${(progress - 1) * 44}px)`;
     };
     const onTouchEnd = (event: TouchEvent) => {

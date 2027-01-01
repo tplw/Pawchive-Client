@@ -76,6 +76,7 @@ pub struct AppSettings {
     pub playback_stats: bool,
     pub playback_engine: PlaybackEngine,
     pub resume_playback: bool,
+    /// Legacy backup field. Motion follows the system accessibility preference.
     pub reduce_motion: bool,
     pub accent_color: String,
     pub media_filter: MediaFilter,

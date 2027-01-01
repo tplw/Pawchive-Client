@@ -203,7 +203,9 @@ version 1. Version 3 adds `showOfflineLibrary`. Version 4 adds
 `playbackEngine` and migrates older backups to WebView. Version 5 adds
 `playbackStats` with a default of false. Version 6 adds `oledBlack` (off) and `mobileTabs` (all five tabs in the original order). Version 7 adds `asmrMode` (new installs prefer audio, earlier settings and backups keep audio only). After migration, every `AppSettings` field is required. Adding a field to
 `AppSettings` requires a bundle version bump and a migration. The optional
-`favorites` list keeps older v1 backups compatible.
+`favorites` list keeps older v1 backups compatible. The legacy `reduceMotion`
+field remains in settings and backups for compatibility. The interface follows
+the operating system’s reduced-motion preference.
 
 Exports may include Boolean flags `creatorFiltersIncluded` and
 `favoritesIncluded`. An included collection must be present. A false flag
