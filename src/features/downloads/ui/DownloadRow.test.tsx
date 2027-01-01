@@ -33,6 +33,7 @@ it.each(["iOS", "Android"])("opens the downloaded original and renews expired li
   const fresh = "http://127.0.0.1:1234/media/original";
   const local = vi.spyOn(api, "localMediaUrl").mockImplementation(async (_, options) => options?.fresh ? fresh : old);
   vi.spyOn(api, "setActiveMedia").mockResolvedValue(undefined);
+  vi.spyOn(api, "setMediaRotation").mockResolvedValue(undefined);
   vi.spyOn(api, "setStatusBarHidden").mockResolvedValue(undefined);
   const request = vi.fn();
   vi.stubGlobal("XMLHttpRequest", class {

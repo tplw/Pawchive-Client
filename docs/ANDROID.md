@@ -9,6 +9,9 @@ interface. The generated Gradle project is tracked at
 - Compile/target SDK: 36 (Android 16)
 - Architectures: `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`
 - UI: the same mobile shell as iOS (bottom tabs, safe areas, small cards)
+- Phones below 600 dp smallest width stay in portrait except in the image
+  viewer and expanded video player, which follow the user’s rotation setting.
+  Closing the last viewer or minimizing video restores portrait.
 
 ## Requirements
 

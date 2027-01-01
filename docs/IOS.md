@@ -134,6 +134,10 @@ version, IPA URL and file size live in
 
 Platform-specific behavior:
 
+- On iPhone, browsing and audio playback stay in portrait. The image viewer
+  and expanded video player allow rotation in either direction. Closing the
+  last viewer or minimizing the video restores portrait. iPad keeps its
+  existing orientation options.
 - The desktop sidebar is replaced by a five-item bottom tab bar on iOS
   (Home, Discover, Search, Downloads, Settings).
 - The iOS top bar shows the page title and Pawchive paw mark; the desktop

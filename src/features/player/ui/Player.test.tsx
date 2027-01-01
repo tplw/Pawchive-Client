@@ -41,6 +41,7 @@ vi.mock("../../../shared/api", () => ({
     resolveMedia: vi.fn(),
     localMediaUrl: vi.fn(),
     openExternal: vi.fn(),
+    setMediaRotation: vi.fn().mockResolvedValue(undefined),
     setStatusBarHidden: vi.fn().mockResolvedValue(undefined),
   },
 }));
@@ -1426,6 +1427,20 @@ describe("player", () => {
     expect(usePlayerStore.getState().playing).toBe(true);
     expect(document.querySelector("video")).toBe(video);
     expect(video.src).toBe(item.url);
+  });
+
+  it("allows rotation only during expanded mobile video, including queue changes", async () => {
+    device.mobile = true;
+    render(<Player />);
+    await waitFor(() => expect(document.querySelector("video")?.src).toBe(item.url));
+    expect(api.setMediaRotation).not.toHaveBeenCalled();
+    act(() => usePlayerStore.setState({ expanded: true }));
+    expect(api.setMediaRotation).toHaveBeenLastCalledWith(true);
+    act(() => usePlayerStore.setState({ queue: [{ ...item, mediaKind: "audio" }] }));
+    expect(api.setMediaRotation).toHaveBeenLastCalledWith(false);
+    act(() => usePlayerStore.setState({ queue: [item] }));
+    act(() => usePlayerStore.setState({ expanded: false }));
+    expect(vi.mocked(api.setMediaRotation).mock.calls).toEqual([[true], [false], [true], [false]]);
   });
 
   it("keeps mobile playback controls accessible without a lock button", async () => {

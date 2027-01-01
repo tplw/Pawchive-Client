@@ -1,5 +1,6 @@
 package pw.pawchive.client
 
+import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -27,6 +28,14 @@ class MainActivity : TauriActivity() {
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
     )
     super.onCreate(savedInstanceState)
+    setMediaRotation(false)
+  }
+
+  // Called on the WebView thread by the Tauri orientation command.
+  fun setMediaRotation(allowed: Boolean) {
+    if (resources.configuration.smallestScreenWidthDp >= 600) return
+    requestedOrientation = if (allowed) ActivityInfo.SCREEN_ORIENTATION_USER
+                           else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
   }
 
   override fun onResume() {

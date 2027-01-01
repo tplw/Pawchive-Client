@@ -51,6 +51,7 @@ describe("comic image requests", () => {
     vi.stubGlobal("Image", Preload);
     vi.stubGlobal("XMLHttpRequest", Transfer);
     vi.spyOn(api, "setActiveMedia").mockResolvedValue(undefined);
+    vi.spyOn(api, "setMediaRotation").mockResolvedValue(undefined);
     vi.spyOn(api, "setStatusBarHidden").mockResolvedValue(undefined);
     useAppStore.setState({ settings: DEFAULT_SETTINGS });
   });
@@ -60,6 +61,15 @@ describe("comic image requests", () => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it("allows rotation from portrait until the last viewer closes", () => {
+    const first = render(<ImageViewer {...viewer} index={0} />);
+    const second = render(<ImageViewer {...viewer} index={1} />);
+    first.unmount();
+    expect(api.setMediaRotation).toHaveBeenCalledExactlyOnceWith(true);
+    second.unmount();
+    expect(api.setMediaRotation).toHaveBeenLastCalledWith(false);
   });
 
   it("hides the iOS status bar in landscape and restores it on rotation and close", () => {

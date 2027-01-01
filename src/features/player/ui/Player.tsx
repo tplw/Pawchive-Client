@@ -9,7 +9,7 @@ import { useNextMetadata } from "../model/useNextMetadata";
 import { useMediaLease } from "../../../shared/lib/useMediaLease";
 import { Music2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useIsLandscape } from "../../../shared/lib/orientation";
+import { useIsLandscape, useMediaRotation } from "../../../shared/lib/orientation";
 import { useStatusBarHidden } from "../../../shared/lib/useStatusBarHidden";
 import { isMobile, supportsNativePlayback } from "../../../shared/lib/platform";
 import { navigate } from "../../../shared/lib/router";
@@ -229,6 +229,7 @@ export function Player() {
   });
   const autoHideControls =
     expanded && !isAudio && (fullscreen || (isMobile && isLandscape));
+  useMediaRotation(expanded && item?.mediaKind === "video");
   useStatusBarHidden(expanded && !isAudio && (isLandscape || fullscreen));
 
   useEffect(() => {

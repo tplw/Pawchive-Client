@@ -124,6 +124,17 @@ pub fn request_notification_permission(app: AppHandle) {
     crate::infra::downloads::request_notification_permission(&app);
 }
 
+#[tauri::command]
+pub fn set_media_rotation(webview: tauri::Webview, allowed: bool) -> AppResult<()> {
+    #[cfg(mobile)]
+    return crate::app::orientation::set_media_rotation(&webview, allowed);
+    #[cfg(desktop)]
+    {
+        let _ = (webview, allowed);
+        Ok(())
+    }
+}
+
 /// Hide or restore the iOS status bar while the player is immersive.
 ///
 /// The generated iOS project sets `UIViewControllerBasedStatusBarAppearance`

@@ -13,7 +13,7 @@ import { createPortal } from "react-dom";
 import { cn } from "../../../shared/lib/format";
 import { useFullscreen } from "../../../shared/lib/useFullscreen";
 import { useStatusBarHidden } from "../../../shared/lib/useStatusBarHidden";
-import { useIsLandscape } from "../../../shared/lib/orientation";
+import { useIsLandscape, useMediaRotation } from "../../../shared/lib/orientation";
 import { isIos, isMobile } from "../../../shared/lib/platform";
 import { useAppStore } from "../../../app/store";
 import type { Attachment } from "../../../shared/types";
@@ -75,6 +75,7 @@ export function ImageViewer({
   const previousFocus = useRef<HTMLElement | null>(null);
   const image = images[index];
   const autoHideControls = isLandscape && (isMobile || fullscreen);
+  useMediaRotation(Boolean(image));
   useStatusBarHidden(Boolean(image) && isLandscape);
   const { displaySrc, thumbnailUrl, progress, failed, fetched, handleImageError } =
     useImageViewerSource({ image, cacheMedia, offlineOnly });

@@ -24,6 +24,7 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Keep phone browsing in portrait and allow landscape while viewing images or watching expanded videos. Closing the viewer or minimizing video restores portrait.
 - Load the next page earlier as you scroll, show recent cached thumbnails sooner and reduce CPU work when scrolling through posts.
 - Show post thumbnails as soon as they load. With Cache viewed media enabled, reuse recent previews when scrolling back.
 - Open large galleries with fewer requests, reuse the filtered Discover list between posts and locate cached provider files faster.

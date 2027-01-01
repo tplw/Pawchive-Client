@@ -5,6 +5,10 @@ TypeScript, persisted data and tests.
 
 ## Tauri commands
 
+`set_media_rotation` takes `allowed` (boolean). Phones default to portrait
+on app load. The image viewer and expanded video player share rotation
+access until the last viewer closes. Status bar visibility is independent.
+
 Settings/system: `get_settings`, `save_settings`, `get_config`,
 `check_for_update`, `open_external`, `set_status_bar_hidden`,
 `export_settings_bundle`, `parse_settings_bundle`,

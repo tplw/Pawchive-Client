@@ -21,6 +21,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .on_page_load(|_webview, _payload| {
+            #[cfg(mobile)]
+            if matches!(_payload.event(), tauri::webview::PageLoadEvent::Started) {
+                let _ = app::orientation::set_media_rotation(_webview, false);
+            }
+        })
         .setup(|app| {
             #[cfg(any(windows, target_os = "linux"))]
             infra::native_playback::desktop::init(app.handle().clone());
@@ -192,6 +198,7 @@ pub fn run() {
             commands::open_external,
             commands::request_notification_permission,
             commands::set_status_bar_hidden,
+            commands::set_media_rotation,
             commands::sync_creators,
             commands::get_creator_count,
             commands::get_creator_index_status,
