@@ -39,11 +39,14 @@ export function usePostMedia(
 ): PostMediaState {
   const post = useQuery(postDetailQuery(service, creatorId, postId));
   const fastAttachments = post.data?.attachments;
-  const enrich = needsEnrichment(fastAttachments);
-  const attachmentsQuery = useQuery({
-    ...postAttachmentsQuery(service, creatorId, postId, fastAttachments ?? []),
-    enabled: enrich,
-  });
+  // Only provider work needs a signature. A resolved gallery can contain
+  // hundreds of URLs that would otherwise be serialized on every render.
+  const pending = useMemo(() => needsEnrichment(fastAttachments) ? fastAttachments : undefined,
+    [fastAttachments]);
+  const enrich = Boolean(pending);
+  const options = useMemo(() => postAttachmentsQuery(service, creatorId, postId, pending ?? []),
+    [service, creatorId, postId, pending]);
+  const attachmentsQuery = useQuery({ ...options, enabled: enrich });
 
   const detail = useMemo(() => {
     if (!post.data) return undefined;

@@ -89,13 +89,18 @@ export const MediaThumbnail = memo(function MediaThumbnail({
   const [videoInView, setVideoInView] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
+  // Don't mint hundreds of local URLs on mount or start remote previews
+  // while nearby saved images are getting their loopback URLs.
+  const localImage = kind === "image" && Boolean(localPath);
+  const { inView } = useInView("240px", true, localImage ? imageRef : undefined);
+  const loadLocal = !localImage || inView || typeof IntersectionObserver === "undefined";
   const generation = useRef<symbol | null>(null);
   const localRetry = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     localRetry.current = false;
-    if (!localPath) {
+    if (!localPath || !loadLocal) {
       setLocalUrl(null);
       setLocalState("idle");
       return;
@@ -119,7 +124,7 @@ export const MediaThumbnail = memo(function MediaThumbnail({
       cancelled = true;
       generation.current = null;
     };
-  }, [localPath]);
+  }, [localPath, loadLocal]);
 
   const retryLocalUrl = () => {
     if (!localPath || localRetry.current) return false;
@@ -149,7 +154,8 @@ export const MediaThumbnail = memo(function MediaThumbnail({
     ),
   ];
   const imageKey = imageSources.join("\n");
-  const imageSrc = imageSources[imageIndex] ?? null;
+  const waitingForLocal = localImage && localState !== "failed" && !localUrl;
+  const imageSrc = waitingForLocal ? null : imageSources[imageIndex] ?? null;
   const videoSrc =
     kind === "video"
       ? localPath
@@ -171,8 +177,8 @@ export const MediaThumbnail = memo(function MediaThumbnail({
   useEffect(() => {
     // A cached image can finish before React attaches onLoad. Without this
     // check it stays at opacity 0 and the card looks empty.
-    if (imageRef.current?.complete) setImageLoaded(true);
-  }, [imageKey]);
+    if (imageSrc && imageRef.current?.complete) setImageLoaded(true);
+  }, [imageKey, imageSrc]);
 
   useEffect(() => {
     setVideoFrame(null);
@@ -235,11 +241,11 @@ export const MediaThumbnail = memo(function MediaThumbnail({
     return <ProviderImage key={mediaUrl} url={mediaUrl} preview={thumbnailUrl} className={className} />;
   }
 
-  if (imageSrc) {
+  if (imageSrc || waitingForLocal) {
     return (
       <img
         ref={imageRef}
-        src={imageSrc}
+        src={imageSrc ?? undefined}
         alt=""
         loading="lazy"
         decoding="async"

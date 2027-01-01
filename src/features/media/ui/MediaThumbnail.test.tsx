@@ -88,6 +88,32 @@ describe("media thumbnail", () => {
     }
   });
 
+  it("opens only nearby local images without starting remote previews", async () => {
+    const local = vi.spyOn(api, "localMediaUrl").mockResolvedValue("http://127.0.0.1/media/local");
+    const show: (() => void)[] = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private cb: (entries: { target: Element; isIntersecting: boolean }[]) => void) {}
+      observe(target: Element) {
+        show.push(() => this.cb([{ target, isIntersecting: true }]));
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    try {
+      const view = render(<>{Array.from({ length: 300 }, (_, i) =>
+        <MediaThumbnail key={i} kind="image" localPath={`/downloads/${i}.jpg`} thumbnailUrl="preview.jpg" />
+      )}</>);
+      expect(local).not.toHaveBeenCalled();
+      expect(view.container.querySelector("img[src]")).toBeNull();
+      act(() => { show[0](); show[299](); });
+      expect(view.container.querySelector('img[src="preview.jpg"]')).toBeNull();
+      await waitFor(() => expect(view.container.querySelectorAll('img[src$="/local"]')).toHaveLength(2));
+      expect(local.mock.calls.map(([path]) => path)).toEqual(["/downloads/0.jpg", "/downloads/299.jpg"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows an image that is already cached", () => {
     vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(
       true,

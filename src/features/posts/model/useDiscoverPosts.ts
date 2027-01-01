@@ -5,7 +5,7 @@ import { api } from "../../../shared/api";
 import { queryKeys } from "../../../shared/query/keys";
 import { nextOffset } from "../../../shared/query/pagination";
 import type { DiscoverFeed, PostPage, PostSummary } from "../../../shared/types";
-import { needsMediaSummary, unavailableReason, visiblePosts } from "./feed";
+import { discoverItems, needsMediaSummary, unavailableReason } from "./feed";
 import { rememberActivePostFeed, type ComicAnchor } from "./postNavigation";
 
 export const DiscoverFeedContext = createContext<DiscoverFeed | undefined>(undefined);
@@ -23,10 +23,8 @@ export function useDiscoverPosts({ feed, service }: DiscoverFeed, enabled: boole
     enabled,
     staleTime: 60_000,
   });
-  const select = useCallback((pages: PostPage[]) => {
-    const posts = visiblePosts(pages.flatMap(page => page.items), blocked);
-    return service ? posts.filter(post => post.service === service) : posts;
-  }, [blocked, service]);
+  const select = useCallback((pages: PostPage[]) =>
+    discoverItems(pages, blocked, service), [blocked, service]);
   const items = useMemo(() => select(query.data?.pages ?? []), [query.data, select]);
   return { query, items, select };
 }

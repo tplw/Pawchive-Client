@@ -21,6 +21,18 @@ pub(crate) struct Maintenance {
 }
 
 impl Maintenance {
+    // Use the existing bounded inventory as a hint. Don't queue playback
+    // behind eviction or hold this lock while registering the file.
+    pub(super) fn provider_candidate(&self, dir: &Path, prefix: &str) -> Option<PathBuf> {
+        let guard = self.inventory.try_lock().ok()?;
+        let saved = guard.as_ref().filter(|saved| saved.dir == dir)?;
+        let entry =
+            saved.files.iter().rev().find(|entry| {
+                entry.bytes > 0 && super::matches_provider_file(&entry.name, prefix)
+            })?;
+        Some(dir.join(&entry.name))
+    }
+
     pub(crate) fn set_limit(&self, limit: u64) {
         self.live_limit.store(limit, Ordering::Relaxed);
     }

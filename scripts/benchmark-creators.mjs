@@ -8,9 +8,10 @@ const engine = process.argv.includes("--webkit") ? "webkit" : "chromium";
 const browserType = createRequire(import.meta.url)("playwright")[engine];
 const scrolling = process.argv.includes("--scroll");
 const imageDelay = Number(process.env.PAW_IMAGE_MS ?? 360);
-const posts = scrolling || process.argv.includes("--posts");
+const revisit = process.argv.includes("--revisit");
+const posts = revisit || scrolling || process.argv.includes("--posts");
 const pages = process.argv.includes("--long") ? 200 : 20;
-const artwork = process.argv.includes("--artwork");
+const artwork = revisit || process.argv.includes("--artwork");
 const port = Number(process.env.PAWCHIVE_BENCH_PORT ?? 15443);
 const origin = `http://127.0.0.1:${port}`;
 
@@ -23,6 +24,7 @@ function archiveFixture({size, pages, artwork}) {
       switch (command) {
         case "get_settings":
           return {
+            mobileTabs: ["home", "discover", "search", "downloads", "settings"],
             cacheMedia: artwork, sidebarVisible: true, postCardSize: size, resumePlayback: true, loadAheadPages: 1,
             autoCheckUpdates: false, hiddenKeywords: [], blockedCreators: [], accentColor: "#d6aea8",
             mediaFilter: "all", volume: 1, playbackSpeed: 1,
@@ -61,7 +63,7 @@ function archiveFixture({size, pages, artwork}) {
               id: String(args.offset + i + 1), title: "Test " + (args.offset + i),
               service: "patreon", user: "1", creatorName: "Test creator",
               excerpt: "Sample excerpt ".repeat(20), published: 1763039000,
-              thumbnailUrl: "https://example.org/" + (args.offset + i),
+              thumbnailUrl: (artwork ? "https://img.pawchive.pw/thumbnail/data/" : "https://example.org/") + (args.offset + i),
               mediaKinds: ["video"], attachmentCount: 1, imported: true,
             })),
             offset: args.offset, hasMore: args.offset < (pages-1)*50,
@@ -98,6 +100,50 @@ async function measure(browser, width, height) {
   await page.goto(origin + (posts ? "/#/discover" : "/#/creators"));
   await page.waitForSelector(".card-grid-item");
   const avatarAt = index => `.card-grid-item [aria-label="Open Test ${index}"] img[alt=""]:not(.site-icon):not([aria-hidden="true"] img)`;
+  if (revisit) {
+    // Warm two non-overlapping windows, then alternate between them.
+    // Count main-thread time separately from time spent waiting for paint.
+    const target = width === 390 ? 18 : 36;
+    const jump = index => page.evaluate(async index => {
+      const root = document.getElementById("main-scroll");
+      const grid = root.querySelector("[data-grid-count]");
+      const style = window.getComputedStyle(grid);
+      const stride = parseFloat(style.gridAutoRows) + parseFloat(style.rowGap);
+      const columns = style.gridTemplateColumns.split(" ").length;
+      const start = performance.now();
+      root.scrollTop += grid.getBoundingClientRect().top - root.getBoundingClientRect().top
+        + Math.floor(index / columns) * stride;
+      while (performance.now() - start < 5000) {
+        await new Promise(requestAnimationFrame);
+        const image = grid.querySelector(`[aria-label="Open Test ${index}"] img.object-cover`);
+        if (image?.naturalWidth && Number(window.getComputedStyle(image).opacity) >= 0.99) {
+          return performance.now() - start;
+        }
+      }
+      throw new Error("Post preview did not appear");
+    }, index);
+    for (const i of [0, target]) {
+      await jump(i);
+      await delay(500);
+    }
+    const requests = () => page.evaluate(() => Object.values(window.artworkRequests ?? {}).reduce((a, b) => a + b, 0));
+    const before = await requests();
+    await session?.send("Performance.enable");
+    const taskMs = async () => session
+      ? (await session.send("Performance.getMetrics")).metrics.find(m => m.name === "TaskDuration").value * 1000
+      : 0;
+    const initial = await taskMs();
+    const samples = [];
+    for (let i = 0; i < 12; i++) {
+      samples.push(await jump(i % 2 ? target : 0));
+      await delay(Math.max(0, 600 - samples[i]));
+    }
+    samples.sort((a, b) => a - b);
+    console.log({ engine, width, medianMs: samples[6].toFixed(1),
+      taskMs: session ? (await taskMs() - initial).toFixed(1) : null, extraRequests: await requests() - before });
+    await page.close();
+    return;
+  }
   if (artwork && !posts) {
     const avatar = avatarAt(0);
     await page.waitForFunction(selector => document.querySelector(selector)?.naturalWidth === 160, avatar);

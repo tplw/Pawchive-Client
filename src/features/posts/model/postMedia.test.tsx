@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { queryKeys } from "../../../shared/query/keys";
 import { api } from "../../../shared/api";
 import type { Attachment, PostDetail } from "../../../shared/types";
 import {
@@ -226,6 +227,19 @@ describe("post media loader", () => {
 });
 
 describe("post media hook", () => {
+  it("keeps resolved gallery URLs out of the inactive enrichment key", async () => {
+    const client = makeClient();
+    const attachments = Array.from({ length: 300 }, (_, i) =>
+      attachment({ url: `https://cdn.example/${i}.jpg`, kind: "image" }));
+    vi.mocked(api.getPost).mockResolvedValue(postDetail({ attachments }));
+    const { result } = renderHook(() => usePostMedia("patreon", "creator-1", "post-1"),
+      { wrapper: makeWrapper(client) });
+    await waitFor(() => expect(result.current.attachments).toHaveLength(300));
+    const queries = client.getQueryCache().findAll({ queryKey: queryKeys.postAttachmentsAll() });
+    expect(queries.some(query => query.queryHash.includes("cdn.example"))).toBe(false);
+    expect(api.resolvePostAttachments).not.toHaveBeenCalled();
+  });
+
   it("shows the fast detail before the enriched attachments arrive", async () => {
     const fast = postDetail({
       attachments: [attachment({ resolving: true })],

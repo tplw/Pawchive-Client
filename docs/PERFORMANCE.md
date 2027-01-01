@@ -95,6 +95,34 @@ not establish physical device frame rates, GPU memory or native startup.
 Check slow scrolling, resizing, back navigation, text clipping and thumbnail
 loading separately on device.
 
+### Scrolling back to previously loaded posts
+
+Run `node scripts/benchmark-creators.mjs --revisit` and repeat with
+`--webkit`. This enables Cache viewed media, warms two sets of synthetic
+post cards and alternates between them 12 times at 600 ms intervals.
+The table shows the median time from a jump until the target image has
+loaded and reached at least 99% opacity. The old 500 ms fade accounted
+for most of this wait. Neither build made extra artwork requests.
+
+| Engine and viewport | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| Chromium 1280 × 800 | 481 | 29 |
+| Chromium 390 × 844 | 485 | 28 |
+| WebKit 1280 × 800 | 512 | 70 |
+| WebKit 390 × 844 | 489 | 42 |
+
+Chromium main-thread task time across the 12 jumps fell from 329 to
+265 ms on desktop and 274 to 161 ms at phone width. This includes the
+benchmark's frame checks. These single runs on macOS measure browser
+work and visible preview delay. They exclude native device CPU usage,
+cold network requests and the time to open a full post.
+
+The optional artwork cache reuses up to 64 compressed public previews
+or 3 MiB, whichever comes first. Reuse preserves the original 24-hour
+expiration. Clearing the media cache drops the in-memory previews too.
+Cards release their object URLs on unmount. Scroll jumps still defer
+new network requests and the number of mounted rows stays the same.
+
 ## SQLite and media benchmarks
 
 ### Download history and startup
@@ -162,6 +190,17 @@ alone and 4.4/1.3 ms with a download. Median download time rose from
 4.8 to 46.6 ms with playback priority. The synthetic origin has no WAN
 delay. This measures local delivery, excluding provider resolution, video
 decoding, the download queue and time to first displayed frame.
+
+### Provider cache lookups
+
+Run `cargo test --lib benchmark_provider_hits -- --ignored --nocapture` in
+`src-tauri`. The test looks up 101 files in a 4,096-file temporary cache.
+In one macOS debug run, the median dropped from 1.16 ms for directory
+enumeration to 0.095 ms using the inventory already built during cleanup.
+The p95 dropped from 2.19 ms to 0.16 ms. Each candidate still needs a file
+check before registration. A busy, missing or stale inventory falls back
+to directory lookup. The inventory is retained for up to 16,384 files.
+These measurements exclude playback, network time and decoding.
 
 ## Long sessions and cached artwork
 
@@ -325,6 +364,13 @@ The player relies on the system webview's media engine for the actual request.
       quality suite pass.
 
 ## Caching and reuse
+
+- Discover reuses its filtered order while the query pages, block list
+  and service stay unchanged. Visiting another post no longer rebuilds
+  that order. Fully resolved galleries skip the enrichment query signature.
+- Saved image thumbnails request a local URL within 240 pixels of the
+  viewport. If the local file cannot load, the thumbnail can fall back
+  to preview artwork. Downloads still opens the saved original.
 
 - Post detail keeps the fast pass: `get_post` returns immediately, then
   `resolve_post_attachments` enriches attachment metadata. Resolved attachments

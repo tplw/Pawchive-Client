@@ -138,16 +138,34 @@ fn usable_cache_file(path: &Path) -> bool {
 async fn cached_provider_url(state: &AppState, raw: &str) -> AppResult<Option<String>> {
     let dir = cache_dir(state);
     let prefix = format!("{}.", url_hash(raw)?);
+    provider_hit(&state.media_server, &dir, &prefix).await
+}
+
+fn matches_provider_file(name: &std::ffi::OsStr, prefix: &str) -> bool {
+    name.as_encoded_bytes()
+        .strip_prefix(prefix.as_bytes())
+        .and_then(|ext| std::str::from_utf8(ext).ok())
+        .is_some_and(valid_extension)
+}
+
+async fn provider_hit(
+    server: &crate::infra::local_http::LocalMediaServer,
+    dir: &Path,
+    prefix: &str,
+) -> AppResult<Option<String>> {
+    if let Some(path) = server.cache.provider_candidate(dir, prefix) {
+        if let Some(hit) = register_hit(server, &path).await {
+            return Ok(Some(hit));
+        }
+    }
+    let dir = dir.to_owned();
+    let prefix = prefix.to_owned();
     let candidate = blocking(move || {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return Ok(None);
         };
         for entry in entries.flatten() {
-            if entry
-                .file_name()
-                .to_str()
-                .and_then(|name| name.strip_prefix(&prefix))
-                .is_some_and(valid_extension)
+            if matches_provider_file(&entry.file_name(), &prefix)
                 && usable_cache_file(&entry.path())
             {
                 return Ok(Some(entry.path()));
@@ -157,7 +175,7 @@ async fn cached_provider_url(state: &AppState, raw: &str) -> AppResult<Option<St
     })
     .await?;
     match candidate {
-        Some(path) => Ok(register_hit(&state.media_server, &path).await),
+        Some(path) => Ok(register_hit(server, &path).await),
         None => Ok(None),
     }
 }
@@ -451,6 +469,71 @@ pub(crate) async fn cleanup_stale(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn provider_lookup_reuses_inventory_and_rechecks_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let server = crate::infra::local_http::LocalMediaServer::test_instance();
+        let prefix = format!("{}.", url_hash("https://example.org/share").unwrap());
+        let path = root.join(format!("{prefix}mp4"));
+        std::fs::write(&path, b"saved").unwrap();
+        std::fs::write(root.join(format!("{prefix}mp4.part")), b"partial").unwrap();
+        prune_cache(root, 1024, &server).await;
+        assert_eq!(
+            server.cache.provider_candidate(root, &prefix),
+            Some(path.clone())
+        );
+        assert!(server
+            .cache
+            .provider_candidate(&root.join("other"), &prefix)
+            .is_none());
+        assert!(provider_hit(&server, root, &prefix)
+            .await
+            .unwrap()
+            .is_some());
+        std::fs::remove_file(path).unwrap();
+        assert!(provider_hit(&server, root, &prefix)
+            .await
+            .unwrap()
+            .is_none());
+        std::fs::write(root.join(format!("{prefix}webm")), b"new").unwrap();
+        assert!(provider_hit(&server, root, &prefix)
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    #[tokio::test]
+    #[ignore = "local provider cache lookup benchmark"]
+    async fn benchmark_provider_hits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let server = crate::infra::local_http::LocalMediaServer::test_instance();
+        for index in 0..4096 {
+            std::fs::write(root.join(format!("{index:064x}.jpg")), b"cached").unwrap();
+        }
+        for inventory in [false, true] {
+            if inventory {
+                prune_cache(root, 1024 * 1024, &server).await;
+            }
+            let mut samples = Vec::new();
+            for index in 0..101 {
+                let prefix = format!("{:064x}.", index * 37);
+                let start = Instant::now();
+                assert!(provider_hit(&server, root, &prefix)
+                    .await
+                    .unwrap()
+                    .is_some());
+                samples.push(start.elapsed());
+            }
+            samples.sort_unstable();
+            eprintln!(
+                "inventory={inventory} median={:?} p95={:?}",
+                samples[50], samples[95]
+            );
+        }
+    }
 
     #[tokio::test]
     #[ignore = "local cache churn benchmark"]

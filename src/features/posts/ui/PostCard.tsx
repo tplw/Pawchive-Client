@@ -165,7 +165,7 @@ function PostCardBody({
           loading="lazy"
           decoding="async"
           className={cn(
-            "h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]",
+            "h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]",
             imageLoaded ? "opacity-100" : "opacity-0",
           )}
           onLoad={() => setImageLoaded(true)}

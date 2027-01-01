@@ -2,6 +2,32 @@
 // entries without reading image data back into the JS heap.
 let database: Promise<IDBDatabase> | undefined;
 let generation = 0;
+
+// Keep compressed public previews for short scroll reversals. Object URLs
+// still belong to mounted cards and are revoked when those cards leave.
+const recent = new Map<string, { blob: Blob; saved: number }>();
+const lifetime = 86_400_000;
+const maxPreview = 128 * 1024;
+let recentBytes = 0;
+
+function forget(key: string) {
+  const entry = recent.get(key);
+  if (entry) {
+    recentBytes -= entry.blob.size;
+    recent.delete(key);
+  }
+}
+
+function remember(key: string, blob: Blob, saved: number) {
+  if (blob.size > maxPreview) return;
+  forget(key);
+  recent.set(key, { blob, saved });
+  recentBytes += blob.size;
+  while (recent.size > 64 || recentBytes > 3 * 1024 * 1024) {
+    forget(recent.keys().next().value!);
+  }
+}
+
 export function artworkGeneration() {
   return generation;
 }
@@ -29,27 +55,42 @@ function open() {
 }
 
 export async function readArtwork(key: string): Promise<Blob | undefined> {
+  const cached = recent.get(key);
+  if (cached) {
+    if (Date.now() - cached.saved < lifetime) {
+      remember(key, cached.blob, cached.saved);
+      return cached.blob;
+    }
+    forget(key);
+  }
+  const epoch = generation;
   const db = await open();
   return new Promise((resolve, reject) => {
     const request = db.transaction("images").objectStore("images").get(key);
     request.onsuccess = () => {
       const entry = request.result;
-      resolve(entry?.bytes && Date.now() - entry.saved < 86400000
-        ? new Blob([entry.bytes], { type: entry.type })
-        : undefined);
+      if (epoch !== generation || !entry?.bytes || !(Date.now() - entry.saved < lifetime)) {
+        resolve(undefined);
+        return;
+      }
+      const blob = new Blob([entry.bytes], { type: entry.type });
+      remember(key, blob, entry.saved);
+      resolve(blob);
     };
     request.onerror = () => reject(request.error);
   });
 }
 
 export async function storeArtwork(key: string, blob: Blob, epoch: number) {
-  if (blob.size > 128 * 1024) return;
+  if (epoch !== generation || blob.size > maxPreview) return;
+  const saved = Date.now();
+  remember(key, blob, saved);
   const db = await open();
   // Some WebKit storage modes reject Blob values in IndexedDB.
   const bytes = await blob.arrayBuffer();
   if (epoch !== generation) return;
   const store = db.transaction("images", "readwrite").objectStore("images");
-  store.put({ saved: Date.now(), bytes, type: blob.type }, key);
+  store.put({ saved, bytes, type: blob.type }, key);
   const count = store.count();
   count.onsuccess = () => {
     if (count.result <= 256) return;
@@ -62,6 +103,8 @@ export async function storeArtwork(key: string, blob: Blob, epoch: number) {
 
 export async function clearArtwork() {
   generation++;
+  recent.clear();
+  recentBytes = 0;
   if (typeof indexedDB === "undefined") return;
   const db = await open();
   return new Promise<void>((resolve, reject) => {
