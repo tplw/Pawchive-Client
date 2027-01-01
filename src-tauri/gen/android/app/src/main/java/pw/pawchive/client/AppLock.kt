@@ -2,10 +2,10 @@ package pw.pawchive.client
 
 import android.animation.ObjectAnimator
 import android.app.Dialog
-import android.content.res.ColorStateList
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -81,6 +81,52 @@ private class LockStore(activity: MainActivity) {
       init(key)
       update(Base64.decode(salt, Base64.NO_WRAP))
       doFinal(pin.toByteArray())
+    }
+  }
+}
+
+// Show the pressed state on touch down. Only animate the release so a
+// short tap remains visible and a repeat tap can interrupt the fade.
+private class DigitKey(activity: MainActivity, private val accent: Int) : Button(activity) {
+  private val normal = Color.rgb(40, 42, 47)
+  private val pressedFill = Color.rgb(153, 88, 82)
+  private val outline = Color.rgb(70, 75, 84)
+  private val stroke = resources.displayMetrics.density.toInt().coerceAtLeast(1)
+  private val circle = GradientDrawable().apply {
+    shape = GradientDrawable.OVAL
+    setColor(normal)
+    setStroke(stroke, outline)
+  }
+  private val release = ValueAnimator.ofObject(ArgbEvaluator(), pressedFill, normal).apply {
+    duration = 200
+    addUpdateListener {
+      circle.setColor(it.animatedValue as Int)
+      scaleX = 0.91f + 0.09f * it.animatedFraction
+      scaleY = scaleX
+    }
+  }
+
+  init {
+    background = circle
+    stateListAnimator = null
+  }
+
+  override fun setPressed(pressed: Boolean) {
+    if (pressed == isPressed) return
+    super.setPressed(pressed)
+    release.cancel()
+    circle.setStroke(stroke, if (pressed) accent else outline)
+    val animate = Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled()
+    if (pressed) {
+      circle.setColor(pressedFill)
+      scaleX = if (animate) 0.91f else 1f
+      scaleY = scaleX
+    } else if (animate) {
+      release.start()
+    } else {
+      circle.setColor(normal)
+      scaleX = 1f
+      scaleY = 1f
     }
   }
 }
@@ -187,7 +233,7 @@ class AppLock(private val activity: MainActivity) {
   }
 
   private fun authenticate(manage: Boolean) {
-    entry(if (manage) "Current Passcode" else "Enter Passcode", "") { pin, message ->
+    entry(if (manage) "Current Passcode" else "Enter Passcode", "", showFailures = true) { pin, message ->
       // A wrong code leaves this dialog open and replaces the saved record.
       val saved = record ?: return@entry retry()
       val now = System.currentTimeMillis()
@@ -249,7 +295,12 @@ class AppLock(private val activity: MainActivity) {
     }
   }
 
-  private fun entry(title: String, hint: String, accept: (String, TextView) -> Unit) {
+  private fun entry(
+    title: String,
+    hint: String,
+    showFailures: Boolean = false,
+    accept: (String, TextView) -> Unit,
+  ) {
     screen(title, hint, keypad = true) {
       val density = resources.displayMetrics.density
       fun dp(value: Int) = (value * density).toInt()
@@ -267,6 +318,12 @@ class AppLock(private val activity: MainActivity) {
         })
       }
       addView(dots)
+      // Reserve the line so the keypad stays still after an incorrect code.
+      val counter = if (showFailures) text("", 14f).apply {
+        setTextColor(accent)
+        minLines = 1
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+      } else null
       val message = text("", 15f).apply {
         minLines = 1
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -280,6 +337,11 @@ class AppLock(private val activity: MainActivity) {
       }
 
       fun update() {
+        counter?.text = when (val count = record?.optInt("failures") ?: 0) {
+          0 -> ""
+          1 -> "1 failed attempt"
+          else -> "$count failed attempts"
+        }
         dots.contentDescription = "Passcode, ${code.length} of 6 digits"
         erase.isEnabled = code.isNotEmpty()
         erase.alpha = if (erase.isEnabled) 1f else 0.4f
@@ -337,7 +399,7 @@ class AppLock(private val activity: MainActivity) {
             row == 3 && col == 2 -> erase
             else -> {
               val digit = if (row == 3) 0 else row * 3 + col + 1
-              Button(activity).apply {
+              DigitKey(activity, accent).apply {
                 val label = SpannableStringBuilder(digit.toString())
                 if (letters[digit].isNotEmpty()) {
                   label.append("\n").append(letters[digit].toCharArray().joinToString(" "))
@@ -350,11 +412,6 @@ class AppLock(private val activity: MainActivity) {
                 contentDescription = digit.toString()
                 setTextColor(Color.WHITE)
                 setPadding(0, 0, 0, 0)
-                background = RippleDrawable(ColorStateList.valueOf(0x55D6AEA8), GradientDrawable().apply {
-                  shape = GradientDrawable.OVAL
-                  setColor(Color.rgb(40, 42, 47))
-                  setStroke(dp(1), Color.rgb(70, 75, 84))
-                }, null)
                 setOnClickListener { press(digit) }
               }
             }
@@ -414,7 +471,9 @@ class AppLock(private val activity: MainActivity) {
         addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setBackgroundDrawable(ColorDrawable(panelColor))
       }
-      setContentView(ScrollView(activity).apply { isFillViewport = true; addView(panel) })
+      setContentView(object : ScrollView(activity) {
+        override fun shouldDelayChildPressedState() = !keypad
+      }.apply { isFillViewport = true; addView(panel) })
       show()
     }
     panel.build()

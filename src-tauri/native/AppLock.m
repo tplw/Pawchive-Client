@@ -39,11 +39,24 @@ static UIColor *lockAccent(void) {
 
 @implementation PawchiveDigitKey
 - (void)setHighlighted:(BOOL)highlighted {
+    BOOL releasing = self.highlighted && !highlighted;
     [super setHighlighted:highlighted];
-    self.backgroundColor = highlighted ? [UIColor colorWithRed:83/255.0 green:57/255.0 blue:55/255.0 alpha:1]
-                                      : [UIColor colorWithRed:40/255.0 green:42/255.0 blue:47/255.0 alpha:1];
-    self.layer.borderColor = (highlighted ? lockAccent() :
-        [UIColor colorWithRed:70/255.0 green:75/255.0 blue:84/255.0 alpha:1]).CGColor;
+    if (highlighted) {
+        // A repeat tap interrupts the previous fade immediately.
+        [self.layer removeAnimationForKey:@"backgroundColor"];
+        [self.layer removeAnimationForKey:@"transform"];
+        self.backgroundColor = [UIColor colorWithRed:153/255.0 green:88/255.0 blue:82/255.0 alpha:1];
+        self.layer.borderColor = lockAccent().CGColor;
+        if (!UIAccessibilityIsReduceMotionEnabled()) self.transform = CGAffineTransformMakeScale(0.91, 0.91);
+        return;
+    }
+    self.layer.borderColor = [UIColor colorWithRed:70/255.0 green:75/255.0 blue:84/255.0 alpha:1].CGColor;
+    [UIView animateWithDuration:releasing ? 0.2 : 0 delay:0
+        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+        animations:^{
+            self.transform = CGAffineTransformIdentity;
+            self.backgroundColor = [UIColor colorWithRed:40/255.0 green:42/255.0 blue:47/255.0 alpha:1];
+        } completion:nil];
 }
 @end
 
@@ -60,6 +73,7 @@ static UIColor *lockAccent(void) {
 @property(nonatomic) UIStackView *dots;
 @property(nonatomic) UIButton *erase;
 @property(nonatomic) UILabel *message;
+@property(nonatomic) UILabel *counter;
 @property(nonatomic) NSString *first;
 @end
 
@@ -70,6 +84,7 @@ static UIColor *lockAccent(void) {
     self.view.backgroundColor = [UIColor colorWithRed:23/255.0 green:25/255.0 blue:26/255.0 alpha:1];
     self.view.accessibilityViewIsModal = YES;
     UIScrollView *scroll = [UIScrollView new];
+    scroll.delaysContentTouches = NO;
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:scroll];
     self.stack = [UIStackView new];
@@ -143,6 +158,7 @@ static UIColor *lockAccent(void) {
     self.dots = nil;
     self.erase = nil;
     self.message = nil;
+    self.counter = nil;
     for (UIView *view in self.stack.arrangedSubviews) [view removeFromSuperview];
     if (page == Shield) return;
     if (page == Unavailable) {
@@ -214,7 +230,9 @@ static UIColor *lockAccent(void) {
                 shake.duration = 0.32;
                 [self.dots.layer addAnimation:shake forKey:@"incorrect"];
             }
-            UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self.message.text);
+            NSString *announcement = self.counter.text.length ?
+                [NSString stringWithFormat:@"%@. %@", self.counter.text, self.message.text] : self.message.text;
+            UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, announcement);
         }
     }
 }
@@ -241,6 +259,12 @@ static UIColor *lockAccent(void) {
     [key setAttributedTitle:text forState:UIControlStateNormal];
     [key addTarget:self action:@selector(keyPressed:) forControlEvents:UIControlEventTouchUpInside];
     return key;
+}
+
+- (void)updateCounter {
+    NSInteger count = [self.record[@"failures"] integerValue];
+    self.counter.text = count < 1 ? nil : count == 1 ? @"1 failed attempt" :
+        [NSString stringWithFormat:@"%ld failed attempts", (long)count];
 }
 
 - (void)keypad:(LockPage)page {
@@ -275,6 +299,15 @@ static UIColor *lockAccent(void) {
         [dots.centerXAnchor constraintEqualToAnchor:holder.centerXAnchor],
         [dots.centerYAnchor constraintEqualToAnchor:holder.centerYAnchor],
     ]];
+    if (page == Unlock || page == Authenticate) {
+        // Reserve space so that a failed entry never shifts the keys.
+        self.counter = [self label:@"" title:NO];
+        self.counter.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        self.counter.textColor = lockAccent();
+        [self.counter.heightAnchor constraintGreaterThanOrEqualToConstant:self.counter.font.lineHeight].active = YES;
+        [self.stack setCustomSpacing:2 afterView:self.counter];
+        [self updateCounter];
+    }
     self.message = [self label:@"" title:NO];
     [self.message.heightAnchor constraintGreaterThanOrEqualToConstant:24].active = YES;
     CGFloat size = MIN(80, MAX(60, floor((MIN(self.view.bounds.size.width, self.view.bounds.size.height) - 80) / 4)));
@@ -401,6 +434,7 @@ static UIColor *lockAccent(void) {
     next[@"failures"] = @(failures);
     next[@"until"] = @(failures >= 5 ? now + 30 : 0);
     if (![self save:next]) return;
+    [self updateCounter];
     if (difference) {
         self.message.text = failures >= 5 ? @"Try again in 30 seconds." : @"Incorrect passcode. Try again.";
     } else if (self.page == Authenticate) [self show:Manage];
