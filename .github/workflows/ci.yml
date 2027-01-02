@@ -11,6 +11,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  linux-release-deps:
+    name: Linux release dependencies
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/install-linux-release-deps.sh
+
   frontend:
     name: Frontend quality
     runs-on: ubuntu-latest
