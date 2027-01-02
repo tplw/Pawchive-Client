@@ -6,6 +6,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 1.1.1 - 2027-01-02
+
 ### Added
 
 - Keep a creator’s current keyword filters when downloading their posts, with a toggle and separate download-only keywords.
